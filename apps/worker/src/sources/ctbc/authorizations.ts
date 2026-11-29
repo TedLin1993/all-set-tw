@@ -3,7 +3,10 @@ import {
   normalizeMerchantName,
   purchaseDay,
 } from "./protocol";
-import { matchCardAuthorizations } from "../../features/sync/card-authorization-matching";
+import {
+  matchCardAuthorizations,
+  matchCrossDayCardAuthorizations,
+} from "../../features/sync/card-authorization-matching";
 import { cardTransactionPreferenceStatements } from "../../features/sync/card-authorization-write";
 import type { SyncWriteRecord } from "../../features/sync/persistence";
 
@@ -211,16 +214,27 @@ export async function prepareCtbcAuthorizationWrite(
       row,
     };
   };
-  const newLinks = matchCardAuthorizations(
-    pending.map(matchCandidate),
-    posted.map(matchCandidate),
+  const authorizationCandidates = pending.map(matchCandidate);
+  const detailCandidates = posted.map(matchCandidate);
+  const sameDayLinks = matchCardAuthorizations(
+    authorizationCandidates,
+    detailCandidates,
     {
       matchesReference: (left, right) =>
         left.accountId === right.accountId &&
         (!left.cardId || !right.cardId || left.cardId === right.cardId) &&
         ctbcTransactionsMatch(candidate(left.row), candidate(right.row)),
     },
-  ).map((link) => ({
+  );
+  const crossDayLinks = matchCrossDayCardAuthorizations(
+    authorizationCandidates,
+    detailCandidates,
+    sameDayLinks,
+  );
+  // The merged row keeps the authorization ID; a cross-day pair takes the
+  // detail's purchase day so later feeds still identify it by that day.
+  const crossDayIds = new Set(crossDayLinks.map((link) => link.id));
+  const newLinks = [...sameDayLinks, ...crossDayLinks].map((link) => ({
     ...all.get(link.id)!,
     matched_transaction_id: link.posted,
   }));
@@ -347,6 +361,9 @@ export async function prepareCtbcAuthorizationWrite(
               postedSourceId: posted.source_id,
               postedCardLast4: posted.card_last4 ?? null,
               postedCardName: posted.card_name ?? null,
+              postedAuthorizedAt: crossDayIds.has(pendingRow.id)
+                ? posted.authorized_at
+                : null,
             },
           ]
         : [];
@@ -369,6 +386,7 @@ export async function prepareCtbcAuthorizationWrite(
           description = COALESCE(NULLIF(trim(json_extract(link.value, '$.postedName')), ''), description),
           counterparty = COALESCE(NULLIF(trim(json_extract(link.value, '$.postedName')), ''), counterparty),
           posted_date = COALESCE(json_extract(link.value, '$.postedDate'), posted_date),
+          authorized_at = COALESCE(json_extract(link.value, '$.postedAuthorizedAt'), authorized_at),
           amount = COALESCE(json_extract(link.value, '$.postedAmount'), amount),
           -- Matching requires equal suffixes when both exist; only fill gaps such
           -- as authorizations stored before card columns existed.

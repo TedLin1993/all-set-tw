@@ -1,5 +1,6 @@
 import type { SyncWriteRecord } from "../../features/sync/persistence";
 import { cardAuthorizationLinkStatements } from "../../features/sync/card-authorization-write";
+import { cardPurchaseDay } from "../../features/sync/card-authorization-matching";
 import {
   matchSinopacAuthorizations,
   type SinopacMatchTransaction,
@@ -17,6 +18,13 @@ type StoredTransaction = {
   status: string;
   matched_transaction_id: string | null;
 };
+// A cross-day pair keeps the posted purchase day; only a same-day clock moves.
+const sharesPurchaseDay = (
+  authorizedAt: string | null,
+  postedAuthorizedAt: unknown,
+) =>
+  typeof postedAuthorizedAt !== "string" ||
+  cardPurchaseDay(authorizedAt) === cardPurchaseDay(postedAuthorizedAt);
 const candidate = (
   row: Omit<StoredTransaction, "status" | "raw_payload">,
 ): SinopacMatchTransaction => ({
@@ -139,7 +147,12 @@ export async function prepareSinopacAuthorizationWrite(
           ...record,
           payload: {
             ...record.payload,
-            authorized_at: authorization.authorized_at,
+            ...(sharesPurchaseDay(
+              authorization.authorized_at,
+              record.payload.authorized_at,
+            )
+              ? { authorized_at: authorization.authorized_at }
+              : {}),
             ...(record.payload.status === "posted" &&
             authorization.id === record.recordKey
               ? {
@@ -161,10 +174,23 @@ export async function prepareSinopacAuthorizationWrite(
       : record;
   });
   const linksJson = JSON.stringify(linked);
+  const clockLinksJson = JSON.stringify(
+    linked.filter((row) =>
+      sharesPurchaseDay(
+        row.authorized_at,
+        posted.get(row.matched_transaction_id!)?.authorized_at,
+      ),
+    ),
+  );
   const newLinks = matches.map((match) => ({
     id: match.authorization.id,
     posted: match.posted.id,
-    authorizedAt: match.authorization.authorizedAt,
+    authorizedAt: sharesPurchaseDay(
+      match.authorization.authorizedAt,
+      match.posted.authorizedAt,
+    )
+      ? match.authorization.authorizedAt
+      : null,
   }));
   return {
     records: updatedRecords,
@@ -193,7 +219,7 @@ export async function prepareSinopacAuthorizationWrite(
         SELECT json_extract(value, '$.matched_transaction_id') FROM json_each(?)
       )`,
         )
-        .bind(linksJson, linksJson),
+        .bind(clockLinksJson, clockLinksJson),
     ],
   };
 }

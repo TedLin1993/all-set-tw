@@ -7,6 +7,7 @@ import {
 } from "../../features/sync/card-authorization-write";
 import {
   matchCardAuthorizations,
+  matchCrossDayCardAuthorizations,
   type CardAuthorizationLink,
 } from "../../features/sync/card-authorization-matching";
 
@@ -96,8 +97,23 @@ export function matchEsunAuthorizations(
       )
       .map(candidate),
   );
+  // Pre-authorized purchases appear in the history feed on the capture day.
+  // Pair the remaining realtime rows only after every same-day link is known.
+  const linkedRealtime = new Set(realtimeLinks.map((link) => link.id));
+  const usedHistory = new Set([
+    ...newTargets,
+    ...historyLinks.map((link) => link.posted),
+  ]);
+  const crossDayLinks = matchCrossDayCardAuthorizations(
+    realtime.filter((row) => !linkedRealtime.has(row.id)).map(candidate),
+    history
+      .filter((row) => !targeted.has(row.id) && !usedHistory.has(row.id))
+      .map(candidate),
+  );
+  const byId = new Map(rows.map((row) => [row.id, row]));
   return [
     ...realtimeLinks,
+    ...crossDayLinks,
     ...historyLinks,
     // A newly arrived realtime clock/preference must reach an established
     // history→posted link as well, without changing that relationship.
@@ -108,6 +124,11 @@ export function matchEsunAuthorizations(
         posted: row.matched_transaction_id!,
         authorizedAt: row.authorized_at,
       })),
+    // Likewise move a cross-day preference along that established link.
+    ...crossDayLinks.flatMap((link) => {
+      const posted = byId.get(link.posted)?.matched_transaction_id;
+      return posted ? [{ id: link.posted, posted, authorizedAt: null }] : [];
+    }),
   ];
 }
 

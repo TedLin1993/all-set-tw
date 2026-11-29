@@ -50,6 +50,66 @@ export function cardAuthorizationMatchKey(row: CardAuthorizationCandidate) {
   ]);
 }
 
+function compatibleAuthorizationIds(
+  authorization: CardAuthorizationCandidate,
+  detail: CardAuthorizationCandidate,
+) {
+  return (
+    !authorization.authorizationId ||
+    !detail.authorizationId ||
+    authorization.authorizationId === detail.authorizationId
+  );
+}
+
+/** 預授權後才請款（網購出貨、飯店等）時，明細消費日可晚於授權日的最多天數。 */
+export const CARD_AUTHORIZATION_CROSS_DAY_MAX_DAYS = 7;
+
+// Pre-authorized purchases are captured days later, so the detail's purchase
+// day follows the authorization. Callers run this after every same-day pass;
+// it only pairs an authorization and a later detail that are each other's
+// sole candidate. The authorization clock belongs to another day, so the link
+// carries none and the detail keeps its own date.
+export function matchCrossDayCardAuthorizations<
+  T extends CardAuthorizationCandidate,
+>(
+  authorizations: readonly T[],
+  details: readonly T[],
+  sameDayLinks: readonly CardAuthorizationLink[] = [],
+): CardAuthorizationLink[] {
+  const linked = new Set(
+    sameDayLinks.flatMap((link) => [link.id, link.posted]),
+  );
+  const dayNumber = (row: T) =>
+    Date.parse(cardPurchaseDay(row.authorizedAt)!) / 86_400_000;
+  const eligible = (row: T) =>
+    !linked.has(row.id) && cardAuthorizationMatchKey(row) !== undefined;
+  const openAuthorizations = authorizations.filter(eligible);
+  const openDetails = details.filter(eligible);
+  const pairable = (authorization: T, detail: T) => {
+    const gap = dayNumber(detail) - dayNumber(authorization);
+    return (
+      gap >= 1 &&
+      gap <= CARD_AUTHORIZATION_CROSS_DAY_MAX_DAYS &&
+      authorization.accountId === detail.accountId &&
+      authorization.cardId === detail.cardId &&
+      authorization.currency === detail.currency &&
+      authorization.amount === detail.amount &&
+      compatibleAuthorizationIds(authorization, detail)
+    );
+  };
+  return openAuthorizations.flatMap((authorization) => {
+    const candidates = openDetails.filter((detail) =>
+      pairable(authorization, detail),
+    );
+    if (candidates.length !== 1) return [];
+    const detail = candidates[0]!;
+    return openAuthorizations.filter((other) => pairable(other, detail))
+      .length === 1
+      ? [{ id: authorization.id, posted: detail.id, authorizedAt: null }]
+      : [];
+  });
+}
+
 // Callers exclude established links and normalize the source's card identity.
 // Allocate each detail once; a partial group leaves the remaining rows visible.
 export function matchCardAuthorizations<T extends CardAuthorizationCandidate>(
@@ -78,10 +138,6 @@ export function matchCardAuthorizations<T extends CardAuthorizationCandidate>(
   const usedAuthorizations = new Set<string>();
   const usedDetails = new Set<string>();
   const links: CardAuthorizationLink[] = [];
-  const compatible = (authorization: T, detail: T) =>
-    !authorization.authorizationId ||
-    !detail.authorizationId ||
-    authorization.authorizationId === detail.authorizationId;
   const link = (authorization: T, detail: T) => {
     usedAuthorizations.add(authorization.id);
     usedDetails.add(detail.id);
@@ -98,7 +154,7 @@ export function matchCardAuthorizations<T extends CardAuthorizationCandidate>(
     const candidates = orderedAuthorizations.map((authorization) =>
       orderedDetails.filter(
         (detail) =>
-          compatible(authorization, detail) &&
+          compatibleAuthorizationIds(authorization, detail) &&
           options.matchesReference!(authorization, detail),
       ),
     );
@@ -127,7 +183,8 @@ export function matchCardAuthorizations<T extends CardAuthorizationCandidate>(
     const index =
       group?.findIndex(
         (detail) =>
-          !usedDetails.has(detail.id) && compatible(authorization, detail),
+          !usedDetails.has(detail.id) &&
+          compatibleAuthorizationIds(authorization, detail),
       ) ?? -1;
     if (group && index >= 0) link(authorization, group.splice(index, 1)[0]!);
   }
