@@ -1,4 +1,7 @@
-import { matchCardAuthorizations } from "../../features/sync/card-authorization-matching";
+import {
+  matchCardAuthorizations,
+  matchCrossDayCardAuthorizations,
+} from "../../features/sync/card-authorization-matching";
 
 export interface SinopacMatchTransaction {
   id: string;
@@ -97,7 +100,7 @@ export function matchSinopacAuthorizations(
   const usedDetails = new Set(links.map((link) => link.posted));
   const byAuthorization = new Map(authorizations.map((row) => [row.id, row]));
   const byDetail = new Map(posted.map((row) => [row.id, row]));
-  return [
+  const sameDay = [
     ...links.map((link) => ({
       authorization: byAuthorization.get(link.id)!,
       posted: byDetail.get(link.posted)!,
@@ -107,6 +110,21 @@ export function matchSinopacAuthorizations(
       posted.filter((row) => !usedDetails.has(row.id)),
       rates,
     ),
+  ];
+  return [
+    ...sameDay,
+    ...matchCrossDayCardAuthorizations(
+      authorizations.filter(eligible).map(candidate),
+      posted.filter(eligible).map(candidate),
+      sameDay.map((match) => ({
+        id: match.authorization.id,
+        posted: match.posted.id,
+        authorizedAt: null,
+      })),
+    ).map((link) => ({
+      authorization: byAuthorization.get(link.id)!,
+      posted: byDetail.get(link.posted)!,
+    })),
   ];
 }
 

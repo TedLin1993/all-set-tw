@@ -1,8 +1,12 @@
 import type { SyncWriteRecord } from "../../features/sync/persistence";
-import { cardAuthorizationLinkStatements } from "../../features/sync/card-authorization-write";
+import {
+  cardAuthorizationLinkStatements,
+  redirectedCardAuthorizedAt,
+} from "../../features/sync/card-authorization-write";
 import {
   cardAuthorizationMatchKey,
   matchCardAuthorizations,
+  matchCrossDayCardAuthorizations,
 } from "../../features/sync/card-authorization-matching";
 import { normalizeMerchantName } from "./protocol";
 
@@ -120,6 +124,10 @@ export async function prepareTaishinAuthorizationWrite(
             ...original.payload,
             id: target.id,
             source_id: target.source_id,
+            authorized_at: redirectedCardAuthorizedAt(
+              original.payload.authorized_at,
+              target.authorized_at,
+            ),
           },
         }
       : original;
@@ -156,10 +164,13 @@ export async function prepareTaishinAuthorizationWrite(
   const posted = [...rows.values()].filter(
     (row) => row.status === "posted" && !targeted.has(row.id),
   );
-  const links = matchCardAuthorizations(
-    pending.map(candidate),
-    posted.map(candidate),
-  );
+  const authorizations = pending.map(candidate);
+  const details = posted.map(candidate);
+  const sameDayLinks = matchCardAuthorizations(authorizations, details);
+  const links = [
+    ...sameDayLinks,
+    ...matchCrossDayCardAuthorizations(authorizations, details, sameDayLinks),
+  ];
   return {
     records: [...updated.values()],
     afterPromoteStatements: cardAuthorizationLinkStatements(

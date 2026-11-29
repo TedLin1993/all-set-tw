@@ -1,6 +1,8 @@
 import type { ConnectorId } from "@taiwan-fin-hub/shared";
 import {
+  cardPurchaseDay,
   matchCardAuthorizations,
+  matchCrossDayCardAuthorizations,
   type CardAuthorizationLink,
 } from "./card-authorization-matching";
 import type { SyncWriteRecord } from "./persistence";
@@ -149,6 +151,21 @@ export function cardAuthorizationLinkStatements(
   ];
 }
 
+// Redirecting along a cross-day link keeps the target's purchase day; only a
+// same-day redirect may bring the authorization clock along.
+export function redirectedCardAuthorizedAt(
+  authorizedAt: unknown,
+  targetAuthorizedAt: string | null,
+) {
+  const day = cardPurchaseDay(
+    typeof authorizedAt === "string" ? authorizedAt : null,
+  );
+  const targetDay = cardPurchaseDay(targetAuthorizedAt);
+  return day && targetDay && day !== targetDay
+    ? targetAuthorizedAt
+    : authorizedAt;
+}
+
 export function reuseMatchedCardTargets(
   stored: CardTransactionRow[],
   records: SyncWriteRecord[],
@@ -180,6 +197,10 @@ export function reuseMatchedCardTargets(
             id: target.id,
             source_id: target.source_id,
             account_id: target.account_id,
+            authorized_at: redirectedCardAuthorizedAt(
+              record.payload.authorized_at,
+              target.authorized_at,
+            ),
           },
         }
       : record;
@@ -232,14 +253,17 @@ export async function prepareCardAuthorizationWrite(
     amount: row.amount,
     currency: row.currency,
   });
-  const links = matchCardAuthorizations(
-    rows
-      .filter((row) => row.status === "pending" && !row.matched_transaction_id)
-      .map(candidate),
-    rows
-      .filter((row) => row.status === "posted" && !targeted.has(row.id))
-      .map(candidate),
-  );
+  const pending = rows
+    .filter((row) => row.status === "pending" && !row.matched_transaction_id)
+    .map(candidate);
+  const posted = rows
+    .filter((row) => row.status === "posted" && !targeted.has(row.id))
+    .map(candidate);
+  const sameDayLinks = matchCardAuthorizations(pending, posted);
+  const links = [
+    ...sameDayLinks,
+    ...matchCrossDayCardAuthorizations(pending, posted, sameDayLinks),
+  ];
   return {
     records: preparedRecords,
     afterPromoteStatements: cardAuthorizationLinkStatements(

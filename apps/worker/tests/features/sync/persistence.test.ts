@@ -1122,6 +1122,125 @@ describe("同步資料完整性（隔離 D1）", () => {
     },
   );
 
+  it.each(["taishin", "esun", "sinopac", "ctbc", "firstbank"] as const)(
+    "%s 預授權數日後才請款時跨日配對並保留明細日期，多筆可能或明細早於授權時不配對",
+    async (connectorId) => {
+      const accountSourceId =
+        connectorId === "esun" || connectorId === "firstbank"
+          ? `credit:${connectorId}:1234`
+          : `credit:${connectorId}:main`;
+      const cardAccount = bankAccountRecord(
+        connectorId,
+        { sourceId: accountSourceId, accountType: "credit", currency: "TWD" },
+        now,
+      );
+      let sequence = 0;
+      const make = (
+        feed: "realtime" | "history",
+        key: string,
+        day: string,
+        amount: number,
+        status: "pending" | "posted" = feed === "realtime" ||
+        connectorId === "esun"
+          ? "pending"
+          : "posted",
+      ) =>
+        bankTransactionRecord(
+          connectorId,
+          {
+            accountId: accountSourceId,
+            sourceId:
+              connectorId === "taishin"
+                ? `taishin:card:tx:v2:TWD:${day}:${amount}:1234:${key}:1`
+                : connectorId === "esun"
+                  ? `${day}T00:00:00.000Z:credit:esun:1234:${key}:${-amount}:TWD:1`
+                  : connectorId === "sinopac"
+                    ? `sinopac:card:tx:v2:TWD:${day}:${amount}:1234:${++sequence}`
+                    : `${connectorId}:card:tx:${key}:1`,
+            authorizedAt: feed === "realtime" ? `${day}T13:07:00+08:00` : day,
+            postedDate:
+              status === "posted" && connectorId !== "esun" ? day : undefined,
+            amount,
+            currency: "TWD",
+            description: key,
+            status,
+            raw: { cardLast4: "1234", esunFeed: feed },
+          },
+          now,
+        );
+      // a 預授權後三天請款；b 兩筆授權都可能對應同一筆明細；c 的明細早於授權。
+      const authorizations = [
+        make("realtime", "a", "2026-10-07", -21290),
+        make("realtime", "b1", "2026-10-07", -60),
+        make("realtime", "b2", "2026-10-08", -60),
+        make("realtime", "c", "2026-10-12", -500),
+      ];
+      const details = [
+        make("history", "a-detail", "2026-10-10", -21290),
+        make("history", "b-detail", "2026-10-09", -60),
+        make("history", "c-detail", "2026-10-10", -500),
+      ];
+      const write = async (records: SyncWriteRecord[]) =>
+        persistStagedSyncWrite(
+          db,
+          connectorId === "taishin"
+            ? await prepareTaishinAuthorizationWrite(db, records)
+            : connectorId === "esun"
+              ? await prepareEsunAuthorizationWrite(db, records)
+              : connectorId === "sinopac"
+                ? await prepareSinopacAuthorizationWrite(db, records, [])
+                : connectorId === "ctbc"
+                  ? await prepareCtbcAuthorizationWrite(db, records)
+                  : await prepareCardAuthorizationWrite(
+                      db,
+                      connectorId,
+                      records,
+                      {
+                        sourcePattern: `${connectorId}:card:tx:%`,
+                        cardId: (row) =>
+                          (
+                            JSON.parse(row.raw_payload) as {
+                              cardLast4?: string;
+                            }
+                          ).cardLast4,
+                      },
+                    ),
+        );
+      const expectVisible = async () => {
+        const visible = await listBankTransactions(db, 20);
+        expect(visible).toHaveLength(6);
+        expect(visible.reduce((total, row) => total + row.amount, 0)).toBe(
+          -22470,
+        );
+        expect(visible.filter((row) => row.amount === -21290)).toMatchObject([
+          { authorizedAt: "2026-10-10" },
+        ]);
+      };
+      await write([cardAccount, ...authorizations]);
+      await write(details);
+      await expectVisible();
+      expect(
+        (await write([...details, ...authorizations])).bankTransactions,
+      ).toBe(0);
+      await expectVisible();
+      if (connectorId === "esun") {
+        // 入帳時名稱改變而換了識別，仍沿同日規則接到入帳，不再多出一筆。
+        await write([
+          make("history", "a-posted", "2026-10-10", -21290, "posted"),
+        ]);
+        await expectVisible();
+      }
+      if (connectorId === "taishin" || connectorId === "firstbank") {
+        // 授權之後以原識別入帳時，沿既有跨日連結更新明細，日期不退回授權日。
+        await write([make("realtime", "a", "2026-10-07", -21290, "posted")]);
+        await expectVisible();
+      }
+      expect(
+        (await db.prepare("PRAGMA foreign_key_check").all()).results,
+      ).toEqual([]);
+    },
+  );
+
   it.each(["firstbank", "hncb", "megabank"] as const)(
     "%s 解析後的兩筆同額消費入帳與重抓不遺失、不重複，晚到舊識別更新既有目標",
     async (connectorId) => {
