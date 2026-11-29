@@ -34,6 +34,8 @@ export const ctbcConfigSchema = z.object({
   deviceCode: z.guid().optional(),
   deviceSeed: z.string().min(1).optional(),
   pendingSession: ctbcPendingSessionSchema.optional(),
+  /** 最近一次成功登入時銀行提醒定期換密碼（remindPwdChange = "Y"）。 */
+  passwordChangeRecommended: z.boolean().optional(),
 });
 
 export type CtbcConfig = z.infer<typeof ctbcConfigSchema>;
@@ -42,16 +44,18 @@ export function parseCtbcConfig(config: unknown): CtbcConfig {
   return ctbcConfigSchema.parse(config);
 }
 
-/** 設定頁只回報待驗證的方式與期限，不揭露待驗證登入的內容。 */
+/** 設定頁只回報換密碼提醒與待驗證的方式、期限，不揭露待驗證登入的內容。 */
 export function describeCtbcSession(
   stored: Record<string, unknown>,
   credentialsComplete: boolean,
 ): Partial<ConnectorSessionState> {
+  const passwordChangeRecommended = stored.passwordChangeRecommended === true;
   const pending = ctbcPendingSessionSchema.safeParse(stored.pendingSession);
-  if (!pending.success) return {};
+  if (!pending.success) return { passwordChangeRecommended };
   const verificationPending =
     credentialsComplete && Date.parse(pending.data.expiresAt) > Date.now();
   return {
+    passwordChangeRecommended,
     verificationExpiresAt: pending.data.expiresAt,
     verificationPending,
     verificationChannel: verificationPending ? pending.data.method : null,
@@ -59,7 +63,7 @@ export function describeCtbcSession(
 }
 
 /**
- * 換密碼只結束待驗證登入（catalog 的 resetOnCredentialChangeFields）；
+ * 換密碼只結束待驗證登入並清除換密碼提醒（catalog 的 resetOnCredentialChangeFields）；
  * 切換身分證字號或使用者代號時，另外更換虛擬裝置。
  */
 export const ctbcIdentityReset = {

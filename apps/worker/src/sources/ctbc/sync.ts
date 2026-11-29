@@ -134,6 +134,9 @@ export async function syncCtbc(
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
   const creditCardBills = result.creditCardBills ?? [];
+  // Saved with the cursor below, so it always reflects the latest successful login.
+  config.passwordChangeRecommended =
+    result.passwordChangeRecommended || undefined;
   console.log(
     `[sync] ${connectorId}/${scope}: accounts=${bankAccounts.length} snapshots=${bankBalanceSnapshots.length} transactions=${bankTransactions.length} bills=${creditCardBills.length}`,
   );
