@@ -95,7 +95,18 @@
     }
     const dueDate = card.paymentDueDate ?? latestBill?.paymentDueDate;
     if (latestBill?.isPaid === 0) {
-      return dueDate ? `帳單待繳 · 期限 ${formatDate(dueDate)}` : "帳單待繳";
+      // 右側是含未出帳的總欠款；本期帳單扣掉已繳後的金額另列，與首頁繳款提醒一致。
+      const status =
+        latestBill.statementAmount != null
+          ? `本期待繳 ${formatCurrency(
+              Math.max(
+                latestBill.statementAmount - (latestBill.paidAmount ?? 0),
+                0,
+              ),
+              latestBill.currency,
+            )}`
+          : "帳單待繳";
+      return dueDate ? `${status} · 期限 ${formatDate(dueDate)}` : status;
     }
     if (dueDate) return `繳款期限 ${formatDate(dueDate)}`;
     return card.balance == null ? "繳款期限待同步" : "繳款期限尚未提供";
