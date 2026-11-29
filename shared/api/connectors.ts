@@ -63,6 +63,8 @@ export interface ConnectorSessionState {
   verificationPending: boolean;
   verificationChannel: "app" | "email" | "sms" | null;
   verificationExpiresAt: string | null;
+  /** 銀行在最近一次成功登入時提醒定期變更密碼（目前只有中信回報）；同步照常進行。 */
+  passwordChangeRecommended?: boolean;
 }
 
 /** `GET /api/connectors/:connectorId/settings` 的非敏感設定狀態。 */

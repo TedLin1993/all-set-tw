@@ -70,7 +70,7 @@ Catalog 的 `bankCode` 是直接存款銀行代碼的唯一來源：前端資產
 2. `<ConnectorId>Config` inferred type。
 3. `parse<ConnectorId>Config`。
 4. `connectorConfigSchemas` registry entry。
-5. `connectorSessionDescriptors` registry entry：依解密後的設定回報 `sessionAvailable`、`verificationPending`、`verificationChannel` 與 `verificationExpiresAt`，不回傳任何 secret。不保存 session 的來源使用 `noSession`，只看 Browser session cookie 的來源使用 `browserCookieSession`；其他判斷放在來源 `protocol.ts` 的 `describe<ConnectorId>Session`。
+5. `connectorSessionDescriptors` registry entry：依解密後的設定回報 `sessionAvailable`、`verificationPending`、`verificationChannel` 與 `verificationExpiresAt`，不回傳任何 secret；保存銀行換密碼提醒的來源另回報 `passwordChangeRecommended`（目前只有中信）。不保存 session 的來源使用 `noSession`，只看 Browser session cookie 的來源使用 `browserCookieSession`；其他判斷放在來源 `protocol.ts` 的 `describe<ConnectorId>Session`。
 
 Schema 需要涵蓋同步期間會持久化的 secret state，否則 Zod parse 會將欄位移除。使用者可不填、但正式同步必要的 credential 可以在 schema 宣告 optional，再由 sync use case 回傳明確的 `NeedsUserActionError`。
 
@@ -402,15 +402,16 @@ Richart 帳戶是否出現在同一份存款清單、人工驗證流程與部署
 
 - **版本**：`appVer` 須與 Google Play 台灣版公開的 Android 套件版本一致（目前 `5.2.30`），`webVer` 使用 `UtilsService.getWebVersion()` 的回傳值（目前 `(1117)`），不以商店更新日期推測。版本落後時，登入或「我的貸款」等功能會回 `SVC` `0131` 要求更新。
 - **登入參數**：`/twrbm-general/ot001/010` 的 `rqData` 須另帶 `version`（同 `appVer`）、`twoStageVerify: true`、`userAgent` 與 `checkDeviceShare: "Y"`；envelope 的 `appVer` 不能代替 `version`。`userAgent` 與 HTTP `User-Agent` 使用與連接器裝置資訊一致的 Android WebView 值。
-- **裝置識別**：首次同步在任何銀行請求前產生 `deviceCode` UUID，首次握手後保存銀行發出的 `deviceSeed`，兩者都以設定版本 CAS 寫入 `encrypted_config`；之後所有請求沿用，不以新握手的 seed 覆蓋。初始化、登入或驗證失敗也保留；修改密碼只清除 `pendingSession`，修改身分證字號或使用者代號才清除兩者。銀行把未綁定設備的行銀視為陌生裝置，App 核准只完成當次登入；連接器沒有做設備綁定或網銀信任登記，行銀握手也回傳空 seed，因此目前每次同步都需要核准。
+- **裝置識別**：首次同步在任何銀行請求前產生 `deviceCode` UUID，首次握手後保存銀行發出的 `deviceSeed`，兩者都以設定版本 CAS 寫入 `encrypted_config`；之後所有請求沿用，不以新握手的 seed 覆蓋。初始化、登入或驗證失敗也保留；修改密碼只清除 `pendingSession` 與 `passwordChangeRecommended`，修改身分證字號或使用者代號才另外清除 `deviceCode`、`deviceSeed`。銀行把未綁定設備的行銀視為陌生裝置，App 核准只完成當次登入；連接器沒有做設備綁定或網銀信任登記，行銀握手也回傳空 seed，因此目前每次同步都需要核准。
 - **兩階段驗證**：回應含 `isTwoStageLogin: true` 時，把這次登入的 OAuth／驗證 token、seed、clientNo、原始加密登入資料、驗證方式與期限存入 `encrypted_config.pendingSession`，期限依 `twoStageCountDownSec`，最多五分鐘。不保存 OTP、Email、Email 驗證識別或完整回應，也不放入 `sync_cursor`、公開設定、錯誤或日誌。設定 API 只提供驗證中狀態、App／Email 方式與到期時間。
 - 手動同步接續同一次登入，不重新 bootstrap 或產生加密 PIN：
   - **App**：使用者在已綁定 App 核准後，按「我已確認，繼續同步」才呼叫 `/ot001/002`；`keepListen: true` 保留等待，`keepListen: false` 且 `twoStageVerifySuccess: true` 才接續，沒有背景輪詢。
   - **Email**：使用者按「改用 Email 驗證」才呼叫 `/ot001/003`（`genType: "2"`），回應的 Email 與驗證識別都非空才切換，同一 challenge 不重送寄信；四位數 OTP 送至 `/ot001/004` 的 `twoStageVerifyEmailAuthCode`，銀行明確回覆成功才接續。
   - 成功後以原始加密登入資料向 `/ot001/010` 傳入 `loginType: "TWO_STAGE_VERIFY"`。過期、拒絕或失敗時清除暫存，由使用者重新開始；成功登入後清除，查詢結束仍登出，不跨次重用。
-- **需要官方 App 處理**：`verifyData.verify` 為 `11` 或 `21`（聯絡方式驗證），或有 `verifySharedDeviceTimestamp`、`deviceBindBlackListCheckTimestamp` 時，停止並提示使用官方 App；後兩者的確認可能解除其他裝置綁定，不自動送出。`forcePwdChange` 非 null 時停止，提示至官方 App 變更密碼並更新設定。沒有這些訊號時才送出重複登入時間戳確認，驗證後的確認沿用 `TWO_STAGE_VERIFY` 與同一工作階段。上述狀態都標記 `needs_user_action`，暫停排程直到手動同步成功。
+- **需要官方 App 處理**：`verifyData.verify` 為 `11` 或 `21`（聯絡方式驗證），或有 `verifySharedDeviceTimestamp`、`deviceBindBlackListCheckTimestamp` 時，停止並提示使用官方 App；後兩者的確認可能解除其他裝置綁定，不自動送出。`forcePwdChange` 非 null 時停止，提示至官方 App 變更密碼並更新設定；官方 App 對 `Y`、`S` 開啟強制密碼變更頁，其他值開啟使用者代號／密碼變更頁，兩者返回都會強制登出。沒有這些訊號時才送出重複登入時間戳確認，驗證後的確認沿用 `TWO_STAGE_VERIFY` 與同一工作階段。上述狀態都標記 `needs_user_action`，暫停排程直到手動同步成功。
+- **換密碼提醒**：官方 App 只在登入回應的 `remindPwdChange` 為 `Y` 時顯示可略過的定期換密碼提醒（立即變更、下次登入再進行變更、不變更）。連接器照常查帳，在同步寫入 cursor 時一併把 `passwordChangeRecommended` 存入 `encrypted_config`，設定頁據此提醒使用者到官方 App 變更。下一次成功同步沒有提醒，或使用者更新任一帳密欄位時清除。
 - **連線**：正式環境與遠端開發由 Worker 直接連線 `https://eb.ctbcbank.com/IMP/`，本機 `npm run dev` 使用 loopback Node TLS relay。銀行以是否為已綁定裝置判斷兩階段驗證，與連線機房無關，因此不經 Durable Object 代發。免費 Cloudflare 無法保證固定的台灣出口 IP。
-- **診斷**：`ctbc_mobile_resource_failed` 與 `ctbc_login_verification_required` 只記錄銀行 HTTP 狀態、登入請求次數、版本欄位、回應碼型別、描述分類與固定的驗證旗標，不記錄帳密、帳號、cookie、token、OTP、原始 HTML 或確認時間戳。`SVC/0131` 與更新提示的分類只描述回應訊號，不代表已確認根因。
+- **診斷**：`ctbc_mobile_resource_failed` 與 `ctbc_login_verification_required` 只記錄銀行 HTTP 狀態、登入請求次數、版本欄位、回應碼型別、描述分類、固定的驗證旗標與 `passwordChange`，不記錄帳密、帳號、cookie、token、OTP、原始 HTML 或確認時間戳。登入回應帶有 `forcePwdChange` 或 `remindPwdChange` 時另記 `ctbc_login_password_change`。兩處的換密碼欄位都只保留兩個字元以內的英數代碼，其他值只記型別，缺少時為 null。`SVC/0131` 與更新提示的分類只描述回應訊號，不代表已確認根因。
 - 寫入在同一個 promotion batch 核對登入時的設定版本；期間帳密已更新時，回滾金融資料、授權合併與 cursor。
 
 #### 授權與入帳合併

@@ -209,6 +209,7 @@ describe("中信登入診斷的憑證保護", () => {
         twoStage: false,
         verificationRequired: false,
       },
+      passwordChange: { forcePwdChange: null, remindPwdChange: null },
     });
     expect(logged).not.toContain("<p>");
     expect(logged).not.toContain("更新至最新版本");
@@ -578,10 +579,15 @@ describe("中信登入診斷的憑證保護", () => {
   );
 
   it("要求換密碼時不查帳，結束登入並回傳安全的人工處理提示", async () => {
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     const fetcher = bankApi([
       loginResponse({
         code: "0000",
-        rsData: { ...privateFields, forcePwdChange: "Y" },
+        rsData: {
+          ...privateFields,
+          forcePwdChange: "Y",
+          remindPwdChange: privateValue,
+        },
       }),
       Response.json({ code: "0000" }),
     ]);
@@ -601,6 +607,13 @@ describe("中信登入診斷的憑證保護", () => {
       "/twrbm-general/ot002/010",
     ]);
     expectPrivateValuesAbsent(String(failure));
+    const logged = log.mock.calls.flat().join("\n");
+    expect(JSON.parse(logged)).toEqual({
+      event: "ctbc_login_password_change",
+      forcePwdChange: "Y",
+      remindPwdChange: "string",
+    });
+    expectPrivateValuesAbsent(logged);
   });
 
   it.each([

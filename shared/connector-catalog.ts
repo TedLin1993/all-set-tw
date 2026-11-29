@@ -259,10 +259,19 @@ export const connectorCatalog = {
       { key: "account", label: "使用者代號", type: "text" },
       { key: "password", label: "網路密碼", type: "password" },
     ],
-    secretStateFields: ["deviceCode", "deviceSeed", "pendingSession"],
-    // A password change ends the pending login, but keeps the same device.
-    // Switching customer/account identity also resets deviceCode/deviceSeed.
-    resetOnCredentialChangeFields: ["pendingSession"],
+    secretStateFields: [
+      "deviceCode",
+      "deviceSeed",
+      "pendingSession",
+      "passwordChangeRecommended",
+    ],
+    // A password change ends the pending login and the bank's change reminder,
+    // but keeps the same device. Switching customer/account identity also
+    // resets deviceCode/deviceSeed.
+    resetOnCredentialChangeFields: [
+      "pendingSession",
+      "passwordChangeRecommended",
+    ],
   },
   obank: {
     id: "obank",

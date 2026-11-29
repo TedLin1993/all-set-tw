@@ -1418,6 +1418,15 @@
         }}
       />
     {/key}
+    {#if settings.data?.passwordChangeRecommended}
+      <p
+        role="status"
+        class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+      >
+        中國信託建議變更網路密碼，目前同步照常進行。可在官方 App
+        用網銀密碼登入後變更，再回來更新這裡的密碼。
+      </p>
+    {/if}
   {/if}
   {#if connectorId === "tdcc"}
     <ConnectionProgress

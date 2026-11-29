@@ -14,7 +14,10 @@ import type { Env } from "../../../src/platform/env";
 import type { CtbcConfig } from "../../../src/sources/ctbc/protocol";
 import { syncCtbc } from "../../../src/sources/ctbc/sync";
 import { withManualSyncLock } from "../../../src/features/sync/manual-sync";
-import { getConnectorSettingsView } from "../../../src/features/connectors/service";
+import {
+  getConnectorSettingsView,
+  updateConnectorSettings,
+} from "../../../src/features/connectors/service";
 import { findNextDueSyncJob } from "../../../src/db";
 import { NeedsUserActionError } from "../../../src/features/sync/errors";
 
@@ -129,6 +132,34 @@ describe("中信裝置、互動驗證與憑證版本（隔離 D1）", () => {
     await syncCtbc(env, "scheduled");
     expect(fetcher).toHaveBeenCalledTimes(9);
     expect((await savedConfig()).config.pendingSession).toBeUndefined();
+  });
+
+  it("銀行提醒換密碼時照常同步並在設定頁提醒，沒有提醒或更新密碼後清除", async () => {
+    bankApi([...bootstrap({ remindPwdChange: "Y" }), ...emptyAccounts()]);
+    await syncCtbc(env, "scheduled");
+    expect((await savedConfig()).config.passwordChangeRecommended).toBe(true);
+    expect(await getConnectorSettingsView(env, "ctbc")).toMatchObject({
+      passwordChangeRecommended: true,
+    });
+
+    bankApi([...bootstrap({ remindPwdChange: "N" }), ...emptyAccounts()]);
+    await syncCtbc(env, "scheduled");
+    expect(
+      (await savedConfig()).config.passwordChangeRecommended,
+    ).toBeUndefined();
+
+    bankApi([...bootstrap({ remindPwdChange: "Y" }), ...emptyAccounts()]);
+    await syncCtbc(env, "scheduled");
+    const device = (await savedConfig()).config.deviceCode;
+    await updateConnectorSettings(env, "ctbc", {
+      password: "synthetic-new-password",
+    });
+    const updated = await savedConfig();
+    expect(updated.config.passwordChangeRecommended).toBeUndefined();
+    expect(updated.config.deviceCode).toBe(device);
+    expect(await getConnectorSettingsView(env, "ctbc")).toMatchObject({
+      passwordChangeRecommended: false,
+    });
   });
 
   it("跨同步沿用加密保存的裝置與 seed，不將識別保存視為銀行信任登記", async () => {
