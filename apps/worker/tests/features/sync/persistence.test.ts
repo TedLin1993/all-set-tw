@@ -1230,6 +1230,11 @@ describe("同步資料完整性（隔離 D1）", () => {
         ]);
         await expectVisible();
       }
+      if (connectorId === "taishin" || connectorId === "firstbank") {
+        // 授權之後以原識別入帳時，沿既有跨日連結更新明細，日期不退回授權日。
+        await write([make("realtime", "a", "2026-10-07", -21290, "posted")]);
+        await expectVisible();
+      }
       expect(
         (await db.prepare("PRAGMA foreign_key_check").all()).results,
       ).toEqual([]);

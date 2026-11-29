@@ -1,5 +1,8 @@
 import type { SyncWriteRecord } from "../../features/sync/persistence";
-import { cardAuthorizationLinkStatements } from "../../features/sync/card-authorization-write";
+import {
+  cardAuthorizationLinkStatements,
+  redirectedCardAuthorizedAt,
+} from "../../features/sync/card-authorization-write";
 import {
   cardAuthorizationMatchKey,
   matchCardAuthorizations,
@@ -121,6 +124,10 @@ export async function prepareTaishinAuthorizationWrite(
             ...original.payload,
             id: target.id,
             source_id: target.source_id,
+            authorized_at: redirectedCardAuthorizedAt(
+              original.payload.authorized_at,
+              target.authorized_at,
+            ),
           },
         }
       : original;
