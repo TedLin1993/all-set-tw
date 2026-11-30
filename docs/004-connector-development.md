@@ -694,7 +694,7 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 #### OKX
 
-- **用戶端**：使用 [okx-api](https://www.npmjs.com/package/okx-api) 的 `RestClient` 在 Worker 內完成 `OK-ACCESS-*` 簽章（Web Crypto）；`sources/okx/client.ts` 以自訂 axios adapter 把已簽章的請求交給 `CryptoBrowserEgress` 的 fetcher 送出，與 Binance、MAX 走同一條代發路徑。OKX 是否也拒絕 Workers 直連尚未確認，先比照另外兩家。
+- **用戶端**：使用 [okx-api](https://www.npmjs.com/package/okx-api) 的 `RestClient` 在 Worker 內完成 `OK-ACCESS-*` 簽章（Web Crypto）；`sources/okx/client.ts` 透過 `RestClient` 的 axios 設定（內建 fetch adapter 與 `env.fetch`）把已簽章的請求交給 `CryptoBrowserEgress` 的 fetcher 送出，與 Binance、MAX 走同一條代發路徑。OKX 是否也拒絕 Workers 直連尚未確認，先比照另外兩家。
 - **錢包**：交易帳戶 `GET /api/v5/account/balance` 取 `details[].eq`（已含未實現損益並扣除借款，可為負數）；資金帳戶 `GET /api/v5/asset/balances` 取 `bal`；活期簡單賺幣 `GET /api/v5/finance/savings/balance` 取 `amt`，三者依幣種合併。其他賺幣產品尚未串接。取得其他錢包後會再讀一次交易帳戶，各幣 `cashBal` 有變動（同步期間劃轉）時重新擷取整份快照，連續兩次都變動則本次同步失敗並保留前一次快照。
 - **報價**：`GET /api/v5/market/tickers?instType=SPOT`，依序使用 `X-USDT`、`X-USDC × USDC-USDT`、`X-BTC × BTC-USDT`，再乘以 MAX `usdttwd`。
 - **錯誤**：`50100`、`50101`、`50105`、`50110`、`50111`、`50113`、`50119` 為金鑰錯誤；任一錢包回金鑰錯誤都讓同步失敗；選用錢包回 `50120`（無權限，HTTP 200）時視為未開通。沒有 OKX 錯誤碼的 403／451 拋出 `OkxAccessBlockedError` 並改用備援區域。

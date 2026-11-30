@@ -1,8 +1,8 @@
 import { RestClient } from "okx-api";
 import { cryptoEndpointLabel, responseEdgeLocation } from "../crypto-holdings";
 import {
+  CRYPTO_REQUEST_TIMEOUT_MS,
   MAX_API_BASE_URL,
-  cryptoRequestSignal,
   fetchUsdtTwdRate,
   type CryptoFetch,
 } from "../crypto-prices";
@@ -40,15 +40,13 @@ export type OkxClientOptions = {
   signal?: AbortSignal;
 };
 
-type OkxRequestOptions = NonNullable<
-  ConstructorParameters<typeof RestClient>[1]
->;
-type OkxAdapter = Extract<NonNullable<OkxRequestOptions["adapter"]>, Function>;
-type OkxAdapterConfig = Parameters<OkxAdapter>[0];
-
 /** okx-api 拋出的未成功回應（`parse_exceptions: false`）。 */
 type OkxRejected = {
-  response: { status: number; data: unknown; request?: { edge?: string } };
+  response: {
+    status: number;
+    data: unknown;
+    headers?: Record<string, unknown>;
+  };
 };
 
 function isOkxRejected(error: unknown): error is OkxRejected {
@@ -60,58 +58,25 @@ function isOkxRejected(error: unknown): error is OkxRejected {
   );
 }
 
-/**
- * okx-api 在 Worker 內完成 OK-ACCESS-* 簽章，這個 adapter 只把已簽章的請求交給
- * `fetcher`（Browser Run 代發）送出，secret 不離開 Worker。
- */
-function createFetcherAdapter(fetcher: CryptoFetch, signal?: AbortSignal) {
-  const adapter = async (config: OkxAdapterConfig) => {
-    // query 必須與 okx-api 簽章時的字串完全一致（`key=value` 以 `&` 串接、不另外編碼），
-    // 改用 URLSearchParams 重組會把 `,` 等字元編碼，簽章便對不上（50113）。
-    const query = Object.entries(
-      (config.params ?? {}) as Record<string, unknown>,
-    )
-      .filter(([, value]) => value !== undefined)
-      .map(([key, value]) => `${key}=${String(value)}`)
-      .join("&");
-    const url = `${config.baseURL ?? ""}${config.url ?? ""}${query ? `?${query}` : ""}`;
-    const headers: Record<string, string> = {};
-    for (const [key, value] of Object.entries(config.headers?.toJSON() ?? {})) {
-      if (value !== undefined && value !== null) headers[key] = String(value);
-    }
-    const method = (config.method ?? "get").toUpperCase();
-    const response = await fetcher(url, {
-      method,
-      headers,
-      body:
-        method === "GET" || config.data === undefined
-          ? undefined
-          : typeof config.data === "string"
-            ? config.data
-            : JSON.stringify(config.data),
-      signal: cryptoRequestSignal(signal),
-    });
-    const text = await response.text();
-    let data: unknown;
-    try {
-      data = text ? JSON.parse(text) : undefined;
-    } catch {
-      data = undefined;
-    }
-    return {
-      data,
-      status: response.status,
-      statusText: response.statusText,
-      headers: {},
-      config,
-      request: { edge: responseEdgeLocation(response) },
-    };
-  };
-  return adapter as OkxAdapter;
+/** 與 okx-api 簽章時相同的 query 字串（`key=value` 以 `&` 串接、不另外編碼）。 */
+function signedQuery(params: Record<string, unknown>) {
+  return Object.entries(params)
+    .filter(([, value]) => value !== undefined)
+    .map(([key, value]) => `${key}=${String(value)}`)
+    .join("&");
+}
+
+function edgeFromHeaders(headers: Record<string, unknown> | undefined) {
+  const entries = Object.entries(headers ?? {}).map(
+    ([key, value]) => [key, String(value)] as [string, string],
+  );
+  return responseEdgeLocation(new Response(null, { headers: entries }));
 }
 
 function createOkxClient(options: OkxClientOptions) {
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
+  // okx-api 在 Worker 內完成 OK-ACCESS-* 簽章；第二個參數是 axios 設定，用內建的 fetch
+  // adapter 把已簽章的請求交給 `fetcher`（Browser Run 代發），secret 不離開 Worker。
   const client = new RestClient(
     {
       apiKey: options.apiKey,
@@ -119,7 +84,23 @@ function createOkxClient(options: OkxClientOptions) {
       apiPass: options.passphrase,
       parse_exceptions: false,
     },
-    { adapter: createFetcherAdapter(fetcher, options.signal) },
+    {
+      adapter: "fetch",
+      env: {
+        // axios 把取消 signal 放在 Request 上，代發 fetcher 讀的是 init.signal。
+        fetch: (input: RequestInfo | URL, init?: RequestInit) =>
+          fetcher(input, {
+            ...init,
+            signal: input instanceof Request ? input.signal : init?.signal,
+          }),
+      },
+      // workerd 不支援 axios 預設的 `cache: "default"`。
+      fetchOptions: { cache: "no-store" },
+      signal: options.signal,
+      timeout: CRYPTO_REQUEST_TIMEOUT_MS,
+      // query 必須與簽章字串完全一致；axios 預設的編碼會讓部分字元的簽章對不上（50113）。
+      paramsSerializer: { serialize: signedQuery },
+    },
   );
 
   /** 把 okx-api 的未成功回應轉成與 Binance／MAX 一致的錯誤類別。 */
@@ -129,19 +110,19 @@ function createOkxClient(options: OkxClientOptions) {
       result = await task();
     } catch (error) {
       if (!isOkxRejected(error)) throw error;
-      const { status, data, request } = error.response;
+      const { status, data, headers } = error.response;
       const rawCode =
         data && typeof data === "object" && "code" in data
           ? String((data as { code: unknown }).code)
           : undefined;
       const code = rawCode && rawCode !== "0" ? rawCode : undefined;
       if ((status === 403 || status === 451) && code === undefined) {
-        throw new OkxAccessBlockedError(status, request?.edge);
+        throw new OkxAccessBlockedError(status, edgeFromHeaders(headers));
       }
       if (code !== undefined && OKX_CREDENTIAL_ERROR_CODES.has(code)) {
         throw new OkxCredentialError();
       }
-      if (status === 200 && data === undefined) {
+      if (status === 200 && (data === null || typeof data !== "object")) {
         // 成功狀態卻不是 JSON（例如 HTML 維護頁），不可當成沒有資產。
         throw new Error(
           `OKX ${cryptoEndpointLabel(endpoint)} 回應格式異常，無法同步`,
