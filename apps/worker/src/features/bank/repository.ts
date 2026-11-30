@@ -259,46 +259,20 @@ export async function listBankTransactionsByIds(db: D1Database, ids: string[]) {
 
 export async function listBankTransactionsForTransferMatching(
   db: D1Database,
-  transactions: Array<Pick<BankTransactionPageRow, "amount" | "currency">>,
-  days: string[] = [],
+  days: string[],
 ) {
-  const amounts = [
-    ...new Set(
-      transactions
-        .filter(
-          (transaction) =>
-            Number.isFinite(transaction.amount) && transaction.amount !== 0,
-        )
-        .map((transaction) => Math.abs(transaction.amount)),
-    ),
-  ];
-  const currencies = [
-    ...new Set(
-      transactions
-        .map((transaction) => transaction.currency.trim().toUpperCase())
-        .filter(Boolean),
-    ),
-  ];
-  if (amounts.length === 0 || currencies.length === 0) return [];
-
   const matchDays = [...new Set(days.filter(Boolean))];
+  if (matchDays.length === 0) return [];
+
   return bankTransactionQuery(db)
     .where(
       and(
         visibleBankTransactionFilter,
         eq(txn.status, "posted"),
         ne(txn.amount, 0),
-        sql`ABS(txn.amount) IN (
-          SELECT CAST(value AS INTEGER) FROM json_each(${JSON.stringify(amounts)})
+        sql`(${bankTransactionDay}) IN (
+          SELECT value FROM json_each(${JSON.stringify(matchDays)})
         )`,
-        sql`UPPER(TRIM(txn.currency)) IN (
-          SELECT UPPER(TRIM(value)) FROM json_each(${JSON.stringify(currencies)})
-        )`,
-        matchDays.length > 0
-          ? sql`(${bankTransactionDay}) IN (
-              SELECT value FROM json_each(${JSON.stringify(matchDays)})
-            )`
-          : undefined,
       ),
     )
     .all();
