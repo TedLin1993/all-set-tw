@@ -66,18 +66,21 @@ function isOkxRejected(error: unknown): error is OkxRejected {
  */
 function createFetcherAdapter(fetcher: CryptoFetch, signal?: AbortSignal) {
   const adapter = async (config: OkxAdapterConfig) => {
-    const url = new URL(`${config.baseURL ?? ""}${config.url ?? ""}`);
-    for (const [key, value] of Object.entries(
+    // query 必須與 okx-api 簽章時的字串完全一致（`key=value` 以 `&` 串接、不另外編碼），
+    // 改用 URLSearchParams 重組會把 `,` 等字元編碼，簽章便對不上（50113）。
+    const query = Object.entries(
       (config.params ?? {}) as Record<string, unknown>,
-    )) {
-      if (value !== undefined) url.searchParams.set(key, String(value));
-    }
+    )
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => `${key}=${String(value)}`)
+      .join("&");
+    const url = `${config.baseURL ?? ""}${config.url ?? ""}${query ? `?${query}` : ""}`;
     const headers: Record<string, string> = {};
     for (const [key, value] of Object.entries(config.headers?.toJSON() ?? {})) {
       if (value !== undefined && value !== null) headers[key] = String(value);
     }
     const method = (config.method ?? "get").toUpperCase();
-    const response = await fetcher(url.toString(), {
+    const response = await fetcher(url, {
       method,
       headers,
       body:
