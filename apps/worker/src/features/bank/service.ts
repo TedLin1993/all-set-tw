@@ -38,6 +38,7 @@ import { listAiClassifications } from "../classification/ai-repository";
 import {
   findAutomaticCreditOffsetTransactionIds,
   findAutomaticTransferTransactionIds,
+  findOwnAccountMaskedTransferIds,
   getAutomaticTransferDay,
 } from "./transfer-matching";
 import {
@@ -119,7 +120,7 @@ export async function getBankPage(
     hasMore,
     last: page.at(-1),
     accounts: await presentBankAccounts(db, accounts),
-    transactions: await presentBankTransactions(db, page, rules),
+    transactions: await presentBankTransactions(db, page, rules, accounts),
   };
 }
 
@@ -136,18 +137,24 @@ export async function getBankRange(
   ]);
   return {
     accounts: await presentBankAccounts(db, accounts),
-    transactions: await presentBankTransactions(db, transactions, rules),
+    transactions: await presentBankTransactions(
+      db,
+      transactions,
+      rules,
+      accounts,
+    ),
   };
 }
 
 /** 依 ID 讀取可見交易，呈現與分類方式與區間讀取相同。 */
 export async function getBankTransactionsByIds(db: D1Database, ids: string[]) {
   if (ids.length === 0) return [];
-  return presentBankTransactions(
-    db,
-    await listBankTransactionsByIds(db, ids),
-    loadClassificationRules(db),
-  );
+  const rules = loadClassificationRules(db);
+  const [accounts, transactions] = await Promise.all([
+    listBankAccounts(db),
+    listBankTransactionsByIds(db, ids),
+  ]);
+  return presentBankTransactions(db, transactions, rules, accounts);
 }
 
 function loadClassificationOverrides(
@@ -168,6 +175,7 @@ async function presentBankTransactions(
   db: D1Database,
   transactions: BankTransactionPageRow[],
   rules: Promise<Settled<ClassificationRuleMatchRow[]>>,
+  accounts: BankAccountRows,
 ) {
   // Page overrides load beside the transfer candidates; only candidates from
   // outside the page need a further round trip.
@@ -281,6 +289,28 @@ async function presentBankTransactions(
   const automaticCreditOffsetIds = classificationsReady
     ? findAutomaticCreditOffsetTransactionIds(eligibleTransactions)
     : new Set<string>();
+  if (classificationsReady && accounts.length > 0) {
+    const maskedTransferCandidates = eligibleTransactions.filter(
+      (transaction) => {
+        if (
+          !pageIds.has(transaction.id) ||
+          automaticTransferIds.has(transaction.id) ||
+          automaticCreditOffsetIds.has(transaction.id)
+        )
+          return false;
+        return (
+          classificationMap.get(transaction.id)?.excludedFromCalculation !==
+          true
+        );
+      },
+    );
+    for (const id of findOwnAccountMaskedTransferIds(
+      maskedTransferCandidates,
+      accounts,
+    )) {
+      automaticTransferIds.add(id);
+    }
+  }
   const calculatedTransactions = transactionsForClassification.filter(
     (transaction) =>
       !resolveCalculationExclusion({
@@ -375,32 +405,26 @@ async function presentBankTransactions(
   );
 }
 
+/**
+ * Loads every posted transaction on the visible days, so a page decides
+ * transfer pairs over the same same-day candidates as a whole-month read.
+ */
 async function loadTransferCandidates(
   db: D1Database,
   transactions: BankTransactionPageRow[],
 ) {
   if (transactions.length === 0) return transactions;
 
-  const visibleKeys = new Set(
+  const days = new Set(
     transactions
-      .map(transferMatchKey)
-      .filter((key): key is string => key !== undefined),
+      .map(getAutomaticTransferDay)
+      .filter((day): day is string => day !== undefined),
   );
-  if (visibleKeys.size === 0) return transactions;
+  if (days.size === 0) return transactions;
 
   let candidates: BankTransactionPageRow[];
   try {
-    candidates = await listBankTransactionsForTransferMatching(
-      db,
-      transactions,
-      [
-        ...new Set(
-          transactions
-            .map(getAutomaticTransferDay)
-            .filter((day): day is string => day !== undefined),
-        ),
-      ],
-    );
+    candidates = await listBankTransactionsForTransferMatching(db, [...days]);
   } catch (error) {
     console.error("[transfer] load transfer candidates failed:", error);
     return transactions;
@@ -410,19 +434,11 @@ async function loadTransferCandidates(
     transactions.map((transaction) => [transaction.id, transaction]),
   );
   for (const candidate of candidates) {
-    if (visibleKeys.has(transferMatchKey(candidate) ?? ""))
+    const day = getAutomaticTransferDay(candidate);
+    if (day && days.has(day) && !byId.has(candidate.id))
       byId.set(candidate.id, candidate);
   }
   return [...byId.values()];
-}
-
-function transferMatchKey(transaction: BankTransactionPageRow) {
-  const day = getAutomaticTransferDay(transaction);
-  if (!day || !Number.isFinite(transaction.amount) || transaction.amount === 0)
-    return undefined;
-  const currency = transaction.currency.trim().toUpperCase();
-  if (!currency) return undefined;
-  return `${day}\u0000${currency}\u0000${Math.abs(transaction.amount)}`;
 }
 
 /** Loads earlier card purchases that refunds on the page may return. */

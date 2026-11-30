@@ -124,4 +124,58 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
     });
     expect(result.get("payment")?.excludedFromCalculation).toBe(true);
   });
+
+  it("證券交割、定期定額買股與申購款項預設歸為投資並排除計算，股利、捐款與處理費維持計入", async () => {
+    const cases: Array<[id: string, description: string, amount: number]> = [
+      ["stockPay", "股票款 · 9A95-範例證券", -42_000],
+      ["brokerTransfer", "證券交割款轉出", -50_000],
+      ["dcaBuy", "定期買股 · 9A95", -5_000],
+      ["dcaFund", "基金定期定額扣款", -3_000],
+      ["ipoHold", "申購預扣", -100_000],
+      ["ipoRefund", "申購退還 · 範例股票", 100_000],
+      ["dividend", "股票股利", 3_200],
+      ["fundDist", "基金配息", 1_500],
+      ["dcaDonation", "範例基金會定期定額捐款", -1_000],
+      ["ipoHandlingFee", "新股申購處理費", -20],
+      ["ipoFee", "申購手續費", -50],
+      ["highYieldDca", "高股息ETF定期定額扣款", -3_000],
+      ["politicalDca", "定期定額政治獻金", -500],
+    ];
+    const result = await resolveClassifications(
+      db,
+      cases.map(([id, description, amount]) => ({
+        id,
+        description,
+        counterparty: description,
+        sourceId: "bank",
+        amount,
+      })),
+    );
+
+    expect(
+      Object.fromEntries(
+        cases.map(([id]) => [
+          id,
+          {
+            categoryId: result.get(id)?.categoryId,
+            excluded: Boolean(result.get(id)?.excludedFromCalculation),
+          },
+        ]),
+      ),
+    ).toEqual({
+      stockPay: { categoryId: "investment", excluded: true },
+      brokerTransfer: { categoryId: "investment", excluded: true },
+      dcaBuy: { categoryId: "investment", excluded: true },
+      dcaFund: { categoryId: "investment", excluded: true },
+      ipoHold: { categoryId: "investment", excluded: true },
+      ipoRefund: { categoryId: "investment", excluded: true },
+      dividend: { categoryId: "other-income", excluded: false },
+      fundDist: { categoryId: "other-income", excluded: false },
+      dcaDonation: { categoryId: "donation", excluded: false },
+      ipoHandlingFee: { categoryId: "other", excluded: false },
+      ipoFee: { categoryId: "fee", excluded: false },
+      highYieldDca: { categoryId: "investment", excluded: true },
+      politicalDca: { categoryId: "donation", excluded: false },
+    });
+  });
 });
