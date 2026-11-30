@@ -1,8 +1,8 @@
 import { RestClient } from "okx-api";
 import { cryptoEndpointLabel, responseEdgeLocation } from "../crypto-holdings";
 import {
-  CRYPTO_REQUEST_TIMEOUT_MS,
   MAX_API_BASE_URL,
+  cryptoRequestSignal,
   fetchUsdtTwdRate,
   type CryptoFetch,
 } from "../crypto-prices";
@@ -66,6 +66,22 @@ function signedQuery(params: Record<string, unknown>) {
     .join("&");
 }
 
+/**
+ * 沒有 HTTP 回應的錯誤來自代發 fetcher（容量不足、逾時、網路），axios 的 fetch
+ * adapter 會把它包成 AxiosError 並放在 `cause`。還原原本的錯誤，讓
+ * `BrowserRunCapacityError` 等仍由 `sourceSyncErrorOf()` 分類（例如 `BROWSER_BUSY`）。
+ */
+function fetcherErrorOf(error: unknown) {
+  if (
+    error instanceof Error &&
+    (error as { isAxiosError?: boolean }).isAxiosError === true &&
+    error.cause !== undefined
+  ) {
+    return error.cause;
+  }
+  return error;
+}
+
 function edgeFromHeaders(headers: Record<string, unknown> | undefined) {
   const entries = Object.entries(headers ?? {}).map(
     ([key, value]) => [key, String(value)] as [string, string],
@@ -87,17 +103,16 @@ function createOkxClient(options: OkxClientOptions) {
     {
       adapter: "fetch",
       env: {
-        // axios 把取消 signal 放在 Request 上，代發 fetcher 讀的是 init.signal。
+        // 逾時與取消和 Binance／MAX 一樣交給代發 fetcher（cryptoRequestSignal），
+        // 拋出的錯誤因此與直接呼叫 fetcher 相同。
         fetch: (input: RequestInfo | URL, init?: RequestInit) =>
           fetcher(input, {
             ...init,
-            signal: input instanceof Request ? input.signal : init?.signal,
+            signal: cryptoRequestSignal(options.signal),
           }),
       },
       // workerd 不支援 axios 預設的 `cache: "default"`。
       fetchOptions: { cache: "no-store" },
-      signal: options.signal,
-      timeout: CRYPTO_REQUEST_TIMEOUT_MS,
       // query 必須與簽章字串完全一致；axios 預設的編碼會讓部分字元的簽章對不上（50113）。
       paramsSerializer: { serialize: signedQuery },
     },
@@ -109,7 +124,7 @@ function createOkxClient(options: OkxClientOptions) {
     try {
       result = await task();
     } catch (error) {
-      if (!isOkxRejected(error)) throw error;
+      if (!isOkxRejected(error)) throw fetcherErrorOf(error);
       const { status, data, headers } = error.response;
       const rawCode =
         data && typeof data === "object" && "code" in data
