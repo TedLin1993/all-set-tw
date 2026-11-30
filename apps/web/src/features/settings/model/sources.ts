@@ -39,7 +39,7 @@ export function sourceCapabilitySummary(source: ConnectorSource) {
 
 /** 加密貨幣交易所來源；新增資料來源選擇器將其獨立成一組，並使用比特幣圖示。 */
 export function isCryptoSource(id: ConnectorId) {
-  return id === "binance" || id === "max";
+  return id === "binance" || id === "max" || id === "okx";
 }
 
 export function sourceIcon(id: ConnectorId) {

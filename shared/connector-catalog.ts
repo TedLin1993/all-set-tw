@@ -615,6 +615,26 @@ export const connectorCatalog = {
     secretStateFields: [],
     resetOnCredentialChangeFields: [],
   },
+  okx: {
+    id: "okx",
+    title: "OKX",
+    bankCode: null,
+    connectionMode: "api_credentials",
+    scopes: ["all"],
+    capabilities: ["investment_position", "net_worth_history"],
+    publicFields: [],
+    credentialFields: [
+      {
+        key: "apiKey",
+        label: "API Key（僅開啟讀取權限）",
+        type: "text",
+      },
+      { key: "apiSecret", label: "Secret Key", type: "password" },
+      { key: "passphrase", label: "Passphrase", type: "password" },
+    ],
+    secretStateFields: [],
+    resetOnCredentialChangeFields: [],
+  },
   chb: {
     id: "chb",
     title: "彰化銀行",

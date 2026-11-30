@@ -71,6 +71,7 @@ import { syncSkbank } from "../../sources/skbank/sync";
 import { syncUbot } from "../../sources/ubot/sync";
 import { syncBinance } from "../../sources/binance/sync";
 import { syncMax } from "../../sources/max/sync";
+import { syncOkx } from "../../sources/okx/sync";
 import { syncSinotrade } from "../../sources/sinotrade/sync";
 import { syncEsun } from "../../sources/esun/sync";
 import {
@@ -396,6 +397,9 @@ export const connectorRuntimeRegistry: Record<
   },
   max: {
     run: (env, trigger) => syncMax(env, trigger),
+  },
+  okx: {
+    run: (env, trigger) => syncOkx(env, trigger),
   },
   sinotrade: { run: (env, trigger) => syncSinotrade(env, trigger) },
   chb: {

@@ -18,6 +18,7 @@ export const CRYPTO_EGRESS_ORIGINS: Readonly<Record<string, string>> = {
   "https://fapi.binance.com": "/fapi/v1/ping",
   "https://dapi.binance.com": "/dapi/v1/ping",
   "https://max-api.maicoin.com": "/api/v3/ticker?market=usdttwd",
+  "https://www.okx.com": "/api/v5/public/time",
 };
 
 const PAGE_TIMEOUT_MS = 20_000;

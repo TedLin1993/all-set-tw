@@ -33,6 +33,7 @@ import { feibConfigSchema } from "./feib/protocol";
 import { ubotConfigSchema } from "./ubot/protocol";
 import { binanceConfigSchema } from "./binance/protocol";
 import { maxConfigSchema } from "./max/protocol";
+import { okxConfigSchema } from "./okx/protocol";
 import { chbConfigSchema } from "./chb/protocol";
 import {
   sinotradeConfigSchema,
@@ -60,6 +61,7 @@ export const connectorConfigSchemas = {
   ubot: ubotConfigSchema,
   binance: binanceConfigSchema,
   max: maxConfigSchema,
+  okx: okxConfigSchema,
   chb: chbConfigSchema,
   sinotrade: sinotradeConfigSchema,
 } satisfies Record<ConnectorId, z.ZodType>;
@@ -107,6 +109,7 @@ const connectorSessionDescriptors = {
   ubot: noSession,
   binance: noSession,
   max: noSession,
+  okx: noSession,
   chb: noSession,
   sinotrade: describeSinotradeSession,
 } satisfies Record<ConnectorId, SessionDescriptor>;
