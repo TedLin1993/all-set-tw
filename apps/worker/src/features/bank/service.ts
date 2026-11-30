@@ -40,8 +40,6 @@ import {
   findAutomaticTransferTransactionIds,
   findOwnAccountMaskedTransferIds,
   getAutomaticTransferDay,
-  isFeeTransferAmountCompatible,
-  isFxExchangeCandidatePair,
 } from "./transfer-matching";
 import {
   findSameDayRefundOffsetTransactionIds,
@@ -407,28 +405,22 @@ async function presentBankTransactions(
   );
 }
 
+/**
+ * Loads every posted transaction on the visible days, so a page decides
+ * transfer pairs over the same same-day candidates as a whole-month read.
+ */
 async function loadTransferCandidates(
   db: D1Database,
   transactions: BankTransactionPageRow[],
 ) {
   if (transactions.length === 0) return transactions;
 
-  const visibleByDayCurrency = new Map<string, BankTransactionPageRow[]>();
-  const visibleByDay = new Map<string, BankTransactionPageRow[]>();
-  const days = new Set<string>();
-  for (const transaction of transactions) {
-    const key = transferDayCurrencyKey(transaction);
-    const day = getAutomaticTransferDay(transaction);
-    if (!key || !day) continue;
-    const list = visibleByDayCurrency.get(key) ?? [];
-    list.push(transaction);
-    visibleByDayCurrency.set(key, list);
-    const dayList = visibleByDay.get(day) ?? [];
-    dayList.push(transaction);
-    visibleByDay.set(day, dayList);
-    days.add(day);
-  }
-  if (visibleByDayCurrency.size === 0) return transactions;
+  const days = new Set(
+    transactions
+      .map(getAutomaticTransferDay)
+      .filter((day): day is string => day !== undefined),
+  );
+  if (days.size === 0) return transactions;
 
   let candidates: BankTransactionPageRow[];
   try {
@@ -441,56 +433,12 @@ async function loadTransferCandidates(
   const byId = new Map(
     transactions.map((transaction) => [transaction.id, transaction]),
   );
-  const secondaryExactKeys = new Set<string>();
   for (const candidate of candidates) {
-    const dayCurrency = transferDayCurrencyKey(candidate);
     const day = getAutomaticTransferDay(candidate);
-    if (!dayCurrency || !day) continue;
-    const absAmount = Math.abs(candidate.amount);
-    const sameCurrencyVisible = visibleByDayCurrency.get(dayCurrency) ?? [];
-    if (
-      sameCurrencyVisible.some((item) => Math.abs(item.amount) === absAmount)
-    ) {
+    if (day && days.has(day) && !byId.has(candidate.id))
       byId.set(candidate.id, candidate);
-      continue;
-    }
-    if (
-      sameCurrencyVisible.some((item) =>
-        isFeeTransferAmountCompatible(item, candidate),
-      ) ||
-      (visibleByDay.get(day) ?? []).some((item) =>
-        isFxExchangeCandidatePair(item, candidate),
-      )
-    ) {
-      byId.set(candidate.id, candidate);
-      secondaryExactKeys.add(`${dayCurrency}\u0000${absAmount}`);
-    }
-  }
-  // Keep exact-amount counterparts of fee/FX candidates so a paged match never
-  // steals a transaction that pairs exactly on another page.
-  if (secondaryExactKeys.size > 0) {
-    for (const candidate of candidates) {
-      if (byId.has(candidate.id)) continue;
-      const dayCurrency = transferDayCurrencyKey(candidate);
-      if (!dayCurrency) continue;
-      if (
-        secondaryExactKeys.has(
-          `${dayCurrency}\u0000${Math.abs(candidate.amount)}`,
-        )
-      )
-        byId.set(candidate.id, candidate);
-    }
   }
   return [...byId.values()];
-}
-
-function transferDayCurrencyKey(transaction: BankTransactionPageRow) {
-  const day = getAutomaticTransferDay(transaction);
-  if (!day || !Number.isFinite(transaction.amount) || transaction.amount === 0)
-    return undefined;
-  const currency = transaction.currency.trim().toUpperCase();
-  if (!currency) return undefined;
-  return `${day}\u0000${currency}`;
 }
 
 /** Loads earlier card purchases that refunds on the page may return. */

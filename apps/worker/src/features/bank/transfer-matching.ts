@@ -4,6 +4,7 @@ export type TransferMatchTransaction = {
   transferPeerId?: string | null;
   accountId: string;
   accountLast4?: string | null;
+  bankCode?: string | null;
   amount: number;
   currency: string;
   accountType?: string | null;
@@ -18,8 +19,12 @@ export type OwnDepositAccount = {
   id: string;
   accountType?: string | null;
   accountLast4?: string | null;
+  bankCode?: string | null;
   currency: string;
 };
+
+/** 摘要中遮罩帳號指向的帳戶；銀行代碼只在緊貼帳號前時才取得。 */
+type MaskedAccountRef = { bankCode: string | null; last4: string };
 
 type TransferCandidateGroup = {
   positive: TransferMatchTransaction[];
@@ -43,9 +48,12 @@ const OWN_DEPOSIT_ACCOUNT_TYPES = new Set([
 const TRANSFER_TEXT_PATTERN =
   /(?:轉帳|轉入|轉出|轉存|跨轉|跨行|匯款|匯入|匯出|通匯|網銀轉|行動轉|\batm\b|transfer|remit)/iu;
 
-const SINGLE_SIDE_EXCLUDE_PATTERN = /(?:手續費|服務費|信用卡|卡費|還款)/u;
+const SINGLE_SIDE_EXCLUDE_PATTERN = /(?:手續費|服務費|匯費|信用卡|卡費|還款)/u;
 
-const FEE_ONLY_TEXT_PATTERN = /(?:手續費|服務費)/u;
+const FEE_ONLY_TEXT_PATTERN = /(?:手續費|服務費|匯費)/u;
+
+/** 轉帳金額內含手續費的合併扣款，不視為獨立的手續費列。 */
+const FEE_INCLUDED_TEXT_PATTERN = /含(?:手續費|匯費)/u;
 
 const FX_EXCHANGE_TEXT_PATTERN =
   /(?:換匯|結購|結售|買匯|賣匯|外幣買賣|外匯買賣|匯兌|\bfx\s?exchange\b|\bcurrency\s?exchange\b)/iu;
@@ -54,12 +62,14 @@ const FX_SUPPORTING_TEXT_PATTERN =
   /(?:外幣|外匯|美金|美元|日幣|日圓|歐元|港幣|澳幣|英鎊|人民幣|加幣|瑞郎|新幣|\b(?:usd|jpy|eur|hkd|aud|gbp|cny|cad|chf|sgd|twd)\b)/iu;
 
 const FX_EXCLUDE_TEXT_PATTERN =
-  /(?:手續費|服務費|利息|股息|股利|配息|薪資|獎金|卡費|信用卡|還款)/u;
+  /(?:手續費|服務費|匯費|利息|股息|股利|配息|薪資|獎金|卡費|信用卡|還款)/u;
 
 /** 同銀行跨幣別即時換匯容許的交易時間差（60 秒）。 */
 const FX_SAME_MINUTE_WINDOW_MS = 60_000;
 
-const MASKED_ACCOUNT_LAST4_PATTERN = /(?:[*•●]{3,}|[xX]{3,})(\d{4})(?!\d)/gu;
+/** 遮罩帳號末四碼，可帶緊貼在前的 3 碼銀行代碼（例如 `822-****1234`）。 */
+const MASKED_ACCOUNT_PATTERN =
+  /(?:(?<!\d)(\d{3})[\s\-－:：/)）]*)?(?:[*•●]{3,}|[xX]{3,})(\d{4})(?!\d)/gu;
 
 /**
  * Finds deterministic pairs of posted transactions that may represent a
@@ -213,16 +223,17 @@ export function findOwnAccountMaskedTransferIds(
   transactions: TransferMatchTransaction[],
   ownAccounts: OwnDepositAccount[],
 ): Set<string> {
-  const accountsByCurrencyLast4 = new Map<string, Set<string>>();
+  const accountsByCurrencyLast4 = new Map<string, OwnDepositAccount[]>();
   for (const account of ownAccounts) {
     if (!OWN_DEPOSIT_ACCOUNT_TYPES.has(account.accountType ?? "")) continue;
     const last4 = normalizeAccountLast4(account.accountLast4);
     const currency = account.currency.trim().toUpperCase();
     if (!last4 || !currency) continue;
     const key = `${currency}\u0000${last4}`;
-    const ids = accountsByCurrencyLast4.get(key) ?? new Set<string>();
-    ids.add(account.id);
-    accountsByCurrencyLast4.set(key, ids);
+    accountsByCurrencyLast4.set(key, [
+      ...(accountsByCurrencyLast4.get(key) ?? []),
+      account,
+    ]);
   }
 
   const matched = new Set<string>();
@@ -250,105 +261,16 @@ export function findOwnAccountMaskedTransferIds(
     )
       continue;
 
-    const ownLast4 = normalizeAccountLast4(transaction.accountLast4);
-    for (const last4 of extractMaskedAccountLast4s(text)) {
-      if (ownLast4 && last4 === ownLast4) continue;
-      const accountIds = accountsByCurrencyLast4.get(
-        `${currency}\u0000${last4}`,
-      );
-      if (!accountIds) continue;
-      if ([...accountIds].some((id) => id !== transaction.accountId)) {
-        matched.add(transaction.id);
-        break;
-      }
-    }
+    const isOwnTransfer = counterpartyAccountRefs(transaction).some((ref) =>
+      (accountsByCurrencyLast4.get(`${currency}\u0000${ref.last4}`) ?? []).some(
+        (account) =>
+          account.id !== transaction.accountId && refersToAccount(ref, account),
+      ),
+    );
+    if (isOwnTransfer) matched.add(transaction.id);
   }
 
   return matched;
-}
-
-/**
- * Checks whether two posted transactions can form a TWD transfer pair with a
- * fee difference (used by both candidate loading and fee-based pairing).
- */
-export function isFeeTransferAmountCompatible(
-  left: Pick<
-    TransferMatchTransaction,
-    "accountId" | "accountType" | "amount" | "currency"
-  >,
-  right: Pick<
-    TransferMatchTransaction,
-    "accountId" | "accountType" | "amount" | "currency"
-  >,
-) {
-  if (left.accountId === right.accountId) return false;
-  if (
-    left.accountType === "credit" ||
-    left.accountType === "time_deposit" ||
-    right.accountType === "credit" ||
-    right.accountType === "time_deposit"
-  )
-    return false;
-  const currency = left.currency.trim().toUpperCase();
-  if (currency !== "TWD" || currency !== right.currency.trim().toUpperCase())
-    return false;
-  if (
-    !Number.isFinite(left.amount) ||
-    !Number.isFinite(right.amount) ||
-    left.amount === 0 ||
-    right.amount === 0 ||
-    left.amount > 0 === right.amount > 0
-  )
-    return false;
-  const positiveAmount = left.amount > 0 ? left.amount : right.amount;
-  const negativeAmount = left.amount < 0 ? left.amount : right.amount;
-  const fee = roundMoney(-negativeAmount - positiveAmount);
-  return (
-    fee > 0 && fee < positiveAmount && fee <= MAX_TWD_TRANSFER_FEE_WITH_LAST4
-  );
-}
-
-/**
- * Checks whether two posted transactions can form a same-bank cross-currency
- * FX exchange pair (for example TWD <-> USD on the same bank connector).
- */
-export function isFxExchangeCandidatePair(
-  left: Pick<
-    TransferMatchTransaction,
-    "connectorId" | "accountId" | "accountType" | "amount" | "currency"
-  >,
-  right: Pick<
-    TransferMatchTransaction,
-    "connectorId" | "accountId" | "accountType" | "amount" | "currency"
-  >,
-) {
-  if (!left.connectorId || left.connectorId !== right.connectorId) return false;
-  if (left.accountId === right.accountId) return false;
-  if (
-    isNonFxAccountType(left.accountType) ||
-    isNonFxAccountType(right.accountType)
-  )
-    return false;
-  const leftCurrency = left.currency.trim().toUpperCase();
-  const rightCurrency = right.currency.trim().toUpperCase();
-  if (!leftCurrency || !rightCurrency || leftCurrency === rightCurrency)
-    return false;
-  return (
-    Number.isFinite(left.amount) &&
-    Number.isFinite(right.amount) &&
-    left.amount !== 0 &&
-    right.amount !== 0 &&
-    left.amount > 0 !== right.amount > 0
-  );
-}
-
-function isNonFxAccountType(accountType?: string | null) {
-  return (
-    accountType === "credit" ||
-    accountType === "time_deposit" ||
-    accountType === "loan" ||
-    accountType === "stored_value"
-  );
 }
 
 export function getAutomaticTransferDay(
@@ -546,29 +468,56 @@ function normalizeAccountLast4(value?: string | null) {
   return trimmed && /^\d{4}$/.test(trimmed) ? trimmed : null;
 }
 
-function extractMaskedAccountLast4s(text: string) {
-  const found = new Set<string>();
-  for (const match of text.matchAll(MASKED_ACCOUNT_LAST4_PATTERN)) {
-    if (match[1]) found.add(match[1]);
+/** 摘要中指向其他帳戶的遮罩帳號；與本帳戶末四碼相同的不算。 */
+function counterpartyAccountRefs(
+  transaction: Pick<
+    TransferMatchTransaction,
+    "description" | "counterparty" | "accountLast4"
+  >,
+): MaskedAccountRef[] {
+  const ownLast4 = normalizeAccountLast4(transaction.accountLast4);
+  const refs = new Map<string, MaskedAccountRef>();
+  for (const match of transactionText(transaction).matchAll(
+    MASKED_ACCOUNT_PATTERN,
+  )) {
+    const last4 = match[2];
+    if (!last4 || last4 === ownLast4) continue;
+    const bankCode = match[1] ?? null;
+    refs.set(`${bankCode ?? ""}\u0000${last4}`, { bankCode, last4 });
   }
-  return [...found];
+  return [...refs.values()];
 }
 
-function hasCounterpartyMaskedLast4(
+/** 末四碼相同；摘要與帳戶都有銀行代碼時，代碼也必須相同。 */
+function refersToAccount(
+  ref: MaskedAccountRef,
+  account: Pick<OwnDepositAccount, "accountLast4" | "bankCode">,
+) {
+  if (ref.last4 !== normalizeAccountLast4(account.accountLast4)) return false;
+  const bankCode = account.bankCode?.trim();
+  return !ref.bankCode || !bankCode || ref.bankCode === bankCode;
+}
+
+/**
+ * `matched`：摘要的遮罩帳號指向對方帳戶。`conflict`：摘要有遮罩帳號，
+ * 但都不是對方帳戶，代表錢轉往別處，不得再用無末四碼的條件配對。
+ */
+function counterpartyEvidence(
   source: TransferMatchTransaction,
   target: TransferMatchTransaction,
-) {
-  const targetLast4 = normalizeAccountLast4(target.accountLast4);
-  if (!targetLast4) return false;
-  const sourceOwnLast4 = normalizeAccountLast4(source.accountLast4);
-  if (sourceOwnLast4 && sourceOwnLast4 === targetLast4) return false;
-  return extractMaskedAccountLast4s(transactionText(source)).includes(
-    targetLast4,
-  );
+): "none" | "matched" | "conflict" {
+  const refs = counterpartyAccountRefs(source);
+  if (refs.length === 0 || !normalizeAccountLast4(target.accountLast4))
+    return "none";
+  return refs.some((ref) => refersToAccount(ref, target))
+    ? "matched"
+    : "conflict";
 }
 
 function isFeeOnlyText(text: string) {
-  return FEE_ONLY_TEXT_PATTERN.test(text) && !text.includes("含手續費");
+  return (
+    FEE_ONLY_TEXT_PATTERN.test(text) && !FEE_INCLUDED_TEXT_PATTERN.test(text)
+  );
 }
 
 function isTransferLegText(text: string) {
@@ -611,9 +560,12 @@ function pairFeeTransferCandidates(
       const fee = roundMoney(-neg.amount - pos.amount);
       if (fee <= 0 || fee >= pos.amount) continue;
 
-      const matchedLast4 =
-        hasCounterpartyMaskedLast4(neg, pos) ||
-        hasCounterpartyMaskedLast4(pos, neg);
+      const evidence = [
+        counterpartyEvidence(neg, pos),
+        counterpartyEvidence(pos, neg),
+      ];
+      if (evidence.includes("conflict")) continue;
+      const matchedLast4 = evidence.includes("matched");
       if (matchedLast4) {
         if (fee > MAX_TWD_TRANSFER_FEE_WITH_LAST4) continue;
       } else {
@@ -726,7 +678,11 @@ function pairFxExchangeCandidates(
         posTime !== undefined && negTime !== undefined
           ? Math.abs(posTime - negTime)
           : Number.POSITIVE_INFINITY;
-      const sameMinute = timeDiffMs <= FX_SAME_MINUTE_WINDOW_MS;
+      // 時間接近之外，兩邊都要有外幣或轉帳語意，避免一般收支只憑時間被配對。
+      const sameMinute =
+        timeDiffMs <= FX_SAME_MINUTE_WINDOW_MS &&
+        isFxSupportingText(posText) &&
+        isFxSupportingText(negText);
       const bothFxText = posFx && negFx;
       const supportedFxText =
         bothFxText ||

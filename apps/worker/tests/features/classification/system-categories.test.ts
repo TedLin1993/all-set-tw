@@ -138,6 +138,8 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
       ["dcaDonation", "範例基金會定期定額捐款", -1_000],
       ["ipoHandlingFee", "新股申購處理費", -20],
       ["ipoFee", "申購手續費", -50],
+      ["highYieldDca", "高股息ETF定期定額扣款", -3_000],
+      ["politicalDca", "定期定額政治獻金", -500],
     ];
     const result = await resolveClassifications(
       db,
@@ -172,6 +174,8 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
       dcaDonation: { categoryId: "donation", excluded: false },
       ipoHandlingFee: { categoryId: "other", excluded: false },
       ipoFee: { categoryId: "fee", excluded: false },
+      highYieldDca: { categoryId: "investment", excluded: true },
+      politicalDca: { categoryId: "donation", excluded: false },
     });
   });
 });

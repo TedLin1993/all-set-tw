@@ -12,23 +12,35 @@ describe("自動互轉配對（隔離 D1）", () => {
     const now = "2026-10-15T00:00:00Z";
     await db.batch([
       ...[
-        ["account-a", "sinopac", "savings", "TWD", "1111"],
-        ["account-b", "taishin", "checking", "TWD", "2222"],
+        ["account-a", "sinopac", "savings", "TWD", "1111", null],
+        ["account-b", "taishin", "checking", "TWD", "2222", null],
         // 另一端只有帳戶（沒有交易明細），供單邊末四碼互轉備援測試。
-        ["account-c-balance-only", "taishin", "savings", "TWD", "8899"],
+        ["account-c-balance-only", "taishin", "savings", "TWD", "8899", "812"],
         // 同銀行外幣子帳戶，共用 account-a 的末四碼 1111，且也供同銀行換匯測試。
-        ["account-a-usd", "sinopac", "savings", "USD", "1111"],
+        ["account-a-usd", "sinopac", "savings", "USD", "1111", null],
         // 不同銀行的外幣帳戶，不得與 sinopac 配成換匯。
-        ["account-b-usd", "taishin", "savings", "USD", "2222"],
+        ["account-b-usd", "taishin", "savings", "USD", "2222", null],
         // 貸款帳戶，末四碼不得被當成自有存款互轉對象。
-        ["account-loan", "sinopac", "loan", "TWD", "7777"],
-      ].map(([id, connectorId, accountType, currency, last4]) =>
+        ["account-loan", "sinopac", "loan", "TWD", "7777", null],
+        // 第三個台幣帳戶，供同日多筆入帳競爭同一筆扣款的分頁測試。
+        ["account-d", "taishin", "savings", "TWD", "5555", null],
+      ].map(([id, connectorId, accountType, currency, last4, bankCode]) =>
         db
           .prepare(
-            `INSERT INTO bank_accounts (id, connector_id, source_id, account_type, currency, account_last4, created_at, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+            `INSERT INTO bank_accounts (id, connector_id, source_id, account_type, currency, account_last4, bank_code, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           )
-          .bind(id, connectorId, id, accountType, currency, last4, now, now),
+          .bind(
+            id,
+            connectorId,
+            id,
+            accountType,
+            currency,
+            last4,
+            bankCode,
+            now,
+            now,
+          ),
       ),
       ...[
         // 既有：使用者規則（不計入／計入）與同額配對
@@ -218,7 +230,7 @@ describe("自動互轉配對（隔離 D1）", () => {
           "TWD",
           "跨行轉出",
         ],
-        // 同銀行跨幣別換匯（同分鐘，無換匯字樣也能配對）
+        // 同銀行跨幣別換匯（同分鐘且雙邊皆有外幣字樣，無換匯字樣也能配對）
         [
           "fx-minute-twd",
           "sinopac",
@@ -363,6 +375,121 @@ describe("自動互轉配對（隔離 D1）", () => {
           "TWD",
           "手機轉帳 · ****8899",
         ],
+        // 防誤配：同銀行同分鐘異幣別，但兩筆都只是一般收支
+        [
+          "fx-time-only-twd",
+          "sinopac",
+          "account-a",
+          "2026-10-23",
+          "2026-10-23T10:00:00+08:00",
+          -500,
+          "TWD",
+          "範例超商消費",
+        ],
+        [
+          "fx-time-only-usd",
+          "sinopac",
+          "account-a-usd",
+          "2026-10-23",
+          "2026-10-23T10:00:07+08:00",
+          1_000,
+          "USD",
+          "範例貨款",
+        ],
+        // 同日兩筆入帳競爭同一筆扣款：差額 10 元的 +1,005 優先於差額 15 元的 +1,000
+        [
+          "compete-out",
+          "sinopac",
+          "account-a",
+          "2026-10-24",
+          null,
+          -1_015,
+          "TWD",
+          "跨行轉出",
+        ],
+        [
+          "compete-in-far",
+          "taishin",
+          "account-b",
+          "2026-10-24",
+          null,
+          1_000,
+          "TWD",
+          "跨行轉入",
+        ],
+        [
+          "compete-in-near",
+          "taishin",
+          "account-d",
+          "2026-10-24",
+          null,
+          1_005,
+          "TWD",
+          "跨行轉入",
+        ],
+        // 防誤配：兩邊摘要的遮罩帳號都不是對方帳戶
+        [
+          "conflict-out",
+          "sinopac",
+          "account-a",
+          "2026-10-25",
+          null,
+          -1_015,
+          "TWD",
+          "跨行轉出 ****3333",
+        ],
+        [
+          "conflict-in",
+          "taishin",
+          "account-b",
+          "2026-10-25",
+          null,
+          1_000,
+          "TWD",
+          "跨行轉入 ****4444",
+        ],
+        // 防誤配：獨立列帳的匯費不與小額轉入配對
+        [
+          "remit-fee-only",
+          "sinopac",
+          "account-a",
+          "2026-10-26",
+          null,
+          -30,
+          "TWD",
+          "跨行匯費",
+        ],
+        [
+          "small-in",
+          "taishin",
+          "account-b",
+          "2026-10-26",
+          null,
+          20,
+          "TWD",
+          "跨行轉入",
+        ],
+        // 單邊末四碼備援：摘要帶銀行代碼時須與帳戶的銀行代碼相符
+        [
+          "masked-bank-match",
+          "sinopac",
+          "account-a",
+          "2026-10-27",
+          null,
+          -7_000,
+          "TWD",
+          "手機轉帳 · 812-****8899",
+        ],
+        [
+          "masked-bank-mismatch",
+          "sinopac",
+          "account-a",
+          "2026-10-27",
+          null,
+          -6_000,
+          "TWD",
+          "手機轉帳 · 822-****8899",
+        ],
       ].map(
         ([
           id,
@@ -445,6 +572,21 @@ describe("自動互轉配對（隔離 D1）", () => {
     return new Map(
       transactions.map((transaction) => [transaction.id, transaction]),
     );
+  }
+
+  async function loadAllPages(range: { from: string; to: string }) {
+    const rows: Awaited<ReturnType<typeof getBankPage>>["transactions"] = [];
+    let cursor: Parameters<typeof getBankPage>[2];
+    for (;;) {
+      const page = await getBankPage(db, 1, cursor, range);
+      rows.push(...page.transactions);
+      if (!page.hasMore || !page.last) return rows;
+      cursor = {
+        effectiveDate: page.last.effectiveDate,
+        updatedAt: page.last.updatedAt,
+        id: page.last.id,
+      };
+    }
   }
 
   it("不計入統計的使用者規則命中的一邊仍可當配對對象，另一邊被認成帳戶互轉", async () => {
@@ -609,6 +751,33 @@ describe("自動互轉配對（隔離 D1）", () => {
     expect(byId.get("fx-cross-bank-usd")?.excludedFromCalculation).toBe(false);
     expect(byId.get("fx-interest-twd")?.excludedFromCalculation).toBe(false);
     expect(byId.get("fx-interest-usd")?.excludedFromCalculation).toBe(false);
+    expect(byId.get("fx-time-only-twd")?.excludedFromCalculation).toBe(false);
+    expect(byId.get("fx-time-only-usd")?.excludedFromCalculation).toBe(false);
+  });
+
+  it("同日多筆入帳競爭同一筆扣款時，逐頁讀取與整月的配對結果一致", async () => {
+    const byId = await loadById();
+    expect(byId.get("compete-out")?.excludedFromCalculation).toBe(true);
+    expect(byId.get("compete-in-near")?.excludedFromCalculation).toBe(true);
+    expect(byId.get("compete-in-far")?.excludedFromCalculation).toBe(false);
+
+    const paged = await loadAllPages({ from: "2026-10-24", to: "2026-10-25" });
+    expect(paged).toHaveLength(3);
+    for (const transaction of paged)
+      expect(transaction.excludedFromCalculation).toBe(
+        byId.get(transaction.id)?.excludedFromCalculation,
+      );
+  });
+
+  it("遮罩帳號指向別的帳戶或為獨立匯費時，不以手續費差額配對", async () => {
+    const byId = await loadById();
+    for (const id of [
+      "conflict-out",
+      "conflict-in",
+      "remit-fee-only",
+      "small-in",
+    ])
+      expect(byId.get(id)?.excludedFromCalculation).toBe(false);
   });
 
   it("單邊末四碼備援可排除轉給自己其他存款帳戶的交易，並排除本帳戶、貸款、手續費與手動計入", async () => {
@@ -629,6 +798,13 @@ describe("自動互轉配對（隔離 D1）", () => {
       "auto_transfer",
     );
     expect(byId.get("masked-force-include")?.excludedFromCalculation).toBe(
+      false,
+    );
+    expect(byId.get("masked-bank-match")).toMatchObject({
+      excludedFromCalculation: true,
+      classification: { source: "auto_transfer" },
+    });
+    expect(byId.get("masked-bank-mismatch")?.excludedFromCalculation).toBe(
       false,
     );
   });
