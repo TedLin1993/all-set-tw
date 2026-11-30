@@ -24,8 +24,13 @@ import {
 export const OKX_API_BASE_URL = "https://www.okx.com";
 /** 一次同步會用到的 API origin（含 MAX 的 `usdttwd`），代發前先開好同源頁面。 */
 export const OKX_EGRESS_ORIGINS = [OKX_API_BASE_URL, MAX_API_BASE_URL];
-/** 選用錢包回這些 HTTP status 且帶權限錯誤碼時，才視為未開通或無權限。 */
-const UNAVAILABLE_WALLET_STATUSES = new Set([400, 401, 403, 404]);
+/**
+ * 選用錢包回這些 HTTP status 且帶權限錯誤碼時，才視為未開通或無權限。
+ * OKX 文件將 50120 定義為 HTTP 200，所以 200 也要列入。
+ */
+const UNAVAILABLE_WALLET_STATUSES = new Set([200, 400, 401, 403, 404]);
+/** 同步期間偵測到交易帳戶劃轉時，最多重新擷取的次數。 */
+const SNAPSHOT_ATTEMPTS = 2;
 
 export type OkxClientOptions = {
   apiKey: string;
@@ -145,8 +150,8 @@ function createOkxClient(options: OkxClientOptions) {
   }
 
   /**
-   * 選用錢包只有金鑰錯誤或 50120 無權限時視為沒有該錢包；限流、網路錯誤、
-   * 5xx 與封鎖仍向上拋，避免少算資產。
+   * 選用錢包只有 50120 無權限時視為沒有該錢包；金鑰錯誤、限流、網路錯誤、
+   * 5xx 與封鎖仍向上拋，避免把錢包當成空的而少算資產。
    */
   async function optional<T>(
     label: string,
@@ -156,10 +161,9 @@ function createOkxClient(options: OkxClientOptions) {
       return await task();
     } catch (error) {
       if (
-        error instanceof OkxCredentialError ||
-        (error instanceof OkxApiError &&
-          UNAVAILABLE_WALLET_STATUSES.has(error.status) &&
-          error.code === OKX_PERMISSION_ERROR_CODE)
+        error instanceof OkxApiError &&
+        UNAVAILABLE_WALLET_STATUSES.has(error.status) &&
+        error.code === OKX_PERMISSION_ERROR_CODE
       ) {
         console.warn(`[sync] okx: ${label} unavailable, counted as empty`);
         return undefined;
@@ -207,34 +211,54 @@ function optionalArray<T>(value: T[] | undefined, endpoint: string) {
   return value === undefined ? undefined : requireArray<T>(value, endpoint);
 }
 
+function tradingDetails(accounts: unknown) {
+  return requireArray<OkxTradingAccount>(accounts, "account/balance").flatMap(
+    (account) =>
+      requireArray<OkxTradingDetail>(account?.details, "account/balance"),
+  );
+}
+
+/** 以各幣 `cashBal` 比對兩次交易帳戶讀取；未實現損益變動不影響比對。 */
+function cashBalanceKey(details: OkxTradingDetail[]) {
+  return details
+    .map((detail) => `${detail.ccy ?? ""}:${detail.cashBal ?? ""}`)
+    .sort()
+    .join("|");
+}
+
 /**
  * 先以必要的交易帳戶確認金鑰與地區可用，再平行取得其他錢包與報價。
- * 金鑰錯誤只在交易帳戶判定；其他端點的權限不足視為未開通。
+ * 金鑰錯誤在任何錢包都讓同步失敗；其他端點的權限不足視為未開通。
+ * 取得其他錢包後再讀一次交易帳戶，若現金餘額變動（同步期間劃轉），
+ * 重新擷取整份快照，避免同一筆資產在兩個錢包重複計算。
  */
 export async function fetchOkxSnapshot(
   options: OkxClientOptions,
 ): Promise<OkxSnapshot> {
   const client = createOkxClient(options);
-  const accounts = requireArray<OkxTradingAccount>(
-    await client.tradingAccount(),
-    "account/balance",
-  );
-  reportSyncProgress("fetching");
   const fetcher = options.fetcher ?? globalThis.fetch.bind(globalThis);
-  const [funding, savings, tickers, usdtTwd] = await Promise.all([
-    client.fundingBalances(),
-    client.savingsBalances(),
-    client.spotTickers(),
-    fetchUsdtTwdRate(fetcher, options.signal),
-  ]);
-  const trading = accounts.flatMap((account) =>
-    requireArray<OkxTradingDetail>(account?.details, "account/balance"),
-  );
-  return {
-    trading,
-    funding: optionalArray(funding, "asset/balances"),
-    savings: optionalArray(savings, "savings/balance"),
-    tickers: requireArray(tickers, "market/tickers"),
-    usdtTwd,
-  };
+  let trading = tradingDetails(await client.tradingAccount());
+  reportSyncProgress("fetching");
+  for (let attempt = 1; ; attempt += 1) {
+    const [funding, savings, tickers, usdtTwd] = await Promise.all([
+      client.fundingBalances(),
+      client.savingsBalances(),
+      client.spotTickers(),
+      fetchUsdtTwdRate(fetcher, options.signal),
+    ]);
+    const recheck = tradingDetails(await client.tradingAccount());
+    if (cashBalanceKey(recheck) === cashBalanceKey(trading)) {
+      return {
+        trading: recheck,
+        funding: optionalArray(funding, "asset/balances"),
+        savings: optionalArray(savings, "savings/balance"),
+        tickers: requireArray(tickers, "market/tickers"),
+        usdtTwd,
+      };
+    }
+    if (attempt >= SNAPSHOT_ATTEMPTS) {
+      throw new Error("OKX 帳戶餘額在同步期間變動，請稍後再同步");
+    }
+    trading = recheck;
+  }
 }

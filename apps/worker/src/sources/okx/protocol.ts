@@ -74,8 +74,11 @@ export class OkxAccessBlockedError extends Error {
   }
 }
 
-/** `GET /api/v5/account/balance` 的逐幣明細；`eq` 已含未實現損益並扣除借款。 */
-export type OkxTradingDetail = { ccy?: string; eq?: string };
+/**
+ * `GET /api/v5/account/balance` 的逐幣明細；`eq` 已含未實現損益並扣除借款，
+ * `cashBal` 只在入金、出金或劃轉時變動，用來偵測同步期間的劃轉。
+ */
+export type OkxTradingDetail = { ccy?: string; eq?: string; cashBal?: string };
 export type OkxTradingAccount = {
   totalEq?: string;
   details?: OkxTradingDetail[];
