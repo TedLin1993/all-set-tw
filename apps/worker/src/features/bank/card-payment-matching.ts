@@ -90,9 +90,9 @@ const ALL_BANK_ALIAS_ALTERNATION = [
   .sort((left, right) => right.length - left.length)
   .join("|");
 
-/** 明確非信用卡繳款的卡片／費用／儲值字樣，避免把年費、金融卡消費或儲值誤判為繳卡費。 */
+/** 明確非信用卡繳款的卡片／費用／儲值字樣，避免把年費、管理費、金融卡消費或儲值誤判為繳卡費。 */
 const DEPOSIT_CARD_PAYMENT_GUARD_PATTERN =
-  /(?:年費|製卡費|掛失|補發|手續費|服務費|匯費|利息|回饋|折抵|退款|退貨|儲值|加值|提領|悠遊卡|一卡通|愛金卡|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|\b(?:icash|ipass|easycard|debit\s*card|atm\s*card)\b)/iu;
+  /(?:年費|管理費|製卡費|掛失|補發|手續費|服務費|匯費|利息|回饋|折抵|退款|退貨|儲值|加值|提領|悠遊卡|一卡通|愛金卡|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|\b(?:icash|ipass|easycard|debit\s*card|atm\s*card)\b)/iu;
 
 /** 明確的通用信用卡繳費字樣（不需搭配銀行名）。 */
 const DEPOSIT_GENERAL_CARD_PAYMENT_PATTERN =
@@ -112,9 +112,9 @@ const CARD_PAYMENT_RECEIVED_EXCLUDE_PATTERN =
 const CARD_PAYMENT_RECEIVED_PATTERN =
   /(?:繳款入帳|自扣已入帳|自動轉帳扣繳|自動扣繳|轉帳繳款|網銀繳款|跨行繳款|全國繳費網?繳款|感謝您?繳款|他行匯入繳款|他行繳款|繳款|還款|扣繳|自扣|\b(?:payment\s+received|auto\s*pay|card\s*payment)\b)/iu;
 
-/** 啟發式帳單／卡端配對的排除字樣：提款、電支儲值、費用、貸款、交割、稅費與保費。 */
+/** 啟發式帳單／卡端配對的排除字樣：提款、金融卡、電支儲值、費用、貸款、交割、稅費與保費。 */
 const CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN =
-  /(?:atm\s*(?:提款|領款|取款)|跨行提款|現金提款|無卡提款|提領現金|(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money).*(?:儲值|加值|提領)|(?:儲值|加值|提領).*(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money)|手續費|服務費|匯費|利息|股息|股利|配息|薪資|獎金|年費|房貸|信貸|車貸|貸款|學貸|交割|股票款|定期定額|申購|保費|保險|所得稅|牌照稅|房屋稅|地價稅)/iu;
+  /(?:atm\s*(?:提款|領款|取款)|跨行提款|現金提款|無卡提款|提領現金|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money).*(?:儲值|加值|提領)|(?:儲值|加值|提領).*(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money)|手續費|服務費|管理費|製卡費|掛失|補發|匯費|利息|股息|股利|配息|薪資|獎金|年費|房貸|信貸|車貸|貸款|學貸|交割|股票款|定期定額|申購|保費|保險|所得稅|牌照稅|房屋稅|地價稅)/iu;
 
 /** 轉帳／繳費／代扣管道語意，用於有防護的最低應繳、分次加總與跨行備援。 */
 const CARD_PAYMENT_CHANNEL_PATTERN =
@@ -202,6 +202,9 @@ export function isDepositCardPaymentText(transaction: {
   const compact = text.toLowerCase().replace(/[\s\p{P}\p{S}]+/gu, "");
   if (
     DEPOSIT_GENERAL_CARD_PAYMENT_PATTERN.test(text) ||
+    ["卡費", "繳卡款", "信用卡款", "繳信用卡"].some((keyword) =>
+      compact.includes(keyword),
+    ) ||
     (compact.includes("信用卡") &&
       ["繳款", "扣款", "還款", "自扣", "自動扣繳", "代扣", "卡款", "卡費"].some(
         (keyword) => compact.includes(keyword),
@@ -493,7 +496,7 @@ export function findAutomaticCardPaymentTransactionIds(
     });
   }
 
-  // 若 Layer 1 已把某張卡該期帳單的應繳總額／已繳金額（單筆或合計）對上，標記為已認領。
+  // 將每筆卡端入帳歸屬到單一最符合的帳單，避免窗口重疊時同一筆入帳同時關閉兩期帳單。
   const preparedBills = input.bills
     .map((bill) => {
       const window = billPaymentWindow(bill);
@@ -509,19 +512,74 @@ export function findAutomaticCardPaymentTransactionIds(
     })
     .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
 
+  const attributedUnitsByBill = new Map<string, number>();
+  for (const event of matchedReceiptEvents) {
+    const eventUnits = toMinorUnits(event.amount);
+    const overlapping = preparedBills.filter(
+      (entry) =>
+        entry.bill.accountId === event.cardId &&
+        entry.currency === event.currency &&
+        event.day >= entry.window.from &&
+        event.day <= entry.window.to,
+    );
+    if (overlapping.length === 0) continue;
+
+    const scored = overlapping
+      .map((entry) => {
+        const targets = billExactTargetAmounts(entry.bill).map(toMinorUnits);
+        const exactStatement =
+          entry.bill.statementAmount !== null &&
+          entry.bill.statementAmount > 0 &&
+          toMinorUnits(entry.bill.statementAmount) === eventUnits;
+        const exactPaid =
+          entry.bill.paidAmount !== null &&
+          entry.bill.paidAmount > 0 &&
+          toMinorUnits(entry.bill.paidAmount) === eventUnits;
+        const fitsWithinTarget = targets.some((target) => eventUnits <= target);
+        const anchorDiff = Math.abs(
+          dayDifference(event.day, entry.window.anchor),
+        );
+        return {
+          billId: entry.bill.id,
+          exactStatement,
+          exactPaid,
+          fitsWithinTarget,
+          anchorDiff,
+        };
+      })
+      .sort((left, right) => {
+        if (left.exactStatement !== right.exactStatement)
+          return left.exactStatement ? -1 : 1;
+        if (left.exactPaid !== right.exactPaid) return left.exactPaid ? -1 : 1;
+        if (left.fitsWithinTarget !== right.fitsWithinTarget)
+          return left.fitsWithinTarget ? -1 : 1;
+        if (left.anchorDiff !== right.anchorDiff)
+          return left.anchorDiff - right.anchorDiff;
+        return left.billId.localeCompare(right.billId);
+      });
+
+    const best = scored[0]!;
+    const second = scored[1];
+    // 兩期帳單條件完全平手（無法判定歸屬）時，不關閉任一期的後續比對。
+    const ambiguous =
+      second !== undefined &&
+      best.exactStatement === second.exactStatement &&
+      best.exactPaid === second.exactPaid &&
+      best.fitsWithinTarget === second.fitsWithinTarget &&
+      best.anchorDiff === second.anchorDiff;
+    if (ambiguous) continue;
+
+    attributedUnitsByBill.set(
+      best.billId,
+      (attributedUnitsByBill.get(best.billId) ?? 0) + eventUnits,
+    );
+  }
+
   for (const entry of preparedBills) {
-    const receiptSum = matchedReceiptEvents
-      .filter(
-        (event) =>
-          event.cardId === entry.bill.accountId &&
-          event.currency === entry.currency &&
-          event.day >= entry.window.from &&
-          event.day <= entry.window.to,
-      )
-      .reduce((sum, event) => sum + event.amount, 0);
-    if (receiptSum <= 0) continue;
-    const targets = billExactTargetAmounts(entry.bill);
-    if (targets.some((target) => receiptSum >= target)) {
+    const attributedUnits = attributedUnitsByBill.get(entry.bill.id) ?? 0;
+    if (attributedUnits <= 0) continue;
+    const targets = billExactTargetAmounts(entry.bill).map(toMinorUnits);
+    if (targets.some((target) => attributedUnits >= target)) {
       claimedBillIds.add(entry.bill.id);
     }
   }
@@ -766,6 +824,11 @@ function billExactTargetAmounts(bill: CardPaymentBill) {
   return [...values];
 }
 
+/** 將金額換算為最小整數單位（百分位），避免外幣小數加總的浮點誤差。 */
+function toMinorUnits(amount: number) {
+  return Math.round(amount * 100);
+}
+
 /**
  * 尋找唯一一組 2 筆（若無則 3 筆）加總等於 target 的子集；若有多組解則放棄以避免誤配。
  */
@@ -775,11 +838,13 @@ function findUniqueSubsetSum<T extends { absAmount: number }>(
   maxSize: 2 | 3,
 ): T[] | null {
   if (items.length < 2 || items.length > 20) return null;
+  const targetUnits = toMinorUnits(target);
+  const units = items.map((item) => toMinorUnits(item.absAmount));
 
   let pairMatch: T[] | null = null;
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
-      if (items[i]!.absAmount + items[j]!.absAmount !== target) continue;
+      if (units[i]! + units[j]! !== targetUnits) continue;
       if (pairMatch) return null;
       pairMatch = [items[i]!, items[j]!];
     }
@@ -790,10 +855,10 @@ function findUniqueSubsetSum<T extends { absAmount: number }>(
   let tripleMatch: T[] | null = null;
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
-      const partial = items[i]!.absAmount + items[j]!.absAmount;
-      if (partial >= target) continue;
+      const partial = units[i]! + units[j]!;
+      if (partial >= targetUnits) continue;
       for (let k = j + 1; k < items.length; k++) {
-        if (partial + items[k]!.absAmount !== target) continue;
+        if (partial + units[k]! !== targetUnits) continue;
         if (tripleMatch) return null;
         tripleMatch = [items[i]!, items[j]!, items[k]!];
       }

@@ -1,12 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import { isDefaultCalculationExcluded } from "../../../src/features/bank/calculation-service";
-import { getBankPage, getBankRange } from "../../../src/features/bank/service";
+import { findAutomaticCardPaymentTransactionIds } from "../../../src/features/bank/card-payment-matching";
+import {
+  getBankPage,
+  getBankRange,
+  getBankTransactionsByIds,
+} from "../../../src/features/bank/service";
 
 describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () => {
   it.each([
     "信用卡款",
     "繳卡款",
+    "繳 信用卡",
     "信用卡自動扣繳",
     "繳卡費",
     "CARD PAYMENT",
@@ -29,6 +35,7 @@ describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () =
   it.each([
     "範例商店",
     "信用卡年費",
+    "信用卡帳務管理費",
     "中信卡年費",
     "台新悠遊卡加值",
     "中信金融卡消費",
@@ -79,6 +86,187 @@ describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () =
       ).toBe(false);
     },
   );
+  it("分次繳款加總以整數最小單位比對外幣小數，且金融卡消費不參與啟發式配對", () => {
+    const matched = findAutomaticCardPaymentTransactionIds({
+      accounts: [
+        {
+          id: "usd-sav",
+          connectorId: "esun",
+          accountType: "savings",
+          currency: "USD",
+          bankCode: "808",
+          institutionName: "玉山銀行",
+        },
+        {
+          id: "usd-card",
+          connectorId: "esun",
+          accountType: "credit",
+          currency: "USD",
+          bankCode: "808",
+          institutionName: "玉山銀行",
+        },
+      ],
+      paymentAccountByCardId: new Map([["usd-card", "usd-sav"]]),
+      bills: [
+        {
+          id: "bill-usd",
+          accountId: "usd-card",
+          billingPeriod: "2026-10",
+          statementAmount: 10.3,
+          minimumPayment: 5,
+          paidAmount: 10.3,
+          isPaid: 1,
+          paymentDueDate: "2026-10-25",
+          statementClosingDate: "2026-10-08",
+          currency: "USD",
+        },
+      ],
+      cardPaymentReceipts: [
+        {
+          id: "debit-guard-receipt",
+          connectorId: "esun",
+          accountId: "usd-card",
+          accountType: "credit",
+          status: "posted",
+          postedDate: "2026-10-20",
+          amount: 77.77,
+          currency: "USD",
+          description: "PAYMENT RECEIVED",
+        },
+      ],
+      depositOutflows: [
+        {
+          id: "usd-part-1",
+          connectorId: "esun",
+          accountId: "usd-sav",
+          accountType: "savings",
+          status: "posted",
+          postedDate: "2026-10-15",
+          amount: -10.1,
+          currency: "USD",
+          description: "網銀轉出",
+        },
+        {
+          id: "usd-part-2",
+          connectorId: "esun",
+          accountId: "usd-sav",
+          accountType: "savings",
+          status: "posted",
+          postedDate: "2026-10-18",
+          amount: -0.2,
+          currency: "USD",
+          description: "網銀轉出",
+        },
+        {
+          id: "debit-card-spend",
+          connectorId: "esun",
+          accountId: "usd-sav",
+          accountType: "savings",
+          status: "posted",
+          postedDate: "2026-10-19",
+          amount: -77.77,
+          currency: "USD",
+          description: "金融卡消費",
+        },
+      ],
+    });
+
+    expect(matched.has("usd-part-1")).toBe(true);
+    expect(matched.has("usd-part-2")).toBe(true);
+    expect(matched.has("debit-card-spend")).toBe(false);
+  });
+
+  it("重疊帳單窗口的卡端入帳只歸屬單一帳單，不誤關另一期帳單的扣款比對", () => {
+    const matched = findAutomaticCardPaymentTransactionIds({
+      accounts: [
+        {
+          id: "sav-1",
+          connectorId: "ctbc",
+          accountType: "savings",
+          currency: "TWD",
+          bankCode: "822",
+          institutionName: "中國信託銀行",
+        },
+        {
+          id: "card-1",
+          connectorId: "ctbc",
+          accountType: "credit",
+          currency: "TWD",
+          bankCode: "822",
+          institutionName: "中國信託銀行",
+        },
+      ],
+      paymentAccountByCardId: new Map([["card-1", "sav-1"]]),
+      bills: [
+        {
+          id: "bill-oct",
+          accountId: "card-1",
+          billingPeriod: "2026-10",
+          statementAmount: 4200,
+          minimumPayment: 1000,
+          paidAmount: 4200,
+          isPaid: 1,
+          paymentDueDate: "2026-10-20",
+          statementClosingDate: "2026-10-01",
+          currency: "TWD",
+        },
+        {
+          id: "bill-nov",
+          accountId: "card-1",
+          billingPeriod: "2026-11",
+          statementAmount: 3200,
+          minimumPayment: 1000,
+          paidAmount: 3200,
+          isPaid: 1,
+          paymentDueDate: "2026-11-05",
+          statementClosingDate: "2026-10-15",
+          currency: "TWD",
+        },
+      ],
+      cardPaymentReceipts: [
+        {
+          id: "oct-receipt",
+          connectorId: "ctbc",
+          accountId: "card-1",
+          accountType: "credit",
+          status: "posted",
+          postedDate: "2026-10-18",
+          amount: 4200,
+          currency: "TWD",
+          description: "繳款入帳",
+        },
+      ],
+      depositOutflows: [
+        // 10/17 落在兩期帳單窗口重疊區間，金額 4200 只應歸屬 bill-oct
+        {
+          id: "oct-pay",
+          connectorId: "ctbc",
+          accountId: "sav-1",
+          accountType: "savings",
+          status: "posted",
+          postedDate: "2026-10-17",
+          amount: -4200,
+          currency: "TWD",
+          description: "批次代扣",
+        },
+        // bill-nov 的真正扣款 3200（無卡端入帳明細）仍須由 Layer 2a 配對成功
+        {
+          id: "nov-pay",
+          connectorId: "ctbc",
+          accountId: "sav-1",
+          accountType: "savings",
+          status: "posted",
+          postedDate: "2026-11-05",
+          amount: -3200,
+          currency: "TWD",
+          description: "批次代扣",
+        },
+      ],
+    });
+
+    expect(matched.has("oct-pay")).toBe(true);
+    expect(matched.has("nov-pay")).toBe(true);
+  });
 });
 
 describe("信用卡繳款結構化配對（隔離 D1）", () => {
@@ -430,5 +618,78 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
     expect(collected.get("cross-bank-esun")?.excludedFromCalculation).toBe(
       true,
     );
+  });
+
+  it("單頁／單筆查詢對頁外互轉與鏈狀卡端入帳皆與整月一致，且信用卡帳務管理費維持手續費分類", async () => {
+    const now = "2026-11-20T00:00:00Z";
+    await db.batch(
+      [
+        // 案例 1（Major #2）：頁外競爭扣款 xfer-comp-b 實為同日互轉（配 xfer-comp-c），不得搶走卡端入帳
+        ["xfer-comp-a", "fubon", "fubon-sav", "2026-11-01", -2750, "網際轉"],
+        ["xfer-comp-b", "ctbc", "ctbc-sav", "2026-11-05", -2750, "跨行轉出"],
+        ["xfer-comp-c", "ubot", "ubot-sav", "2026-11-05", 2750, "跨行轉入"],
+        [
+          "xfer-comp-rcpt",
+          "esun",
+          "esun-card",
+          "2026-11-05",
+          2750,
+          "自動轉帳扣繳",
+        ],
+        // 案例 2（Major #3）：A(11/10) 與 B(11/15) 皆付 2600，卡端於 11/14 與 11/16 入帳
+        ["chain-a", "fubon", "fubon-sav", "2026-11-10", -2600, "網際轉"],
+        ["chain-b", "fubon", "fubon-sav", "2026-11-15", -2600, "網際轉"],
+        ["chain-rcpt-1", "esun", "esun-card", "2026-11-14", 2600, "繳款入帳"],
+        ["chain-rcpt-2", "esun", "esun-card", "2026-11-16", 2600, "繳款入帳"],
+        // 案例 3（Minor #4）：信用卡帳務管理費應歸手續費且維持計入
+        [
+          "card-mgmt-fee",
+          "ctbc",
+          "ctbc-sav",
+          "2026-11-12",
+          -300,
+          "信用卡帳務管理費",
+        ],
+      ].map(([id, connectorId, accountId, day, amount, description]) =>
+        db
+          .prepare(
+            `INSERT INTO bank_transactions
+               (id, connector_id, account_id, source_id, posted_date, amount, currency, description, counterparty, created_at, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, 'TWD', ?, ?, ?, ?)`,
+          )
+          .bind(
+            id,
+            connectorId,
+            accountId,
+            id,
+            day,
+            amount,
+            description,
+            description,
+            now,
+            now,
+          ),
+      ),
+    );
+
+    const fullMonth = await getBankRange(db, {
+      from: "2026-11-01",
+      to: "2026-12-01",
+    });
+    const fullById = new Map(fullMonth.transactions.map((tx) => [tx.id, tx]));
+
+    const [onlyXferCompA] = await getBankTransactionsByIds(db, ["xfer-comp-a"]);
+    const [onlyChainA] = await getBankTransactionsByIds(db, ["chain-a"]);
+
+    expect(fullById.get("xfer-comp-a")?.excludedFromCalculation).toBe(true);
+    expect(onlyXferCompA?.excludedFromCalculation).toBe(true);
+
+    expect(fullById.get("chain-a")?.excludedFromCalculation).toBe(true);
+    expect(onlyChainA?.excludedFromCalculation).toBe(true);
+
+    expect(fullById.get("card-mgmt-fee")).toMatchObject({
+      excludedFromCalculation: false,
+      classification: { categoryId: "fee", source: "system_rule" },
+    });
   });
 });

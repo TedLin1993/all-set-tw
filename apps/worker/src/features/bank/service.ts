@@ -227,12 +227,38 @@ async function presentBankTransactions(
   // outside the page need a further round trip.
   const pageOverrides = loadClassificationOverrides(db, transactions);
   // The counterpart can be on another page, so expand the set before classifying.
-  const [transferCandidates, refundPurchaseCandidates, cardPaymentContext] =
+  const [pageTransferCandidates, refundPurchaseCandidates, cardPaymentContext] =
     await Promise.all([
       loadTransferCandidates(db, transactions),
       loadRefundPurchaseCandidates(db, transactions),
       loadCardPaymentContext(db, transactions, accounts),
     ]);
+  // 頁外競爭扣款先依其自身日期補齊同日互轉候選，避免分頁漏排互轉而搶走卡端入帳或帳單。
+  const pageDays = new Set(
+    transactions
+      .map(getAutomaticTransferDay)
+      .filter((day): day is string => day !== undefined),
+  );
+  const extraTransferDays = [
+    ...new Set(
+      cardPaymentContext.competingOutflows
+        .map(getAutomaticTransferDay)
+        .filter(
+          (day): day is string => day !== undefined && !pageDays.has(day),
+        ),
+    ),
+  ];
+  const extraTransferCandidates =
+    extraTransferDays.length > 0
+      ? await loadTransferCandidatesForDays(db, extraTransferDays)
+      : [];
+  const transferById = new Map(
+    pageTransferCandidates.map((transaction) => [transaction.id, transaction]),
+  );
+  for (const candidate of extraTransferCandidates)
+    if (!transferById.has(candidate.id))
+      transferById.set(candidate.id, candidate);
+  const transferCandidates = [...transferById.values()];
   const transactionsById = new Map(
     transferCandidates.map((transaction) => [transaction.id, transaction]),
   );
@@ -543,14 +569,7 @@ async function loadTransferCandidates(
   );
   if (days.size === 0) return transactions;
 
-  let candidates: BankTransactionPageRow[];
-  try {
-    candidates = await listBankTransactionsForTransferMatching(db, [...days]);
-  } catch (error) {
-    console.error("[transfer] load transfer candidates failed:", error);
-    return transactions;
-  }
-
+  const candidates = await loadTransferCandidatesForDays(db, [...days]);
   const byId = new Map(
     transactions.map((transaction) => [transaction.id, transaction]),
   );
@@ -560,6 +579,23 @@ async function loadTransferCandidates(
       byId.set(candidate.id, candidate);
   }
   return [...byId.values()];
+}
+
+async function loadTransferCandidatesForDays(db: D1Database, days: string[]) {
+  if (days.length === 0) return [];
+  const daySet = new Set(days);
+  try {
+    const candidates = await listBankTransactionsForTransferMatching(db, [
+      ...daySet,
+    ]);
+    return candidates.filter((candidate) => {
+      const day = getAutomaticTransferDay(candidate);
+      return Boolean(day && daySet.has(day));
+    });
+  } catch (error) {
+    console.error("[transfer] load transfer candidates failed:", error);
+    return [];
+  }
 }
 
 /** Loads earlier card purchases that refunds on the page may return. */
@@ -621,11 +657,13 @@ async function loadCardPaymentContext(
 
   const minDay = outflowDays[0]!;
   const maxDay = outflowDays.at(-1)!;
+  const initialReceiptFrom = shiftDay(minDay, -CARD_PAYMENT_EARLY_RECEIPT_DAYS);
+  const initialReceiptTo = shiftDay(maxDay, CARD_PAYMENT_POST_LAG_DAYS);
   try {
     const [rawReceipts, rawBills] = await Promise.all([
       listBankTransactionsForCardPaymentReceipts(db, {
-        from: shiftDay(minDay, -CARD_PAYMENT_EARLY_RECEIPT_DAYS),
-        to: shiftDay(maxDay, CARD_PAYMENT_POST_LAG_DAYS),
+        from: initialReceiptFrom,
+        to: initialReceiptTo,
       }),
       listCreditCardBillsForMatching(db, {
         dueFrom: shiftDay(minDay, -BILL_PAYMENT_AFTER_DUE_DAYS),
@@ -638,7 +676,7 @@ async function loadCardPaymentContext(
       }),
     ]);
 
-    const receipts = rawReceipts.filter(isCardPaymentReceivedText);
+    let receipts = rawReceipts.filter(isCardPaymentReceivedText);
     const bills = rawBills.filter((bill) => {
       const window = billPaymentWindow(bill);
       return Boolean(window && window.from <= maxDay && window.to >= minDay);
@@ -664,10 +702,34 @@ async function loadCardPaymentContext(
       if (to > competitionTo) competitionTo = to;
     }
 
-    const competingOutflows = await listDepositOutflowsForCardPaymentMatching(
-      db,
-      { from: competitionFrom, to: competitionTo },
+    // 補齊競爭窗口內所有頁外扣款可配對到的卡端入帳，避免分頁查詢與整月查詢看到不同入帳集合。
+    const expandedReceiptFrom = shiftDay(
+      competitionFrom,
+      -CARD_PAYMENT_EARLY_RECEIPT_DAYS,
     );
+    const expandedReceiptTo = shiftDay(
+      competitionTo,
+      CARD_PAYMENT_POST_LAG_DAYS,
+    );
+    const needsExpandedReceipts =
+      expandedReceiptFrom < initialReceiptFrom ||
+      expandedReceiptTo > initialReceiptTo;
+
+    const [competingOutflows, expandedRawReceipts] = await Promise.all([
+      listDepositOutflowsForCardPaymentMatching(db, {
+        from: competitionFrom,
+        to: competitionTo,
+      }),
+      needsExpandedReceipts
+        ? listBankTransactionsForCardPaymentReceipts(db, {
+            from: expandedReceiptFrom,
+            to: expandedReceiptTo,
+          })
+        : Promise.resolve(null),
+    ]);
+    if (expandedRawReceipts) {
+      receipts = expandedRawReceipts.filter(isCardPaymentReceivedText);
+    }
     return { bills, receipts, competingOutflows };
   } catch (error) {
     console.error("[card-payment] load card payment context failed:", error);
