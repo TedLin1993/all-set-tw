@@ -142,7 +142,7 @@ function createServer(
     "get_monthly_cash_flow",
     {
       description:
-        "月份的收入、支出總額與各分類金額（新台幣，與 App 活動頁相同計算：發票與刷卡配對不重複計入、排除統計的項目不計、退款沖減支出）。單月以 month（YYYY-MM）指定，全部省略時為台北時間本月；跨月比較或趨勢以 from、to（YYYY-MM，含頭尾，最多 12 個月）一次取得，結果在 months 依月份排列。要看某分類的明細時，以 search_activity 的 category 帶入分類名稱。",
+        "月份的收入、支出總額與各分類金額（新台幣，與 App 活動頁相同計算：發票與刷卡配對不重複計入、排除統計的項目不計、退款沖減支出）。單月以 month（YYYY-MM）指定，全部省略時為台北時間本月；跨月比較或趨勢以 from、to（YYYY-MM，含頭尾，最多 12 個月）一次取得，結果在 months 依月份排列。要看某分類的明細時，以 search_activity 的 category 帶入分類名稱。excludedCount 為當月排除統計、不計入收支的活動筆數（例如自己帳戶互轉、繳卡費、證券交割），收支明顯偏高或偏低時，可提醒使用者到 App 活動頁月收支的「查看」逐筆確認。",
       inputSchema: monthRangeQuerySchema,
       annotations: READ_ONLY,
     },

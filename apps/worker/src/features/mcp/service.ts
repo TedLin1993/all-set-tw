@@ -168,6 +168,8 @@ async function loadCashFlowMonths(db: D1Database, from: string, to: string) {
       incomeByCategory: activityCategoryTotalsTwd(items, "income", rates).map(
         ({ category, amount }) => ({ category, amount: round(amount) }),
       ),
+      excludedCount: items.filter((item) => item.excludedFromCalculation)
+        .length,
       missingExchangeRateCurrencies: [
         ...new Set(
           items
