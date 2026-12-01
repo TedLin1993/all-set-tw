@@ -154,6 +154,37 @@ describe("證券官方網頁認證邊界", () => {
       savings,
     );
     expect(restorableSinotradeState({ newweb }, "newweb")).toBe(newweb);
+    // A login marked as expired restores only its certificate and cookies, never the old token.
+    const cookies = [
+      {
+        name: "session",
+        value: "fixture",
+        domain: ".sinotrade.com.tw",
+        path: "/",
+      },
+    ];
+    expect(
+      restorableSinotradeState(
+        {
+          newweb: {
+            ...newweb,
+            authenticated: false,
+            cookies,
+            localStorage: {
+              ...newweb.localStorage,
+              acnts: "[]",
+              userID: "fixture-user",
+            },
+          },
+        },
+        "newweb",
+      ),
+    ).toEqual({
+      authenticated: false,
+      cookies,
+      localStorage: certificate,
+      capturedAt: newweb.capturedAt,
+    });
     expect(
       restorableSinotradeState(
         { newweb: { ...newweb, localStorage: {} } },
