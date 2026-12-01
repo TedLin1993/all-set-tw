@@ -2,21 +2,14 @@ import {
   getAutomaticTransferDay,
   type TransferMatchTransaction,
 } from "./transfer-matching";
-import { canPayFrom } from "./payment-accounts";
-import { TAIWAN_BANK_NAMES } from "../../sources/taiwan-banks";
 
 /** 存款扣款到信用卡端入帳之間容許的天數差（扣款日可早於入帳日最多 5 天，或晚 1 天）。 */
 export const CARD_PAYMENT_POST_LAG_DAYS = 5;
 export const CARD_PAYMENT_EARLY_RECEIPT_DAYS = 1;
 
-/** 帳單繳款窗口：結帳日（缺省時繳款截止日前 25 天）至繳款截止日後 7 天。 */
-export const BILL_PAYMENT_BEFORE_DUE_DAYS = 25;
-export const BILL_PAYMENT_AFTER_DUE_DAYS = 7;
-export const BILL_PAYMENT_AFTER_CLOSING_FALLBACK_DAYS = 35;
-
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** 台灣各銀行在存款摘要中常見的簡稱，對應金融機構代碼（用於卡費規則與跨行帳單比對）。 */
+/** 台灣各銀行在存款摘要中常見的簡稱，對應金融機構代碼（用於卡費摘要辨識）。 */
 const BANK_CODE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "004": ["台銀", "台灣銀行"],
   "005": ["土銀", "土地銀行"],
@@ -59,26 +52,6 @@ const BANK_CODE_ALIASES: Readonly<Record<string, readonly string[]>> = {
   "826": ["樂天"],
 };
 
-const CONNECTOR_BANK_CODES: Readonly<Record<string, string>> = {
-  cathaybk: "013",
-  chb: "009",
-  ctbc: "822",
-  esun: "808",
-  feib: "805",
-  firstbank: "007",
-  fubon: "012",
-  hncb: "008",
-  kgibank: "809",
-  megabank: "017",
-  nextbank: "823",
-  obank: "048",
-  rakuten: "826",
-  sinopac: "807",
-  skbank: "103",
-  taishin: "812",
-  ubot: "803",
-};
-
 const EXTRA_CARD_ISSUER_ALIASES = ["美國運通", "amex"] as const;
 
 const ALL_BANK_ALIAS_ALTERNATION = [
@@ -116,7 +89,7 @@ const CARD_PAYMENT_RECEIVED_PATTERN =
 const CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN =
   /(?:atm\s*(?:提款|領款|取款)|跨行提款|現金提款|無卡提款|提領現金|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money).*(?:儲值|加值|提領)|(?:儲值|加值|提領).*(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money)|手續費|服務費|管理費|製卡費|掛失|補發|匯費|利息|股息|股利|配息|薪資|獎金|年費|房貸|信貸|車貸|貸款|學貸|交割|股票款|定期定額|申購|保費|保險|所得稅|牌照稅|房屋稅|地價稅)/iu;
 
-/** 轉帳／繳費／代扣管道語意，用於有防護的最低應繳、分次加總與跨行備援。 */
+/** 常見整數金額的卡端配對需有扣款帳戶或繳費管道佐證。 */
 const CARD_PAYMENT_CHANNEL_PATTERN =
   /(?:轉帳|轉出|跨轉|跨行|網際轉|網銀|行動轉|全國繳費|ebill|ach|票據|票交|代扣|自扣|自動扣繳|扣繳|繳費|繳款|還款|卡款|卡費|transfer|remit|autopay|bill)/iu;
 
@@ -127,40 +100,13 @@ const NON_DEPOSIT_ACCOUNT_TYPES = new Set([
   "stored_value",
 ]);
 
-export type CardPaymentAccount = {
-  id: string;
-  connectorId: string;
-  institutionName?: string | null;
-  accountType: string | null;
-  currency: string;
-  bankCode?: string | null;
-  accountLast4?: string | null;
-};
-
 export type CardPaymentBill = {
-  id: string;
   accountId: string;
-  billingPeriod: string;
   statementAmount: number | null;
-  minimumPayment: number | null;
   paidAmount: number | null;
-  isPaid: number | null;
-  paymentDueDate: string | null;
-  statementClosingDate: string | null;
   currency: string;
-};
-
-export type CardPaymentMatchInput = {
-  /** 可參與配對的存款負數交易（已排除覆寫、使用者規則、手動計入與既有互轉）。 */
-  depositOutflows: TransferMatchTransaction[];
-  /** 信用卡端正向已入帳交易，用於雙向配對。 */
-  cardPaymentReceipts: TransferMatchTransaction[];
-  /** 與可視交易日期重疊的信用卡帳單。 */
-  bills: CardPaymentBill[];
-  /** 所有啟用中的帳戶，用於幣別與發卡行資訊查詢。 */
-  accounts: CardPaymentAccount[];
-  /** 信用卡帳戶 ID → 已解析的扣款帳戶 ID（由 resolvePaymentAccounts 產生）。 */
-  paymentAccountByCardId: ReadonlyMap<string, string | null>;
+  from: string;
+  to: string;
 };
 
 function normalizeText(
@@ -242,44 +188,6 @@ export function shiftDay(day: string, days: number) {
     .slice(0, 10);
 }
 
-function dayDifference(fromDay: string, toDay: string) {
-  return (
-    (Date.parse(`${toDay}T00:00:00Z`) - Date.parse(`${fromDay}T00:00:00Z`)) /
-    DAY_MS
-  );
-}
-
-function normalizeDateOnly(value?: string | null) {
-  const match = value?.trim().match(/^\d{4}-\d{2}-\d{2}/);
-  return match?.[0] ?? null;
-}
-
-export function billPaymentWindow(bill: CardPaymentBill): {
-  from: string;
-  to: string;
-  anchor: string;
-} | null {
-  const due = normalizeDateOnly(bill.paymentDueDate);
-  const closing = normalizeDateOnly(bill.statementClosingDate);
-  if (due) {
-    const defaultFrom = shiftDay(due, -BILL_PAYMENT_BEFORE_DUE_DAYS);
-    const from = closing && closing < due ? closing : defaultFrom;
-    return {
-      from,
-      to: shiftDay(due, BILL_PAYMENT_AFTER_DUE_DAYS),
-      anchor: due,
-    };
-  }
-  if (closing) {
-    return {
-      from: closing,
-      to: shiftDay(closing, BILL_PAYMENT_AFTER_CLOSING_FALLBACK_DAYS),
-      anchor: shiftDay(closing, 15),
-    };
-  }
-  return null;
-}
-
 function isCommonRoundAmount(absAmount: number) {
   return (
     absAmount === 500 ||
@@ -287,582 +195,121 @@ function isCommonRoundAmount(absAmount: number) {
   );
 }
 
-function cardBankAliases(card: CardPaymentAccount | undefined) {
-  if (!card)
-    return { aliases: [] as string[], bankCode: null as string | null };
-  const bankCode =
-    card.bankCode?.trim() || CONNECTOR_BANK_CODES[card.connectorId] || null;
-  const aliases = new Set<string>();
-  if (bankCode) {
-    for (const alias of BANK_CODE_ALIASES[bankCode] ?? []) aliases.add(alias);
-    const official = TAIWAN_BANK_NAMES[bankCode];
-    if (official) {
-      aliases.add(official);
-      aliases.add(official.replace(/(?:商業)?銀行$/u, ""));
+/** 一端有多個候選時保留歧義，其他配對的結果不能改變候選數。 */
+function uniqueOutflowIds(groups: { id: string; supported?: boolean }[][]) {
+  const seen = new Set<string>();
+  const ambiguous = new Set<string>();
+  const singles: string[] = [];
+  for (const candidates of groups) {
+    for (const { id } of candidates) {
+      if (seen.has(id)) ambiguous.add(id);
+      seen.add(id);
     }
+    if (candidates.length === 1 && candidates[0]!.supported !== false)
+      singles.push(candidates[0]!.id);
   }
-  if (card.institutionName) {
-    const normalized = card.institutionName
-      .normalize("NFKC")
-      .replace(/臺/gu, "台")
-      .trim();
-    if (normalized.length >= 2) {
-      aliases.add(normalized);
-      const short = normalized.replace(/(?:商業)?銀行$/u, "");
-      if (short.length >= 2) aliases.add(short);
-    }
-  }
-  return { aliases: [...aliases], bankCode };
+  return singles.filter((id) => !ambiguous.has(id));
 }
 
-function mentionsCardIssuer(
-  text: string,
-  card: CardPaymentAccount | undefined,
-) {
-  if (!text || !card) return false;
-  const lower = text.toLowerCase();
-  const { aliases, bankCode } = cardBankAliases(card);
-  if (aliases.some((alias) => lower.includes(alias.toLowerCase()))) return true;
-  if (bankCode && new RegExp(`(?<!\\d)${bankCode}(?!\\d)`).test(text))
-    return true;
-  return false;
-}
-
-function hasCardPaymentSupportingText(
-  transaction: TransferMatchTransaction,
-  card: CardPaymentAccount | undefined,
-) {
-  if (isDepositCardPaymentText(transaction)) return true;
-  const text = normalizeText(transaction.description, transaction.counterparty);
-  if (!text || CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN.test(text)) return false;
-  return (
-    mentionsCardIssuer(text, card) || CARD_PAYMENT_CHANNEL_PATTERN.test(text)
-  );
-}
-
-function isHeuristicOutflowCandidate(transaction: TransferMatchTransaction) {
-  if (transaction.status !== "posted") return false;
-  if (!isDepositAccountType(transaction.accountType)) return false;
-  if (!Number.isFinite(transaction.amount) || transaction.amount >= 0)
-    return false;
-  if (!getAutomaticTransferDay(transaction)) return false;
-  const text = normalizeText(transaction.description, transaction.counterparty);
-  if (text && CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN.test(text)) return false;
-  return true;
-}
-
-/**
- * 找出可視存款負數交易中，可透過結構化訊號確認為「信用卡繳款」的交易 ID：
- * 1. 卡端「繳款入帳」正向交易雙向等額配對（支援部分繳款、分次繳款、跨行繳費與無帳單來源）。
- * 2. 扣款帳戶帳單精準比對（應繳總額／已繳金額），以及有語意防護的分次加總與最低應繳。
- * 3. 未認領帳單的跨行備援比對（需先排除既有互轉與已被扣款帳戶認領的帳單）。
- */
-export function findAutomaticCardPaymentTransactionIds(
-  input: CardPaymentMatchInput,
-): Set<string> {
-  const accountsById = new Map(
-    input.accounts.map((account) => [account.id, account]),
-  );
-  const outflows = input.depositOutflows
-    .filter(isHeuristicOutflowCandidate)
-    .map((tx) => ({
-      tx,
-      day: getAutomaticTransferDay(tx)!,
-      absAmount: Math.abs(tx.amount),
-      currency: tx.currency.trim().toUpperCase(),
-      text: normalizeText(tx.description, tx.counterparty),
-    }));
-
-  const matchedOutflowIds = new Set<string>();
-  const claimedBillIds = new Set<string>();
-  const matchedReceiptEvents: Array<{
-    cardId: string;
-    day: string;
-    amount: number;
-    currency: string;
-  }> = [];
-
-  // ── Layer 1: 信用卡端「繳款入帳」正向交易雙向等額配對 ──────────────────
-  const receipts = input.cardPaymentReceipts
-    .filter(
-      (tx) =>
-        tx.status === "posted" &&
-        isCardPaymentReceivedText(tx) &&
-        Number.isFinite(tx.amount) &&
-        tx.amount > 0 &&
-        Boolean(getAutomaticTransferDay(tx)),
+export function findAutomaticCardPaymentTransactionIds(input: {
+  depositOutflows: TransferMatchTransaction[];
+  cardPaymentReceipts: TransferMatchTransaction[];
+  bills: CardPaymentBill[];
+  paymentAccountByCardId: ReadonlyMap<string, string | null>;
+}) {
+  const outflows = input.depositOutflows.flatMap((tx) => {
+    const day = getAutomaticTransferDay(tx);
+    const text = normalizeText(tx.description, tx.counterparty);
+    if (
+      !day ||
+      tx.status !== "posted" ||
+      !isDepositAccountType(tx.accountType) ||
+      !Number.isFinite(tx.amount) ||
+      tx.amount >= 0 ||
+      CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN.test(text)
     )
-    .map((tx) => ({
-      tx,
-      day: getAutomaticTransferDay(tx)!,
-      amount: tx.amount,
-      currency: tx.currency.trim().toUpperCase(),
-    }));
+      return [];
+    return [
+      {
+        id: tx.id,
+        accountId: tx.accountId,
+        amount: -tx.amount,
+        day,
+        currency: tx.currency.trim().toUpperCase(),
+        paymentText:
+          CARD_PAYMENT_CHANNEL_PATTERN.test(text) ||
+          isDepositCardPaymentText(tx),
+      },
+    ];
+  });
+  const receipts = input.cardPaymentReceipts.flatMap((tx) => {
+    const day = getAutomaticTransferDay(tx);
+    if (
+      !day ||
+      tx.status !== "posted" ||
+      !Number.isFinite(tx.amount) ||
+      !Number.isFinite(Date.parse(day)) ||
+      !isCardPaymentReceivedText(tx)
+    )
+      return [];
+    return [
+      {
+        cardId: tx.accountId,
+        amount: tx.amount,
+        currency: tx.currency.trim().toUpperCase(),
+        from: shiftDay(day, -CARD_PAYMENT_POST_LAG_DAYS),
+        to: shiftDay(day, CARD_PAYMENT_EARLY_RECEIPT_DAYS),
+      },
+    ];
+  });
 
-  type ReceiptEdge = {
-    receiptId: string;
-    cardId: string;
-    receiptDay: string;
-    outflowId: string;
-    outflowDay: string;
-    amount: number;
-    currency: string;
-    isPaymentAccount: boolean;
-    mentionsIssuer: boolean;
-    sameConnector: boolean;
-    lagDays: number;
-    absLagDays: number;
-  };
-
-  const receiptEdges: ReceiptEdge[] = [];
-  for (const receipt of receipts) {
-    const card = accountsById.get(receipt.tx.accountId);
-    const paymentAccountId =
-      input.paymentAccountByCardId.get(receipt.tx.accountId) ?? null;
-
-    for (const outflow of outflows) {
-      if (outflow.currency !== receipt.currency) continue;
-      if (outflow.absAmount !== receipt.amount) continue;
-      const lagDays = dayDifference(outflow.day, receipt.day);
-      if (
-        lagDays < -CARD_PAYMENT_EARLY_RECEIPT_DAYS ||
-        lagDays > CARD_PAYMENT_POST_LAG_DAYS
+  const receiptGroups = receipts.map((receipt) =>
+    outflows
+      .filter(
+        (out) =>
+          out.amount === receipt.amount &&
+          out.currency === receipt.currency &&
+          out.day >= receipt.from &&
+          out.day <= receipt.to,
       )
-        continue;
+      .map((out) => ({
+        id: out.id,
+        supported:
+          !isCommonRoundAmount(out.amount) ||
+          out.paymentText ||
+          out.accountId === input.paymentAccountByCardId.get(receipt.cardId),
+      })),
+  );
 
-      const isPaymentAccount =
-        paymentAccountId !== null && outflow.tx.accountId === paymentAccountId;
-      const supporting = hasCardPaymentSupportingText(outflow.tx, card);
-      if (
-        isCommonRoundAmount(outflow.absAmount) &&
-        !isPaymentAccount &&
-        !supporting
+  const billGroups = input.bills.map((bill) => {
+    const payer = input.paymentAccountByCardId.get(bill.accountId);
+    const currency = bill.currency.trim().toUpperCase();
+    const maxAmount = Math.max(bill.statementAmount ?? 0, bill.paidAmount ?? 0);
+    // 已可能有此期全額或部分繳款入帳時，只採用入帳證據，避免同一帳單再排除另一筆支出。
+    if (
+      !payer ||
+      receipts.some(
+        (receipt) =>
+          receipt.cardId === bill.accountId &&
+          receipt.currency === currency &&
+          receipt.amount <= maxAmount &&
+          receipt.from <= bill.to &&
+          receipt.to >= bill.from,
       )
-        continue;
-
-      receiptEdges.push({
-        receiptId: receipt.tx.id,
-        cardId: receipt.tx.accountId,
-        receiptDay: receipt.day,
-        outflowId: outflow.tx.id,
-        outflowDay: outflow.day,
-        amount: receipt.amount,
-        currency: receipt.currency,
-        isPaymentAccount,
-        mentionsIssuer:
-          isDepositCardPaymentText(outflow.tx) ||
-          mentionsCardIssuer(outflow.text, card),
-        sameConnector: Boolean(
-          card && outflow.tx.connectorId === card.connectorId,
-        ),
-        lagDays,
-        absLagDays: Math.abs(lagDays),
-      });
-    }
-  }
-
-  receiptEdges.sort((left, right) => {
-    if (left.isPaymentAccount !== right.isPaymentAccount)
-      return left.isPaymentAccount ? -1 : 1;
-    if (left.mentionsIssuer !== right.mentionsIssuer)
-      return left.mentionsIssuer ? -1 : 1;
-    if (left.sameConnector !== right.sameConnector)
-      return left.sameConnector ? -1 : 1;
-    if (left.absLagDays !== right.absLagDays)
-      return left.absLagDays - right.absLagDays;
-    // Prefer debit on or before receipt posting day over debit after receipt day.
-    const leftNonNeg = left.lagDays >= 0;
-    const rightNonNeg = right.lagDays >= 0;
-    if (leftNonNeg !== rightNonNeg) return leftNonNeg ? -1 : 1;
-    const receiptCmp = left.receiptId.localeCompare(right.receiptId);
-    if (receiptCmp !== 0) return receiptCmp;
-    return left.outflowId.localeCompare(right.outflowId);
-  });
-
-  const usedReceipts = new Set<string>();
-  for (const edge of receiptEdges) {
-    if (
-      usedReceipts.has(edge.receiptId) ||
-      matchedOutflowIds.has(edge.outflowId)
     )
-      continue;
-    usedReceipts.add(edge.receiptId);
-    matchedOutflowIds.add(edge.outflowId);
-    matchedReceiptEvents.push({
-      cardId: edge.cardId,
-      day: edge.outflowDay,
-      amount: edge.amount,
-      currency: edge.currency,
-    });
-  }
-
-  // 將每筆卡端入帳歸屬到單一最符合的帳單，避免窗口重疊時同一筆入帳同時關閉兩期帳單。
-  const preparedBills = input.bills
-    .map((bill) => {
-      const window = billPaymentWindow(bill);
-      if (!window) return null;
-      return {
-        bill,
-        window,
-        currency: bill.currency.trim().toUpperCase(),
-        card: accountsById.get(bill.accountId),
-        paymentAccountId:
-          input.paymentAccountByCardId.get(bill.accountId) ?? null,
-      };
-    })
-    .filter((entry): entry is NonNullable<typeof entry> => entry !== null);
-
-  const attributedUnitsByBill = new Map<string, number>();
-  for (const event of matchedReceiptEvents) {
-    const eventUnits = toMinorUnits(event.amount);
-    const overlapping = preparedBills.filter(
-      (entry) =>
-        entry.bill.accountId === event.cardId &&
-        entry.currency === event.currency &&
-        event.day >= entry.window.from &&
-        event.day <= entry.window.to,
+      return [];
+    return outflows.filter(
+      (out) =>
+        out.accountId === payer &&
+        out.currency === currency &&
+        out.day >= bill.from &&
+        out.day <= bill.to &&
+        (out.amount === bill.statementAmount || out.amount === bill.paidAmount),
     );
-    if (overlapping.length === 0) continue;
-
-    const scored = overlapping
-      .map((entry) => {
-        const targets = billExactTargetAmounts(entry.bill).map(toMinorUnits);
-        const exactStatement =
-          entry.bill.statementAmount !== null &&
-          entry.bill.statementAmount > 0 &&
-          toMinorUnits(entry.bill.statementAmount) === eventUnits;
-        const exactPaid =
-          entry.bill.paidAmount !== null &&
-          entry.bill.paidAmount > 0 &&
-          toMinorUnits(entry.bill.paidAmount) === eventUnits;
-        const fitsWithinTarget = targets.some((target) => eventUnits <= target);
-        const anchorDiff = Math.abs(
-          dayDifference(event.day, entry.window.anchor),
-        );
-        return {
-          billId: entry.bill.id,
-          exactStatement,
-          exactPaid,
-          fitsWithinTarget,
-          anchorDiff,
-        };
-      })
-      .sort((left, right) => {
-        if (left.exactStatement !== right.exactStatement)
-          return left.exactStatement ? -1 : 1;
-        if (left.exactPaid !== right.exactPaid) return left.exactPaid ? -1 : 1;
-        if (left.fitsWithinTarget !== right.fitsWithinTarget)
-          return left.fitsWithinTarget ? -1 : 1;
-        if (left.anchorDiff !== right.anchorDiff)
-          return left.anchorDiff - right.anchorDiff;
-        return left.billId.localeCompare(right.billId);
-      });
-
-    const best = scored[0]!;
-    const second = scored[1];
-    // 兩期帳單條件完全平手（無法判定歸屬）時，不關閉任一期的後續比對。
-    const ambiguous =
-      second !== undefined &&
-      best.exactStatement === second.exactStatement &&
-      best.exactPaid === second.exactPaid &&
-      best.fitsWithinTarget === second.fitsWithinTarget &&
-      best.anchorDiff === second.anchorDiff;
-    if (ambiguous) continue;
-
-    attributedUnitsByBill.set(
-      best.billId,
-      (attributedUnitsByBill.get(best.billId) ?? 0) + eventUnits,
-    );
-  }
-
-  for (const entry of preparedBills) {
-    const attributedUnits = attributedUnitsByBill.get(entry.bill.id) ?? 0;
-    if (attributedUnits <= 0) continue;
-    const targets = billExactTargetAmounts(entry.bill).map(toMinorUnits);
-    if (targets.some((target) => attributedUnits >= target)) {
-      claimedBillIds.add(entry.bill.id);
-    }
-  }
-
-  // ── Layer 2a: 扣款帳戶帳單精準比對（應繳總額／已繳金額） ──────────────
-  type BillEdge = {
-    billId: string;
-    outflowId: string;
-    matchesStatement: boolean;
-    supporting: boolean;
-    anchorDiff: number;
-  };
-  const paymentAccountEdges: BillEdge[] = [];
-  for (const entry of preparedBills) {
-    if (claimedBillIds.has(entry.bill.id) || !entry.paymentAccountId) continue;
-    const targets = billExactTargetAmounts(entry.bill);
-    if (targets.length === 0) continue;
-
-    for (const outflow of outflows) {
-      if (matchedOutflowIds.has(outflow.tx.id)) continue;
-      if (outflow.tx.accountId !== entry.paymentAccountId) continue;
-      if (outflow.currency !== entry.currency) continue;
-      if (outflow.day < entry.window.from || outflow.day > entry.window.to)
-        continue;
-      if (!targets.includes(outflow.absAmount)) continue;
-
-      const supporting = hasCardPaymentSupportingText(outflow.tx, entry.card);
-      paymentAccountEdges.push({
-        billId: entry.bill.id,
-        outflowId: outflow.tx.id,
-        matchesStatement:
-          entry.bill.statementAmount !== null &&
-          entry.bill.statementAmount > 0 &&
-          outflow.absAmount === entry.bill.statementAmount,
-        supporting,
-        anchorDiff: Math.abs(dayDifference(outflow.day, entry.window.anchor)),
-      });
-    }
-  }
-
-  paymentAccountEdges.sort((left, right) => {
-    if (left.matchesStatement !== right.matchesStatement)
-      return left.matchesStatement ? -1 : 1;
-    if (left.supporting !== right.supporting) return left.supporting ? -1 : 1;
-    if (left.anchorDiff !== right.anchorDiff)
-      return left.anchorDiff - right.anchorDiff;
-    const billCmp = left.billId.localeCompare(right.billId);
-    if (billCmp !== 0) return billCmp;
-    return left.outflowId.localeCompare(right.outflowId);
   });
 
-  for (const edge of paymentAccountEdges) {
-    if (
-      claimedBillIds.has(edge.billId) ||
-      matchedOutflowIds.has(edge.outflowId)
-    )
-      continue;
-    claimedBillIds.add(edge.billId);
-    matchedOutflowIds.add(edge.outflowId);
-  }
-
-  // ── Layer 2b: 扣款帳戶分次繳款加總（2～3 筆帶繳費／轉帳／銀行語意） ─────
-  for (const entry of preparedBills) {
-    if (claimedBillIds.has(entry.bill.id) || !entry.paymentAccountId) continue;
-    const target =
-      entry.bill.paidAmount !== null && entry.bill.paidAmount > 0
-        ? entry.bill.paidAmount
-        : entry.bill.isPaid === 1 &&
-            entry.bill.statementAmount !== null &&
-            entry.bill.statementAmount > 0
-          ? entry.bill.statementAmount
-          : null;
-    if (target === null) continue;
-
-    const candidates = outflows.filter(
-      (outflow) =>
-        !matchedOutflowIds.has(outflow.tx.id) &&
-        outflow.tx.accountId === entry.paymentAccountId &&
-        outflow.currency === entry.currency &&
-        outflow.day >= entry.window.from &&
-        outflow.day <= entry.window.to &&
-        outflow.absAmount < target &&
-        hasCardPaymentSupportingText(outflow.tx, entry.card),
-    );
-    const subset = findUniqueSubsetSum(candidates, target, 3);
-    if (subset) {
-      claimedBillIds.add(entry.bill.id);
-      for (const item of subset) matchedOutflowIds.add(item.tx.id);
-    }
-  }
-
-  // ── Layer 2c: 扣款帳戶有語意防護的最低應繳比對 ─────────────────────────
-  const minPaymentEdges: BillEdge[] = [];
-  for (const entry of preparedBills) {
-    if (claimedBillIds.has(entry.bill.id) || !entry.paymentAccountId) continue;
-    const minPayment = entry.bill.minimumPayment;
-    if (minPayment === null || minPayment <= 0) continue;
-
-    for (const outflow of outflows) {
-      if (matchedOutflowIds.has(outflow.tx.id)) continue;
-      if (outflow.tx.accountId !== entry.paymentAccountId) continue;
-      if (outflow.currency !== entry.currency) continue;
-      if (outflow.day < entry.window.from || outflow.day > entry.window.to)
-        continue;
-      if (outflow.absAmount !== minPayment) continue;
-      if (!hasCardPaymentSupportingText(outflow.tx, entry.card)) continue;
-
-      minPaymentEdges.push({
-        billId: entry.bill.id,
-        outflowId: outflow.tx.id,
-        matchesStatement: false,
-        supporting: true,
-        anchorDiff: Math.abs(dayDifference(outflow.day, entry.window.anchor)),
-      });
-    }
-  }
-
-  minPaymentEdges.sort((left, right) => {
-    if (left.anchorDiff !== right.anchorDiff)
-      return left.anchorDiff - right.anchorDiff;
-    const billCmp = left.billId.localeCompare(right.billId);
-    if (billCmp !== 0) return billCmp;
-    return left.outflowId.localeCompare(right.outflowId);
-  });
-
-  for (const edge of minPaymentEdges) {
-    if (
-      claimedBillIds.has(edge.billId) ||
-      matchedOutflowIds.has(edge.outflowId)
-    )
-      continue;
-    claimedBillIds.add(edge.billId);
-    matchedOutflowIds.add(edge.outflowId);
-  }
-
-  // ── Layer 3: 未認領帳單的跨行繳費備援 ──────────────────────────────────
-  type CrossBankEdge = {
-    billId: string;
-    outflowId: string;
-    mentionsIssuer: boolean;
-    supporting: boolean;
-    matchesStatement: boolean;
-    anchorDiff: number;
-  };
-
-  const crossBankEdges: CrossBankEdge[] = [];
-  const rawCrossBankByBill = new Map<string, CrossBankEdge[]>();
-  const rawCrossBankByOutflow = new Map<string, number>();
-
-  for (const entry of preparedBills) {
-    if (claimedBillIds.has(entry.bill.id)) continue;
-    const targets = billExactTargetAmounts(entry.bill);
-    if (targets.length === 0) continue;
-
-    for (const outflow of outflows) {
-      if (matchedOutflowIds.has(outflow.tx.id)) continue;
-      if (outflow.currency !== entry.currency) continue;
-      if (outflow.day < entry.window.from || outflow.day > entry.window.to)
-        continue;
-      if (!targets.includes(outflow.absAmount)) continue;
-
-      const payerAccount = accountsById.get(outflow.tx.accountId);
-      if (payerAccount && entry.card && !canPayFrom(payerAccount, entry.card))
-        continue;
-
-      const supporting = hasCardPaymentSupportingText(outflow.tx, entry.card);
-      const issuerMatch =
-        isDepositCardPaymentText(outflow.tx) ||
-        mentionsCardIssuer(outflow.text, entry.card);
-      const edge: CrossBankEdge = {
-        billId: entry.bill.id,
-        outflowId: outflow.tx.id,
-        mentionsIssuer: issuerMatch,
-        supporting,
-        matchesStatement:
-          entry.bill.statementAmount !== null &&
-          entry.bill.statementAmount > 0 &&
-          outflow.absAmount === entry.bill.statementAmount,
-        anchorDiff: Math.abs(dayDifference(outflow.day, entry.window.anchor)),
-      };
-
-      if (supporting) {
-        if (!isCommonRoundAmount(outflow.absAmount) || issuerMatch) {
-          crossBankEdges.push(edge);
-        }
-      } else if (
-        !isCommonRoundAmount(outflow.absAmount) &&
-        outflow.absAmount >= 500
-      ) {
-        const list = rawCrossBankByBill.get(entry.bill.id) ?? [];
-        list.push(edge);
-        rawCrossBankByBill.set(entry.bill.id, list);
-        rawCrossBankByOutflow.set(
-          outflow.tx.id,
-          (rawCrossBankByOutflow.get(outflow.tx.id) ?? 0) + 1,
-        );
-      }
-    }
-  }
-
-  // 無語意線索的跨行比對只在「該帳單與該筆支出雙向唯一」且非小額整數時才採用。
-  for (const list of rawCrossBankByBill.values()) {
-    if (list.length !== 1) continue;
-    const sole = list[0]!;
-    if ((rawCrossBankByOutflow.get(sole.outflowId) ?? 0) === 1) {
-      crossBankEdges.push(sole);
-    }
-  }
-
-  crossBankEdges.sort((left, right) => {
-    if (left.mentionsIssuer !== right.mentionsIssuer)
-      return left.mentionsIssuer ? -1 : 1;
-    if (left.supporting !== right.supporting) return left.supporting ? -1 : 1;
-    if (left.matchesStatement !== right.matchesStatement)
-      return left.matchesStatement ? -1 : 1;
-    if (left.anchorDiff !== right.anchorDiff)
-      return left.anchorDiff - right.anchorDiff;
-    const billCmp = left.billId.localeCompare(right.billId);
-    if (billCmp !== 0) return billCmp;
-    return left.outflowId.localeCompare(right.outflowId);
-  });
-
-  for (const edge of crossBankEdges) {
-    if (
-      claimedBillIds.has(edge.billId) ||
-      matchedOutflowIds.has(edge.outflowId)
-    )
-      continue;
-    claimedBillIds.add(edge.billId);
-    matchedOutflowIds.add(edge.outflowId);
-  }
-
-  return matchedOutflowIds;
-}
-
-function billExactTargetAmounts(bill: CardPaymentBill) {
-  const values = new Set<number>();
-  if (bill.statementAmount !== null && bill.statementAmount > 0)
-    values.add(bill.statementAmount);
-  if (bill.paidAmount !== null && bill.paidAmount > 0)
-    values.add(bill.paidAmount);
-  return [...values];
-}
-
-/** 將金額換算為最小整數單位（百分位），避免外幣小數加總的浮點誤差。 */
-function toMinorUnits(amount: number) {
-  return Math.round(amount * 100);
-}
-
-/**
- * 尋找唯一一組 2 筆（若無則 3 筆）加總等於 target 的子集；若有多組解則放棄以避免誤配。
- */
-function findUniqueSubsetSum<T extends { absAmount: number }>(
-  items: T[],
-  target: number,
-  maxSize: 2 | 3,
-): T[] | null {
-  if (items.length < 2 || items.length > 20) return null;
-  const targetUnits = toMinorUnits(target);
-  const units = items.map((item) => toMinorUnits(item.absAmount));
-
-  let pairMatch: T[] | null = null;
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      if (units[i]! + units[j]! !== targetUnits) continue;
-      if (pairMatch) return null;
-      pairMatch = [items[i]!, items[j]!];
-    }
-  }
-  if (pairMatch) return pairMatch;
-  if (maxSize < 3 || items.length < 3) return null;
-
-  let tripleMatch: T[] | null = null;
-  for (let i = 0; i < items.length; i++) {
-    for (let j = i + 1; j < items.length; j++) {
-      const partial = units[i]! + units[j]!;
-      if (partial >= targetUnits) continue;
-      for (let k = j + 1; k < items.length; k++) {
-        if (partial + units[k]! !== targetUnits) continue;
-        if (tripleMatch) return null;
-        tripleMatch = [items[i]!, items[j]!, items[k]!];
-      }
-    }
-  }
-  return tripleMatch;
+  return new Set([
+    ...uniqueOutflowIds(receiptGroups),
+    ...uniqueOutflowIds(billGroups),
+  ]);
 }

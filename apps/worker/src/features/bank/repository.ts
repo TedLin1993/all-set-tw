@@ -7,7 +7,7 @@ import {
   bankTransactions,
   creditCardBills,
 } from "../../db";
-import { and, asc, desc, eq, gt, isNull, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lt, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import type { TransactionPageCursor } from "../investments/repository";
 import type { MonthDateRange } from "../../platform/month-range";
@@ -298,78 +298,33 @@ export async function listBankTransactionsForRefundMatching(
     .all();
 }
 
-/** 信用卡端正向已入帳交易，供存款扣款與卡端繳款入帳雙向配對。 */
-export async function listBankTransactionsForCardPaymentReceipts(
-  db: D1Database,
-  range: { from: string; to: string },
-) {
-  return bankTransactionQuery(db)
-    .where(
-      and(
-        visibleBankTransactionFilter,
-        eq(account.accountType, "credit"),
-        eq(txn.status, "posted"),
-        gt(txn.amount, 0),
-        sql`(${bankTransactionDay}) >= ${range.from}`,
-        sql`(${bankTransactionDay}) <= ${range.to}`,
-      ),
-    )
-    .all();
-}
-
-/** 帳單或卡端入帳窗口內的存款負數交易，讓分頁與整月查詢的帳單認領結果一致。 */
-export async function listDepositOutflowsForCardPaymentMatching(
-  db: D1Database,
-  range: { from: string; to: string },
-) {
-  return bankTransactionQuery(db)
-    .where(
-      and(
-        visibleBankTransactionFilter,
-        eq(txn.status, "posted"),
-        lt(txn.amount, 0),
-        sql`(${account.accountType} IS NULL OR ${account.accountType} NOT IN ('credit', 'loan', 'time_deposit', 'stored_value'))`,
-        sql`(${bankTransactionDay}) >= ${range.from}`,
-        sql`(${bankTransactionDay}) <= ${range.to}`,
-      ),
-    )
-    .all();
-}
-
-/** 繳款窗口可能與指定日期重疊的信用卡帳單。 */
+/** 扣款日期與指定區間重疊、且有應繳或已繳金額的帳單。 */
 export async function listCreditCardBillsForMatching(
   db: D1Database,
-  range: {
-    dueFrom: string;
-    dueTo: string;
-    closingFrom: string;
-    closingTo: string;
-  },
+  cardIds: string[],
+  range: { from: string; to: string },
 ) {
+  if (cardIds.length === 0) return [];
+  const due = sql`date(substr(${bill.paymentDueDate}, 1, 10))`;
+  const closing = sql`date(substr(${bill.statementClosingDate}, 1, 10))`;
+  const from = sql<string>`CASE WHEN ${due} IS NULL OR ${closing} < ${due}
+    THEN ${closing} ELSE date(${due}, '-25 days') END`;
+  const to = sql<string>`coalesce(date(${due}, '+7 days'), date(${closing}, '+35 days'))`;
   return createDrizzle(db)
-    .select(creditCardBillColumns)
+    .select({
+      accountId: bill.accountId,
+      currency: bill.currency,
+      statementAmount: bill.statementAmount,
+      paidAmount: bill.paidAmount,
+      from: from.as("payment_from"),
+      to: to.as("payment_to"),
+    })
     .from(bill)
-    .innerJoin(billAccount, eq(billAccount.id, bill.accountId))
     .where(
       and(
-        isNull(billAccount.canonicalAccountId),
-        sql`(
-          COALESCE(${bill.statementAmount}, 0) > 0
-          OR COALESCE(${bill.paidAmount}, 0) > 0
-          OR COALESCE(${bill.minimumPayment}, 0) > 0
-        )`,
-        sql`(
-          (
-            ${bill.paymentDueDate} IS NOT NULL
-            AND substr(${bill.paymentDueDate}, 1, 10) >= ${range.dueFrom}
-            AND substr(${bill.paymentDueDate}, 1, 10) <= ${range.dueTo}
-          )
-          OR (
-            ${bill.statementClosingDate} IS NOT NULL
-            AND substr(${bill.statementClosingDate}, 1, 10) >= ${range.closingFrom}
-            AND substr(${bill.statementClosingDate}, 1, 10) <= ${range.closingTo}
-          )
-        )`,
+        sql`${bill.accountId} IN (SELECT value FROM json_each(${JSON.stringify(cardIds)}))`,
+        sql`(${bill.statementAmount} > 0 OR ${bill.paidAmount} > 0)`,
+        sql`${from} <= ${range.to} AND ${to} >= ${range.from}`,
       ),
     )
     .all();
