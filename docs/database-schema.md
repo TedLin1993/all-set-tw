@@ -11,14 +11,14 @@
 - Tables：35
 - Explicit indexes：48
 - Other objects：0
-- Migrations：73
+- Migrations：76
 
 ## Tables
 
 | Table | 用途 | Columns | Foreign keys | Indexes |
 | --- | --- | ---: | ---: | ---: |
 | [`ai_classification_settings`](#ai_classification_settings) | AI 自動分類的單列設定、掃描進度與每日呼叫用量。 | 18 | 0 | 0 |
-| [`ai_classifications`](#ai_classifications) | AI 對單筆銀行交易的分類判斷結果。 | 7 | 1 | 1 |
+| [`ai_classifications`](#ai_classifications) | AI 對單筆銀行交易的分類判斷結果。 | 8 | 1 | 1 |
 | [`bank_account_payment_accounts`](#bank_account_payment_accounts) | 使用者手動指定的信用卡或貸款扣款帳戶，優先於銀行提供的自動扣繳帳戶。 | 4 | 0 | 0 |
 | [`bank_accounts`](#bank_accounts) | 各銀行與信用卡連接器同步回來的帳戶主檔；同一個實體帳戶可能同時存在多個來源記錄。 | 23 | 1 | 1 |
 | [`bank_balance_snapshots`](#bank_balance_snapshots) | 帳戶在特定時間點的餘額快照，供資產總值與歷史圖表計算。 | 19 | 1 | 2 |
@@ -131,6 +131,7 @@ CREATE TABLE ai_classification_settings (
 | 5 | `model` | 執行判斷的 Workers AI 模型。 | TEXT | NO | — | — | — |
 | 6 | `created_at` | 首次判斷的時間。 | TEXT | NO | — | — | — |
 | 7 | `updated_at` | 最近一次判斷的時間。 | TEXT | NO | — | — | — |
+| 8 | `excluded_from_calculation` | AI 高信心判斷存款負數交易為信用卡繳款時設為 1，於收支統計排除計算。 | INTEGER | NO | 0 | — | — |
 
 #### Foreign keys
 
@@ -155,7 +156,8 @@ CREATE TABLE ai_classifications (
   model TEXT NOT NULL,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL
-)
+, excluded_from_calculation INTEGER NOT NULL DEFAULT 0
+  CHECK (excluded_from_calculation IN (0, 1)))
 ```
 
 ### `bank_account_payment_accounts`
@@ -1941,6 +1943,9 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0073_sinotrade_sync_job.sql`](../apps/worker/migrations/0073_sinotrade_sync_job.sql)
 - [`0074_investment_transaction_realized_pnl.sql`](../apps/worker/migrations/0074_investment_transaction_realized_pnl.sql)
 - [`0075_dedupe_superseded_tdcc_report_activity.sql`](../apps/worker/migrations/0075_dedupe_superseded_tdcc_report_activity.sql)
+- [`0076_securities_settlement_rule.sql`](../apps/worker/migrations/0076_securities_settlement_rule.sql)
+- [`0077_card_payment_exclusion.sql`](../apps/worker/migrations/0077_card_payment_exclusion.sql)
+- [`0078_card_payment_received_rule.sql`](../apps/worker/migrations/0078_card_payment_received_rule.sql)
 
 ## 程式碼導覽
 

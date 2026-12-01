@@ -22,6 +22,7 @@ export type ClassifiedTransaction = {
   counterparty?: string | null;
   sourceId: string;
   amount?: number;
+  accountType?: string | null;
 };
 
 export function matchesClassificationRule(
@@ -126,6 +127,25 @@ export function classifyTransactions(
           Number.isFinite(transaction.amount) &&
           transaction.amount > 0
         )
+      )
+        continue;
+      if (
+        rule.id === "system:bank:creditcard-payment" &&
+        (transaction.accountType === "credit" ||
+          transaction.accountType === "loan" ||
+          transaction.accountType === "time_deposit" ||
+          transaction.accountType === "stored_value" ||
+          (typeof transaction.amount === "number" &&
+            Number.isFinite(transaction.amount) &&
+            transaction.amount >= 0))
+      )
+        continue;
+      if (
+        rule.id === "system:bank:card-payment-received" &&
+        ((transaction.accountType && transaction.accountType !== "credit") ||
+          (typeof transaction.amount === "number" &&
+            Number.isFinite(transaction.amount) &&
+            transaction.amount <= 0))
       )
         continue;
       if (!matchesClassificationRule(rule, transaction)) continue;

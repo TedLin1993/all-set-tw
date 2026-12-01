@@ -6,6 +6,8 @@
 export const AI_CLASSIFICATION_MODEL = "@cf/cloudflare/clef-flash";
 /** Below this top probability the transaction stays unclassified. */
 export const AI_CLASSIFICATION_MIN_PROBABILITY = 0.35;
+/** High-confidence threshold before AI may mark a deposit outflow as a card payment. */
+export const AI_CARD_PAYMENT_MIN_PROBABILITY = 0.9;
 
 /**
  * Definitions the model classifies against. They are the single source of
@@ -51,6 +53,16 @@ const INCOME_CHOICES = new Set([
 const INSTRUCTIONS =
   "這是一筆台灣個人金融帳戶的交易。依錢的用途判斷最適合的分類，不看付款管道；交易摘要看不出用途時，以電子發票的賣方與品項為準。";
 
+const CARD_PAYMENT_INSTRUCTIONS =
+  "判斷這筆存款帳戶支出是否為繳納信用卡帳單或信用卡自動扣繳（不含轉帳給他人、房租、貸款、儲值、提款、年費、手續費或一般商家消費）。";
+
+const NON_DEPOSIT_ACCOUNT_TYPES = new Set([
+  "credit",
+  "loan",
+  "time_deposit",
+  "stored_value",
+]);
+
 export type AiCategory = { id: string; label: string; isSystem: boolean };
 
 export type AiClassificationInput = {
@@ -66,7 +78,16 @@ export type AiClassificationInput = {
 export type AiClassificationAnswer = {
   categoryId: string | null;
   probability: number;
+  excludedFromCalculation: boolean;
 };
+
+export function isDepositOutflowForAi(
+  input: Pick<AiClassificationInput, "accountType" | "amount">,
+) {
+  return (
+    input.amount < 0 && !NON_DEPOSIT_ACCOUNT_TYPES.has(input.accountType ?? "")
+  );
+}
 
 const ACCOUNT_TYPE_LABELS: Record<string, string> = {
   credit: "信用卡",
@@ -131,16 +152,35 @@ export function buildAiClassificationRequest(
       賣方: input.invoice.sellerName ?? undefined,
       品項: input.invoice.items,
     };
+  type ClefChoiceQuestion = {
+    type: "choice";
+    instructions: string;
+    criteria: Record<string, string>;
+  };
+  const questions: {
+    category: ClefChoiceQuestion;
+    card_payment?: ClefChoiceQuestion;
+  } = {
+    category: {
+      type: "choice",
+      instructions: INSTRUCTIONS,
+      criteria: aiCategoryChoices(categories, input.amount),
+    },
+  };
+  if (isDepositOutflowForAi(input)) {
+    questions.card_payment = {
+      type: "choice",
+      instructions: CARD_PAYMENT_INSTRUCTIONS,
+      criteria: {
+        yes: "明確是信用卡帳單繳款或信用卡自動扣繳",
+        no: "不是信用卡繳款，或無法確定",
+      },
+    };
+  }
   return {
     model: "clef-flash",
     state,
-    questions: {
-      category: {
-        type: "choice",
-        instructions: INSTRUCTIONS,
-        criteria: aiCategoryChoices(categories, input.amount),
-      },
-    },
+    questions,
   };
 }
 
@@ -150,15 +190,19 @@ export function readAiClassificationAnswer(
   response: unknown,
   offeredCategoryIds: Iterable<string>,
 ): AiClassificationAnswer {
-  const probabilities = (
+  const answers = (
     response as {
-      answers?: { category?: { probabilities?: Record<string, unknown> } };
+      answers?: {
+        category?: { probabilities?: Record<string, unknown> };
+        card_payment?: { probabilities?: Record<string, unknown> };
+      };
     }
-  )?.answers?.category?.probabilities;
+  )?.answers;
+  const probabilities = answers?.category?.probabilities;
   if (!probabilities || typeof probabilities !== "object")
     throw new AiClassificationResponseError("Clef response has no category.");
   const offered = new Set(offeredCategoryIds);
-  let best: AiClassificationAnswer = { categoryId: null, probability: 0 };
+  let best = { categoryId: null as string | null, probability: 0 };
   for (const [categoryId, value] of Object.entries(probabilities)) {
     if (
       offered.has(categoryId) &&
@@ -167,9 +211,24 @@ export function readAiClassificationAnswer(
     )
       best = { categoryId, probability: value };
   }
+  const cardPaymentYes = answers?.card_payment?.probabilities?.yes;
+  const isHighConfidenceCardPayment =
+    typeof cardPaymentYes === "number" &&
+    cardPaymentYes >= AI_CARD_PAYMENT_MIN_PROBABILITY;
+  if (isHighConfidenceCardPayment) {
+    return {
+      categoryId: offered.has("transfer") ? "transfer" : best.categoryId,
+      probability: Math.max(best.probability, cardPaymentYes),
+      excludedFromCalculation: true,
+    };
+  }
   return best.probability >= AI_CLASSIFICATION_MIN_PROBABILITY
-    ? best
-    : { categoryId: null, probability: best.probability };
+    ? { ...best, excludedFromCalculation: false }
+    : {
+        categoryId: null,
+        probability: best.probability,
+        excludedFromCalculation: false,
+      };
 }
 
 /** Stable digest of everything sent to the model, to skip unchanged input. */
@@ -186,6 +245,7 @@ export async function aiClassificationInputHash(input: AiClassificationInput) {
         input.counterparty,
         input.invoice?.sellerName ?? null,
         input.invoice?.items ?? null,
+        isDepositOutflowForAi(input) ? "card_payment_v1" : null,
       ]),
     ),
   );

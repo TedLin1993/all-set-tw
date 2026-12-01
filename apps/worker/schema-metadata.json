@@ -174,6 +174,7 @@
         "transaction_id": "被分類的 bank_transactions 識別碼。",
         "category_id": "AI 判斷的 classification_categories 識別碼；最高機率低於門檻時為 NULL，表示無法判斷。",
         "probability": "AI 對最高機率分類回傳的機率。",
+        "excluded_from_calculation": "AI 高信心判斷存款負數交易為信用卡繳款時設為 1，於收支統計排除計算。",
         "input_hash": "判斷時送出的交易摘要與配對發票內容的雜湊；內容改變時重新判斷。",
         "model": "執行判斷的 Workers AI 模型。",
         "created_at": "首次判斷的時間。",

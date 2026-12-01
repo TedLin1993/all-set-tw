@@ -298,6 +298,37 @@ export async function listBankTransactionsForRefundMatching(
     .all();
 }
 
+/** 取得指定卡片的有效繳款窗口，含可能與入帳重疊的相鄰帳期。 */
+export async function listCreditCardBillsForMatching(
+  db: D1Database,
+  cardIds: string[],
+) {
+  if (cardIds.length === 0) return [];
+  const due = sql`date(substr(${bill.paymentDueDate}, 1, 10))`;
+  const closing = sql`date(substr(${bill.statementClosingDate}, 1, 10))`;
+  const from = sql<string>`CASE WHEN ${due} IS NULL OR ${closing} <= ${due}
+    THEN ${closing} ELSE date(${due}, '-25 days') END`;
+  const to = sql<string>`coalesce(date(${due}, '+7 days'), date(${closing}, '+35 days'))`;
+  return createDrizzle(db)
+    .select({
+      accountId: bill.accountId,
+      currency: bill.currency,
+      statementAmount: bill.statementAmount,
+      paidAmount: bill.paidAmount,
+      from: from.as("payment_from"),
+      to: to.as("payment_to"),
+    })
+    .from(bill)
+    .where(
+      and(
+        sql`${bill.accountId} IN (SELECT value FROM json_each(${JSON.stringify(cardIds)}))`,
+        sql`(${bill.statementAmount} > 0 OR ${bill.paidAmount} > 0)`,
+        sql`${from} <= ${to}`,
+      ),
+    )
+    .all();
+}
+
 export async function listCreditCardBills(
   db: D1Database,
   limit: number,
