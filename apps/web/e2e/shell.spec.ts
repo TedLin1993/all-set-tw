@@ -327,8 +327,8 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   const mappedActivityRow = page.getByRole("button", {
     name: "查看 測試飲料店 活動詳情",
   });
-  await expect(mappedActivityRow).toContainText("測試銀行");
-  await expect(mappedActivityRow).toContainText("信用卡 · 餐飲");
+  await expect(mappedActivityRow).toContainText("測試銀行 · 信用卡");
+  await expect(mappedActivityRow).toContainText("餐飲");
   await expect(mappedActivityRow).toContainText("已配對發票");
   await mappedActivityRow.click();
   const detail = page.getByRole("dialog", { name: "活動明細" });
