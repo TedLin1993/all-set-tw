@@ -11,7 +11,7 @@
 - Tables：35
 - Explicit indexes：48
 - Other objects：0
-- Migrations：73
+- Migrations：74
 
 ## Tables
 
@@ -1941,6 +1941,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0073_sinotrade_sync_job.sql`](../apps/worker/migrations/0073_sinotrade_sync_job.sql)
 - [`0074_investment_transaction_realized_pnl.sql`](../apps/worker/migrations/0074_investment_transaction_realized_pnl.sql)
 - [`0075_dedupe_superseded_tdcc_report_activity.sql`](../apps/worker/migrations/0075_dedupe_superseded_tdcc_report_activity.sql)
+- [`0076_okx_sync_job.sql`](../apps/worker/migrations/0076_okx_sync_job.sql)
 
 ## 程式碼導覽
 

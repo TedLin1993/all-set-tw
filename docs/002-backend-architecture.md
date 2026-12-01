@@ -124,7 +124,7 @@ Worker 與 HTTP 平台層：bindings 型別、Hono factory、API 錯誤回應、
 | --------------------- | ---------------------------------------------------------------- | ---------------------------------------------------- |
 | `MegabankEgress`      | 兆豐 App API                                                     | 提供固定的對外出口                                   |
 | `FubonEgress`         | 台北富邦網銀的瀏覽器請求（CDP 攔截在 `sources/fubon/egress.ts`） | Browser Run 的對外連線會被銀行重設                   |
-| `CryptoBrowserEgress` | Binance、MAX API                                                 | 交易所拒絕 Workers 的對外連線，改由 Browser Run 發出 |
+| `CryptoBrowserEgress` | Binance、MAX、OKX API                                            | 交易所拒絕 Workers 的對外連線，改由 Browser Run 發出 |
 
 `CryptoBrowserEgress` 本身要開 Browser Run，所以 `platform/crypto-browser-egress*.ts` 例外引用 `sources/` 根目錄的共用瀏覽器工具，但不引用任何具體來源。
 

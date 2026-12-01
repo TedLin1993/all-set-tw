@@ -29,7 +29,7 @@ Catalog 的 `bankCode` 是直接存款銀行代碼的唯一來源：前端資產
 
 | Mode                      | 適用情境                                                 | 現有範例                                                       |
 | ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
-| `api_credentials`         | 帳密或 API Key 呼叫外部 API，可自行更新 token            | 電子發票、中信、新光、聯邦 New New Bank、Binance、MAX          |
+| `api_credentials`         | 帳密或 API Key 呼叫外部 API，可自行更新 token            | 電子發票、中信、新光、聯邦 New New Bank、Binance、MAX、OKX     |
 | `api_captcha_session`     | App API 登入含 CAPTCHA，challenge 僅短暫加密保存         | 王道、兆豐銀行                                                 |
 | `api_device_otp`          | API 登入，首次裝置需要 OTP                               | 集保 e 存摺                                                    |
 | `browser_per_sync`        | 每次同步都以 Browser 擷取，可還原來源允許的認證狀態      | 國泰世華、永豐金證券                                           |
@@ -660,9 +660,9 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 - **信用卡完整性**：信用卡清單、未出帳明細、帳單清單與近三期帳單明細都必須查詢成功；清單欄位缺失、帳單期別格式錯誤或已列出期別回傳 `B060` 時中止整次同步，保留既有金融資料與 cursor。成功回傳的空清單可以接受，查詢失敗不當作無資料，以免共用序號重新編號後覆寫其他消費。信用卡清單外層成功但內層 `ErCode_1` 為未知錯誤（含 `NSCRD` 搭配非允許的 `ErCode_2`）也中止，不得視為無卡。
 - **帳單金額**：優先取 `NNBC010104` 的 `HeaderInfo`（`CurrBal`、`DueAmt`、`CTDPayAmt`、`DueDate`、`StmtDate`）。明細未附表頭金額時，若 `NNBC010101` 的 `HasBill` 為 `Y` 且有 `CurrBal`，以帳務總覽建立最新一期的帳單；較舊期別缺表頭時不建立帳單。
 
-### 加密貨幣交易所（Binance、MAX）
+### 加密貨幣交易所（Binance、MAX、OKX）
 
-兩者都是 `api_credentials`、純 HTTP 的單次同步，沒有 `connector.ts`。使用者只需填唯讀 API Key 與 Secret Key，不保存 session、cursor 或衍生 secret state（`noSession`）。共用的持倉正規化與 HMAC 簽章在 `sources/crypto-holdings.ts`，MAX 公開報價在 `sources/crypto-prices.ts`，寫入在 `features/sync/crypto-holdings-write.ts`。
+三者都是 `api_credentials`、純 HTTP 的單次同步，沒有 `connector.ts`。使用者只需填唯讀 API Key 與 Secret Key（OKX 另需 Passphrase），不保存 session、cursor 或衍生 secret state（`noSession`）。共用的持倉正規化與 HMAC 簽章在 `sources/crypto-holdings.ts`，MAX 公開報價在 `sources/crypto-prices.ts`，寫入在 `features/sync/crypto-holdings-write.ts`。
 
 - **資料模型**：寫入 `investment_positions`（`asset_type = 'crypto'`）與 `net_worth_history`（`source` 為 connector ID）。每個幣種一筆，跨錢包合併；`sourceId`、`symbol` 為大寫幣種代碼，`name` 為交易所名稱；`raw` 只保存各錢包的數量拆分與使用的台幣價格。
 - **估值**：`currency` 固定為 `TWD`，`market_value` 為同步當下換算的台幣整數，`quantity` 為幣的數量。USDT 換台幣一律使用 MAX 公開 `usdttwd` 最新成交價，不寫入 `exchange_rates`；取不到或報價無效時整次失敗並保留前一次快照。個別幣種沒有報價路徑時保留數量、`market_value` 為 NULL，不當成 0；當天淨資產歷史只加總已估值的列。
@@ -672,7 +672,7 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 - **Browser Run 代發（CryptoBrowserEgress）**：Binance 與 MAX 都拒絕 Workers 的對外連線（Binance 回 451 或 CloudFront 403，MAX 回 403），Browser Run 則可通過；瀏覽器的位置跟著開啟它的呼叫端，Worker 落在美國時 Binance 仍回 451。因此兩家的所有請求（含 MAX 公開報價）都交由 SQLite Durable Object `CryptoBrowserEgress` 代發。
   - 物件名稱為 `crypto-<connectorId>-<區域>`，先用 `apac`；Binance 地區封鎖、MAX 沒有錯誤碼的 403 或 MAX 公開報價 403／451 時，等待 21 秒（免費方案每 20 秒才能開一個新瀏覽器）後改用 `weur` 再試一次，其他錯誤不換區域。
   - 每個 origin 建立一個同源頁面，請求在頁面內以 `fetch` 執行（`redirect: "error"`，避免簽章請求被轉到允許清單外的主機）。取得瀏覽器以 15 秒為上限，單次請求逾時 45 秒；同步結束後關閉，閒置 90 秒也會由 alarm 關閉。
-  - 只允許 `api.binance.com`、`fapi.binance.com`、`dapi.binance.com`、`max-api.maicoin.com` 的 HTTPS GET 與 POST。簽章在 Worker 完成，物件與瀏覽器只收到已簽章的請求與 API Key 標頭，不接觸 secret。Browser Run 額度不足時拋出共用的 `BrowserRunCapacityError`（`429 BROWSER_BUSY`）。
+  - 只允許 `api.binance.com`、`fapi.binance.com`、`dapi.binance.com`、`max-api.maicoin.com`、`www.okx.com` 的 HTTPS GET 與 POST。簽章在 Worker 完成，物件與瀏覽器只收到已簽章的請求與 API Key 標頭，不接觸 secret。Browser Run 額度不足時拋出共用的 `BrowserRunCapacityError`（`429 BROWSER_BUSY`）。
 - **封鎖診斷**：Binance 回 451 或沒有錯誤碼的 403 時拋出地區封鎖錯誤；MAX 回沒有錯誤碼的 403／451 時拋出 `MaxAccessBlockedError`，與金鑰錯誤分開。訊息附上對方回應的邊緣節點機場代碼（Binance 取 `x-amz-cf-pop`，MAX 取 `cf-ray`），只供參考，不等於實際出口位置。錯誤訊息中的端點只保留最後兩段路徑，避免被 token 脫敏規則整段遮蔽。
 - **錯誤分類**：必要的現貨帳戶端點回報金鑰錯誤時標記 `needs_user_action`。選用錢包（Binance Funding、Earn、合約、`wallet/balance`；MAX M 錢包）只有明確的未開通或權限不足才視為沒有該錢包：Binance 為金鑰或權限錯誤，或 400、401、403、404 帶非暫時性錯誤碼；MAX 為 400、401、403、404。429 限流、418 IP 封鎖、暫時性錯誤碼（如 `-1003`、`-1021`）、網路錯誤、逾時與 5xx 都使整次同步失敗，避免少算資產或漏扣借款。理財分頁超過上限仍未取完時同樣失敗。
 
@@ -691,6 +691,13 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 - **簽章（v3）**：`payload = base64(JSON.stringify({ nonce, ...params, path }))`，headers 為 `X-MAX-ACCESSKEY`、`X-MAX-PAYLOAD`、`X-MAX-SIGNATURE = hex(HMAC-SHA256(secret, payload))`；GET 參數同時附在網址。nonce 為毫秒且不可重複，平行請求會遞增。
 - **錢包**：`GET /api/v3/wallet/spot/accounts` 取 `balance + locked + staked`；`GET /api/v3/wallet/m/accounts` 取 `balance + locked + staked − principal − interest`，與現貨合併。任一錢包回應不是 JSON 陣列時失敗，不當成沒有持倉。借款大於持有的幣種輸出負數量、負市值的一筆，`name` 為「MAX（借款）」，讓淨資產正確扣除。HTTP 401 為金鑰錯誤。
 - **報價**：先查 `GET /api/v3/markets`，只對存在的 `xxxtwd`、`xxxusdt` 與 `usdttwd` 呼叫 `GET /api/v3/tickers`（任一 market 無效會整批 400）。有台幣市場直接換算，否則以 `xxxusdt × usdttwd` 換算；台幣餘額的市值等於餘額。
+
+#### OKX
+
+- **用戶端**：使用 [okx-api](https://www.npmjs.com/package/okx-api) 的 `RestClient` 在 Worker 內完成 `OK-ACCESS-*` 簽章（Web Crypto）；`sources/okx/client.ts` 透過 `RestClient` 的 axios 設定（內建 fetch adapter 與 `env.fetch`）把已簽章的請求交給 `CryptoBrowserEgress` 的 fetcher 送出，與 Binance、MAX 走同一條代發路徑。OKX 是否也拒絕 Workers 直連尚未確認，先比照另外兩家。
+- **錢包**：交易帳戶 `GET /api/v5/account/balance` 取 `details[].eq`（已含未實現損益並扣除借款，可為負數）；資金帳戶 `GET /api/v5/asset/balances` 取 `bal`；活期簡單賺幣 `GET /api/v5/finance/savings/balance` 取 `amt`，三者依幣種合併。其他賺幣產品尚未串接。取得其他錢包後會再讀一次交易帳戶，各幣 `cashBal` 有變動（同步期間劃轉）時重新擷取整份快照，連續兩次都變動則本次同步失敗並保留前一次快照。
+- **報價**：`GET /api/v5/market/tickers?instType=SPOT`，依序使用 `X-USDT`、`X-USDC × USDC-USDT`、`X-BTC × BTC-USDT`，再乘以 MAX `usdttwd`。
+- **錯誤**：`50100`、`50101`、`50105`、`50110`、`50111`、`50113`、`50119` 為金鑰錯誤；任一錢包回金鑰錯誤都讓同步失敗；選用錢包回 `50120`（無權限，HTTP 200）時視為未開通。沒有 OKX 錯誤碼的 403／451 拋出 `OkxAccessBlockedError` 並改用備援區域。
 
 ### 永豐金證券（sinotrade）
 
