@@ -303,7 +303,7 @@ test("資產清冊區分待繳與未知金額，並可新增手動資產", async
     .filter({ visible: true })
     .locator("../..");
   await expect(jpyCard).toContainText("−JP¥10,000");
-  await expect(jpyCard).toContainText("帳單待繳");
+  await expect(jpyCard).toContainText("本期待繳 JP¥10,000");
   await expect(
     ledger.getByText("餘額未知的信用卡", { exact: true }).locator("../.."),
   ).toContainText("剩餘應繳金額未取得");

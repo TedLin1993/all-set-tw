@@ -17,6 +17,8 @@ export interface ActivityListFilters {
   source: ActivitySourceFilter;
   search: string;
   category: ActivityCategoryFilter | null;
+  /** 只列出已排除統計計算、不計入收支的活動。 */
+  excludedOnly?: boolean;
   from?: string;
   to?: string;
   categoryId?: string;
@@ -56,6 +58,7 @@ export function filterActivities(
       (!filters.categoryId ||
         (item.categoryId ?? item.source) === filters.categoryId) &&
       matchesFlow &&
+      (!filters.excludedOnly || item.excludedFromCalculation === true) &&
       matchesSource &&
       matchesSearch &&
       matchesCategory

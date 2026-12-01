@@ -153,6 +153,22 @@ test("excludes a bank transaction from activity calculations and restores it", a
     page.getByRole("checkbox", { name: "恢復 台新卡費 的統計計算" }),
   ).toBeChecked();
   await expect(expenseSlice).toBeHidden();
+
+  // 月收支列出不計入的筆數，「查看」後清單只剩已排除的活動。
+  await page.getByRole("button", { name: "關閉活動明細" }).first().click();
+  await expect(page.getByText("另有 1 筆不計入收支")).toBeVisible();
+  await page.getByRole("button", { name: "查看", exact: true }).click();
+  await expect(
+    page.getByRole("heading", {
+      name: `${Number(month.slice(5))} 月 · 不計入`,
+    }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "查看 台新卡費 活動詳情" }).click();
+  await page
+    .getByRole("checkbox", { name: "恢復 台新卡費 的統計計算" })
+    .click();
+  await expect(expenseSlice).toBeVisible();
+  await expect(page.getByText("另有 1 筆不計入收支")).toBeHidden();
 });
 
 test("manually maps, manages, and separates a same-day invoice transaction on mobile", async ({
@@ -311,8 +327,8 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   const mappedActivityRow = page.getByRole("button", {
     name: "查看 測試飲料店 活動詳情",
   });
-  await expect(mappedActivityRow).toContainText("測試銀行");
-  await expect(mappedActivityRow).toContainText("信用卡 · 餐飲");
+  await expect(mappedActivityRow).toContainText("測試銀行 · 信用卡");
+  await expect(mappedActivityRow).toContainText("餐飲");
   await expect(mappedActivityRow).toContainText("已配對發票");
   await mappedActivityRow.click();
   const detail = page.getByRole("dialog", { name: "活動明細" });
