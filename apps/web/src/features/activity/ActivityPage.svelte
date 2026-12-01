@@ -884,6 +884,16 @@
       (transaction) => transaction.id === item.transactionId,
     );
   }
+  function openExclusionRule(item: ActivityItem) {
+    if (!item.transactionId) return;
+    pendingCalculation = {
+      item,
+      categoryId: item.categoryId ?? "other",
+      applyRule: true,
+      pattern: item.classificationPattern ?? item.title,
+      operator: "contains",
+    };
+  }
   function toggleCalculation(item: ActivityItem) {
     if (item.source === "invoice" && item.invoiceId) {
       // 純發票沒有分類與規則可調整，直接切換是否計入。
@@ -1939,6 +1949,24 @@
                         handleCalculationChange(detailItem, event)}
                     />
                   </label>{/if}
+
+                {#if detailItem.transactionId && detailItem.excludedFromCalculation && detailItem.classificationSource !== "user_rule" && detailItem.classificationSource !== "system_rule" && detailItem.classificationSource !== "auto_transfer" && detailItem.classificationSource !== "auto_offset"}<div
+                    class="flex items-center justify-between gap-4 py-4"
+                  >
+                    <div class="min-w-0">
+                      <p class="font-semibold">自動排除相同摘要</p>
+                      <p class="mt-1 text-caption text-subtle">
+                        為「{detailItem.classificationPattern ??
+                          detailItem.title}」建立規則，之後符合的活動自動不計入
+                      </p>
+                    </div>
+                    <Button
+                      class="h-11 shrink-0 whitespace-nowrap"
+                      variant="outline"
+                      onclick={() => openExclusionRule(detailItem)}
+                      >建立規則</Button
+                    >
+                  </div>{/if}
 
                 {#if invoice}<div
                     class="flex items-center justify-between gap-4 py-4"

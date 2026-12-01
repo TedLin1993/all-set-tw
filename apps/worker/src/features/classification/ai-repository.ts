@@ -76,6 +76,7 @@ export async function listAiClassifications(
       transactionId: aiClassifications.transactionId,
       categoryId: aiClassifications.categoryId,
       label: categories.label,
+      excludedFromCalculation: aiClassifications.excludedFromCalculation,
       inputHash: aiClassifications.inputHash,
     })
     .from(aiClassifications)
@@ -97,16 +98,18 @@ export async function upsertAiClassification(
     transactionId: string;
     categoryId: string | null;
     probability: number;
+    excludedFromCalculation?: boolean;
     inputHash: string;
     model: string;
   },
 ) {
   const now = new Date().toISOString();
+  const excluded = input.excludedFromCalculation ? 1 : 0;
   const result = await db
     .prepare(
       `INSERT INTO ai_classifications
-         (transaction_id, category_id, probability, input_hash, model, created_at, updated_at)
-       SELECT ?, ?, ?, ?, ?, ?, ?
+         (transaction_id, category_id, probability, excluded_from_calculation, input_hash, model, created_at, updated_at)
+       SELECT ?, ?, ?, ?, ?, ?, ?, ?
        WHERE EXISTS (
          SELECT 1 FROM ai_classification_settings
          WHERE id = 'default' AND scan_id = ?
@@ -114,6 +117,7 @@ export async function upsertAiClassification(
        ON CONFLICT (transaction_id) DO UPDATE SET
          category_id = excluded.category_id,
          probability = excluded.probability,
+         excluded_from_calculation = excluded.excluded_from_calculation,
          input_hash = excluded.input_hash,
          model = excluded.model,
          updated_at = excluded.updated_at`,
@@ -122,6 +126,7 @@ export async function upsertAiClassification(
       input.transactionId,
       input.categoryId,
       input.probability,
+      excluded,
       input.inputHash,
       input.model,
       now,

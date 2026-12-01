@@ -75,7 +75,9 @@
         <span class="mt-1 block text-caption text-subtle">
           {updatesExistingRule
             ? "之後符合目前規則的活動也會使用所選分類並排除計算。"
-            : "之後符合新規則的活動也會使用所選分類並排除計算。"}
+            : matchCount > 1
+              ? `目前載入的活動中有 ${matchCount} 筆符合，勾選後將一併套用並自動排除之後的紀錄。`
+              : "之後符合新規則的活動也會使用所選分類並排除計算。"}
         </span>
       </span>
     </label>

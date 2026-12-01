@@ -3,15 +3,19 @@ import {
   listBankAccounts,
   listBankTransactions,
   listBankTransactionsByIds,
+  listBankTransactionsForCardPaymentReceipts,
   listBankTransactionsForRefundMatching,
   listBankTransactionsForTransferMatching,
   listBankTransactionsInRange,
   listCreditCardBills,
+  listCreditCardBillsForMatching,
   listCreditCardBillsInRange,
+  listDepositOutflowsForCardPaymentMatching,
   listPaymentAccountSources,
   savePaymentAccountOverride,
   type BankTransactionPageRow,
   type CreditCardBillPageCursor,
+  type CreditCardBillPageRow,
 } from "./repository";
 import {
   assertPaymentAccount,
@@ -42,6 +46,18 @@ import {
   getAutomaticTransferDay,
 } from "./transfer-matching";
 import {
+  BILL_PAYMENT_AFTER_CLOSING_FALLBACK_DAYS,
+  BILL_PAYMENT_AFTER_DUE_DAYS,
+  BILL_PAYMENT_BEFORE_DUE_DAYS,
+  billPaymentWindow,
+  CARD_PAYMENT_EARLY_RECEIPT_DAYS,
+  CARD_PAYMENT_POST_LAG_DAYS,
+  findAutomaticCardPaymentTransactionIds,
+  isCardPaymentReceivedText,
+  isDepositAccountType,
+  shiftDay,
+} from "./card-payment-matching";
+import {
   findSameDayRefundOffsetTransactionIds,
   isRefundCandidate,
   matchRefundsToPurchases,
@@ -63,6 +79,14 @@ function loadClassificationRules(db: D1Database) {
   return settle(listEnabledClassificationRules(db));
 }
 
+type PaymentAccountSourceRows = Awaited<
+  ReturnType<typeof listPaymentAccountSources>
+>;
+
+function loadPaymentAccountSources(db: D1Database) {
+  return settle(listPaymentAccountSources(db));
+}
+
 export async function getBankAccounts(db: D1Database) {
   return presentBankAccounts(db, await listBankAccounts(db));
 }
@@ -70,11 +94,20 @@ export async function getBankAccounts(db: D1Database) {
 type BankAccountRows = Awaited<ReturnType<typeof listBankAccounts>>;
 
 /** 帳戶顯示名稱正規化，並附上信用卡／貸款的扣款帳戶。 */
-async function presentBankAccounts(db: D1Database, rows: BankAccountRows) {
-  const payment = resolvePaymentAccounts(
-    rows,
-    await listPaymentAccountSources(db),
-  );
+async function presentBankAccounts(
+  db: D1Database,
+  rows: BankAccountRows,
+  paymentSources?: Promise<Settled<PaymentAccountSourceRows>>,
+) {
+  let sources: PaymentAccountSourceRows;
+  if (paymentSources) {
+    const resolved = await paymentSources;
+    if (!resolved.ok) throw resolved.error;
+    sources = resolved.value;
+  } else {
+    sources = await listPaymentAccountSources(db);
+  }
+  const payment = resolvePaymentAccounts(rows, sources);
   return rows.map((row) => ({
     ...normalizeBankAccountDisplay(row),
     ...payment.get(row.id),
@@ -110,17 +143,22 @@ export async function getBankPage(
   range?: MonthDateRange,
 ) {
   const rules = loadClassificationRules(db);
+  const paymentSources = loadPaymentAccountSources(db);
   const [accounts, transactions] = await Promise.all([
     listBankAccounts(db),
     listBankTransactions(db, limit + 1, cursor, range),
   ]);
   const hasMore = transactions.length > limit;
   const page = transactions.slice(0, limit);
+  const [presentedAccounts, presentedTransactions] = await Promise.all([
+    presentBankAccounts(db, accounts, paymentSources),
+    presentBankTransactions(db, page, rules, accounts, paymentSources),
+  ]);
   return {
     hasMore,
     last: page.at(-1),
-    accounts: await presentBankAccounts(db, accounts),
-    transactions: await presentBankTransactions(db, page, rules, accounts),
+    accounts: presentedAccounts,
+    transactions: presentedTransactions,
   };
 }
 
@@ -131,18 +169,18 @@ export async function getBankRange(
   accountRows?: Awaited<ReturnType<typeof listBankAccounts>>,
 ) {
   const rules = loadClassificationRules(db);
+  const paymentSources = loadPaymentAccountSources(db);
   const [accounts, transactions] = await Promise.all([
     accountRows ? Promise.resolve(accountRows) : listBankAccounts(db),
     listBankTransactionsInRange(db, range, days),
   ]);
+  const [presentedAccounts, presentedTransactions] = await Promise.all([
+    presentBankAccounts(db, accounts, paymentSources),
+    presentBankTransactions(db, transactions, rules, accounts, paymentSources),
+  ]);
   return {
-    accounts: await presentBankAccounts(db, accounts),
-    transactions: await presentBankTransactions(
-      db,
-      transactions,
-      rules,
-      accounts,
-    ),
+    accounts: presentedAccounts,
+    transactions: presentedTransactions,
   };
 }
 
@@ -150,11 +188,18 @@ export async function getBankRange(
 export async function getBankTransactionsByIds(db: D1Database, ids: string[]) {
   if (ids.length === 0) return [];
   const rules = loadClassificationRules(db);
+  const paymentSources = loadPaymentAccountSources(db);
   const [accounts, transactions] = await Promise.all([
     listBankAccounts(db),
     listBankTransactionsByIds(db, ids),
   ]);
-  return presentBankTransactions(db, transactions, rules, accounts);
+  return presentBankTransactions(
+    db,
+    transactions,
+    rules,
+    accounts,
+    paymentSources,
+  );
 }
 
 function loadClassificationOverrides(
@@ -176,28 +221,41 @@ async function presentBankTransactions(
   transactions: BankTransactionPageRow[],
   rules: Promise<Settled<ClassificationRuleMatchRow[]>>,
   accounts: BankAccountRows,
+  paymentSources: Promise<Settled<PaymentAccountSourceRows>>,
 ) {
   // Page overrides load beside the transfer candidates; only candidates from
   // outside the page need a further round trip.
   const pageOverrides = loadClassificationOverrides(db, transactions);
   // The counterpart can be on another page, so expand the set before classifying.
-  const [transferCandidates, refundPurchaseCandidates] = await Promise.all([
-    loadTransferCandidates(db, transactions),
-    loadRefundPurchaseCandidates(db, transactions),
-  ]);
+  const [transferCandidates, refundPurchaseCandidates, cardPaymentContext] =
+    await Promise.all([
+      loadTransferCandidates(db, transactions),
+      loadRefundPurchaseCandidates(db, transactions),
+      loadCardPaymentContext(db, transactions, accounts),
+    ]);
   const transactionsById = new Map(
     transferCandidates.map((transaction) => [transaction.id, transaction]),
   );
   for (const candidate of refundPurchaseCandidates)
     if (!transactionsById.has(candidate.id))
       transactionsById.set(candidate.id, candidate);
+  for (const candidate of cardPaymentContext.competingOutflows)
+    if (!transactionsById.has(candidate.id))
+      transactionsById.set(candidate.id, candidate);
   const transactionsForClassification = [...transactionsById.values()];
   const pageIds = new Set(transactions.map((transaction) => transaction.id));
+  const aiLookupIds = [
+    ...new Set([
+      ...transactions.map((transaction) => transaction.id),
+      ...refundPurchaseCandidates.map((transaction) => transaction.id),
+    ]),
+  ];
   const [
     rulesResult,
     pageOverridesResult,
     candidateOverridesResult,
     aiClassificationsResult,
+    paymentSourcesResult,
   ] = await Promise.all([
     rules,
     pageOverrides,
@@ -207,12 +265,8 @@ async function presentBankTransactions(
         (transaction) => !pageIds.has(transaction.id),
       ),
     ),
-    settle(
-      listAiClassifications(
-        db,
-        transactionsForClassification.map((transaction) => transaction.id),
-      ),
-    ),
+    settle(listAiClassifications(db, aiLookupIds)),
+    paymentSources,
   ]);
   let classificationMap: Map<string, ClassificationResult>;
   let classificationsReady = true;
@@ -227,6 +281,7 @@ async function presentBankTransactions(
         counterparty: transaction.counterparty,
         sourceId: transaction.sourceId,
         amount: transaction.amount,
+        accountType: transaction.accountType,
       })),
       [...pageOverridesResult.value, ...candidateOverridesResult.value],
       rulesResult.value,
@@ -246,6 +301,9 @@ async function presentBankTransactions(
         categoryId: row.categoryId,
         label: row.label,
         source: "ai",
+        ...(row.excludedFromCalculation === 1
+          ? { excludedFromCalculation: true }
+          : {}),
       });
     }
   } else if (!aiClassificationsResult.ok) {
@@ -309,6 +367,68 @@ async function presentBankTransactions(
       accounts,
     )) {
       automaticTransferIds.add(id);
+    }
+  }
+  if (
+    classificationsReady &&
+    (cardPaymentContext.bills.length > 0 ||
+      cardPaymentContext.receipts.length > 0)
+  ) {
+    const paymentAccountMap = new Map<string, string | null>();
+    if (paymentSourcesResult.ok) {
+      for (const [cardId, resolved] of resolvePaymentAccounts(
+        accounts,
+        paymentSourcesResult.value,
+      )) {
+        paymentAccountMap.set(cardId, resolved.paymentAccountId);
+      }
+    }
+    const outflowPoolById = new Map<string, BankTransactionPageRow>();
+    for (const transaction of eligibleTransactions) {
+      if (
+        isDepositAccountType(transaction.accountType) &&
+        transaction.amount < 0 &&
+        !automaticTransferIds.has(transaction.id) &&
+        !automaticCreditOffsetIds.has(transaction.id)
+      ) {
+        outflowPoolById.set(transaction.id, transaction);
+      }
+    }
+    const offPageOutflows = cardPaymentContext.competingOutflows.filter(
+      (transaction) => {
+        if (outflowPoolById.has(transaction.id)) return false;
+        if (
+          automaticTransferIds.has(transaction.id) ||
+          automaticCreditOffsetIds.has(transaction.id)
+        )
+          return false;
+        const classification = classificationMap.get(transaction.id);
+        return (
+          transaction.calculationPreference !== 0 &&
+          classification?.source !== "override" &&
+          classification?.source !== "user_rule"
+        );
+      },
+    );
+    const offPageMaskedTransferIds =
+      accounts.length > 0
+        ? findOwnAccountMaskedTransferIds(offPageOutflows, accounts)
+        : new Set<string>();
+    for (const transaction of offPageOutflows) {
+      if (!offPageMaskedTransferIds.has(transaction.id)) {
+        outflowPoolById.set(transaction.id, transaction);
+      }
+    }
+
+    const matchedCardPaymentIds = findAutomaticCardPaymentTransactionIds({
+      depositOutflows: [...outflowPoolById.values()],
+      cardPaymentReceipts: cardPaymentContext.receipts,
+      bills: cardPaymentContext.bills,
+      accounts,
+      paymentAccountByCardId: paymentAccountMap,
+    });
+    for (const id of matchedCardPaymentIds) {
+      if (pageIds.has(id)) automaticTransferIds.add(id);
     }
   }
   const calculatedTransactions = transactionsForClassification.filter(
@@ -393,6 +513,7 @@ async function presentBankTransactions(
         excludedFromCalculation: resolveCalculationExclusion({
           transferPeerId: transaction.transferPeerId,
           accountType: transaction.accountType,
+          amount: transaction.amount,
           description: transaction.description,
           counterparty: transaction.counterparty,
           calculationPreference: transaction.calculationPreference,
@@ -458,6 +579,99 @@ async function loadRefundPurchaseCandidates(
   } catch (error) {
     console.error("[refund] load refund candidates failed:", error);
     return [];
+  }
+}
+
+type CardPaymentContext = {
+  bills: CreditCardBillPageRow[];
+  receipts: BankTransactionPageRow[];
+  competingOutflows: BankTransactionPageRow[];
+};
+
+const EMPTY_CARD_PAYMENT_CONTEXT: CardPaymentContext = {
+  bills: [],
+  receipts: [],
+  competingOutflows: [],
+};
+
+/**
+ * 載入與可視存款負數交易重疊的信用卡帳單、卡端繳款入帳與窗口內的競爭存款扣款，
+ * 讓分頁查詢與整月查詢得到相同的繳卡費判定結果。
+ */
+async function loadCardPaymentContext(
+  db: D1Database,
+  transactions: BankTransactionPageRow[],
+  accounts: BankAccountRows,
+): Promise<CardPaymentContext> {
+  if (!accounts.some((account) => account.accountType === "credit")) {
+    return EMPTY_CARD_PAYMENT_CONTEXT;
+  }
+  const outflowDays = transactions
+    .filter(
+      (transaction) =>
+        transaction.status === "posted" &&
+        isDepositAccountType(transaction.accountType) &&
+        Number.isFinite(transaction.amount) &&
+        transaction.amount < 0,
+    )
+    .map(getAutomaticTransferDay)
+    .filter((day): day is string => day !== undefined)
+    .sort();
+  if (outflowDays.length === 0) return EMPTY_CARD_PAYMENT_CONTEXT;
+
+  const minDay = outflowDays[0]!;
+  const maxDay = outflowDays.at(-1)!;
+  try {
+    const [rawReceipts, rawBills] = await Promise.all([
+      listBankTransactionsForCardPaymentReceipts(db, {
+        from: shiftDay(minDay, -CARD_PAYMENT_EARLY_RECEIPT_DAYS),
+        to: shiftDay(maxDay, CARD_PAYMENT_POST_LAG_DAYS),
+      }),
+      listCreditCardBillsForMatching(db, {
+        dueFrom: shiftDay(minDay, -BILL_PAYMENT_AFTER_DUE_DAYS),
+        dueTo: shiftDay(maxDay, BILL_PAYMENT_BEFORE_DUE_DAYS + 15),
+        closingFrom: shiftDay(
+          minDay,
+          -BILL_PAYMENT_AFTER_CLOSING_FALLBACK_DAYS,
+        ),
+        closingTo: maxDay,
+      }),
+    ]);
+
+    const receipts = rawReceipts.filter(isCardPaymentReceivedText);
+    const bills = rawBills.filter((bill) => {
+      const window = billPaymentWindow(bill);
+      return Boolean(window && window.from <= maxDay && window.to >= minDay);
+    });
+    if (receipts.length === 0 && bills.length === 0) {
+      return EMPTY_CARD_PAYMENT_CONTEXT;
+    }
+
+    let competitionFrom = minDay;
+    let competitionTo = maxDay;
+    for (const bill of bills) {
+      const window = billPaymentWindow(bill);
+      if (!window) continue;
+      if (window.from < competitionFrom) competitionFrom = window.from;
+      if (window.to > competitionTo) competitionTo = window.to;
+    }
+    for (const receipt of receipts) {
+      const receiptDay = getAutomaticTransferDay(receipt);
+      if (!receiptDay) continue;
+      const from = shiftDay(receiptDay, -CARD_PAYMENT_POST_LAG_DAYS);
+      const to = shiftDay(receiptDay, CARD_PAYMENT_EARLY_RECEIPT_DAYS);
+      if (from < competitionFrom) competitionFrom = from;
+      if (to > competitionTo) competitionTo = to;
+    }
+
+    const competingOutflows = await listDepositOutflowsForCardPaymentMatching(
+      db,
+      { from: competitionFrom, to: competitionTo },
+    );
+    return { bills, receipts, competingOutflows };
+  } catch (error) {
+    console.error("[card-payment] load card payment context failed:", error);
+    return EMPTY_CARD_PAYMENT_CONTEXT;
   }
 }
 

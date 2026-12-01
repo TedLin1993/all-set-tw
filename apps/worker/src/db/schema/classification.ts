@@ -149,6 +149,9 @@ export const aiClassifications = sqliteTable(
     transactionId: text("transaction_id").notNull(),
     categoryId: text("category_id"),
     probability: real("probability").notNull(),
+    excludedFromCalculation: integer("excluded_from_calculation")
+      .notNull()
+      .default(sql`0`),
     inputHash: text("input_hash").notNull(),
     model: text("model").notNull(),
     createdAt: text("created_at").notNull(),
@@ -161,5 +164,9 @@ export const aiClassifications = sqliteTable(
       columns: [table.categoryId],
       foreignColumns: [classificationCategories.id],
     }),
+    check(
+      "ai_classifications_check_1",
+      sql`excluded_from_calculation IN (0, 1)`,
+    ),
   ],
 );

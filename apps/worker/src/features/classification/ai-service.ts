@@ -375,12 +375,17 @@ async function classifyMonth(
           message: error instanceof Error ? error.message : String(error),
         }),
       );
-      answer = { categoryId: null, probability: 0 };
+      answer = {
+        categoryId: null,
+        probability: 0,
+        excludedFromCalculation: false,
+      };
     }
     const saved = await upsertAiClassification(env.DB, scanId, {
       transactionId: id,
       categoryId: answer.categoryId,
       probability: answer.probability,
+      excludedFromCalculation: answer.excludedFromCalculation,
       inputHash: hash,
       model: AI_CLASSIFICATION_MODEL,
     });
