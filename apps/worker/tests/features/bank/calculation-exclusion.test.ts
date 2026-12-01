@@ -62,18 +62,21 @@ describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () =
     ).toBe(false);
   });
 
-  it.each(["自扣已入帳", "繳款入帳", "自動轉帳扣繳", "PAYMENT RECEIVED"])(
-    "信用卡端正數「%s」預設不計入收支",
-    (description) => {
-      expect(
-        isDefaultCalculationExcluded({
-          accountType: "credit",
-          amount: 2500,
-          description,
-        }),
-      ).toBe(true);
-    },
-  );
+  it.each([
+    "自扣已入帳",
+    "繳款入帳",
+    "自動轉帳扣繳",
+    "還款",
+    "PAYMENT RECEIVED",
+  ])("信用卡端正數「%s」預設不計入收支", (description) => {
+    expect(
+      isDefaultCalculationExcluded({
+        accountType: "credit",
+        amount: 2500,
+        description,
+      }),
+    ).toBe(true);
+  });
 
   it.each(["全國繳費網退款", "回饋入帳", "年費減免"])(
     "信用卡端非繳款正數「%s」維持計入",
@@ -160,7 +163,74 @@ describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () =
         ],
       }),
     ).toEqual(new Set(["first", "second-bill"]));
+
+    const partial = { ...receipt, amount: 75 };
+    const partialInput = {
+      ...input,
+      cardPaymentReceipts: [partial],
+      depositOutflows: [
+        debit,
+        { ...debit, id: "partial", accountId: "other-payer", amount: -75 },
+      ],
+    };
+    expect(findAutomaticCardPaymentTransactionIds(partialInput)).toEqual(
+      new Set(["partial"]),
+    );
+    expect(
+      findAutomaticCardPaymentTransactionIds({
+        ...partialInput,
+        bills: [bill, secondBill],
+      }),
+    ).toEqual(new Set(["first", "partial"]));
   });
+
+  it.each(["悠遊卡自動加值", "加值 EasyCard"])(
+    "「%s」即使同額也不配對帳單或入帳",
+    (description) => {
+      const debit = {
+        id: "top-up",
+        accountId: "payer",
+        accountType: "savings",
+        status: "posted",
+        postedDate: "2025-01-08",
+        amount: -500,
+        currency: "TWD",
+        description,
+      };
+      const input = {
+        depositOutflows: [debit],
+        paymentAccountByCardId: new Map([["card", "payer"]]),
+        bills: [
+          {
+            accountId: "card",
+            statementAmount: 500,
+            paidAmount: null,
+            currency: "TWD",
+            from: "2025-01-01",
+            to: "2025-01-20",
+          },
+        ],
+      };
+      const receipt = {
+        ...debit,
+        id: "receipt",
+        accountId: "card",
+        accountType: "credit",
+        amount: 500,
+        description: "繳款入帳",
+      };
+      for (const cardPaymentReceipts of [[], [receipt]]) {
+        expect
+          .soft(
+            findAutomaticCardPaymentTransactionIds({
+              ...input,
+              cardPaymentReceipts,
+            }),
+          )
+          .toEqual(new Set());
+      }
+    },
+  );
 
   it("分次付款可由各筆入帳確認；單筆扣款對應兩筆入帳時保留原分類", () => {
     const debit = {
@@ -267,6 +337,42 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
       ),
       // 帳單資料
       ...[
+        [
+          "overlap-large",
+          "ctbc",
+          "ctbc-card",
+          "2024-12",
+          4200,
+          null,
+          4200,
+          1,
+          "2025-01-28",
+          "2025-01-05",
+        ],
+        [
+          "overlap-small",
+          "ctbc",
+          "ctbc-card",
+          "2025-01",
+          3200,
+          null,
+          3200,
+          1,
+          "2025-01-15",
+          "2025-01-15",
+        ],
+        [
+          "one-day-close",
+          "ubot",
+          "ubot-card",
+          "2025-01",
+          1837,
+          null,
+          0,
+          0,
+          "2025-01-20",
+          "2025-01-20",
+        ],
         // 1. 聯邦 2026-10：9264（測先排互轉，再由扣款帳戶認領帳單）
         [
           "bill-ubot-10",
@@ -369,6 +475,27 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
       ),
       // 交易資料
       ...[
+        ["small-payment", "fubon", "fubon-sav", "2025-01-16", -3200, "網際轉"],
+        ["small-receipt", "ctbc", "ctbc-card", "2025-01-17", 3200, "還款"],
+        [
+          "small-coincidence",
+          "ctbc",
+          "ctbc-sav",
+          "2025-01-22",
+          -3200,
+          "一般支出",
+        ],
+        ["large-payment", "ctbc", "ctbc-sav", "2025-01-30", -4200, "批次代扣"],
+        ["before-closing", "ubot", "ubot-sav", "2025-01-12", -1837, "一般支出"],
+        ["manual-receipt", "esun", "esun-card", "2025-01-25", 1887, "繳款入帳"],
+        [
+          "manual-unrelated",
+          "fubon",
+          "fubon-sav",
+          "2025-01-23",
+          -1887,
+          "網際轉",
+        ],
         // 部分繳款（2500 不等於任何帳單），由他行富邦轉出，2 天後玉山卡端入帳
         ["partial-out", "fubon", "fubon-sav", "2026-10-12", -2500, "網際轉"],
         [
@@ -458,7 +585,7 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
       db
         .prepare(
           `INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, created_at, updated_at)
-           VALUES ('user-included', 0, ?, ?)`,
+           VALUES ('user-included', 0, ?1, ?2), ('manual-receipt', 0, ?1, ?2)`,
         )
         .bind(now, now),
     ]);
@@ -517,6 +644,31 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
     // 使用者明確設為計入優先
     expect(byId.get("user-included")).toMatchObject({
       excludedFromCalculation: false,
+    });
+  });
+
+  it("重疊帳期依唯一金額歸屬，遵守結帳日與入帳的手動計算偏好", async () => {
+    const month = await getBankRange(db, {
+      from: "2025-01-01",
+      to: "2025-02-01",
+    });
+    const byId = new Map(month.transactions.map((tx) => [tx.id, tx]));
+    for (const [id, excluded] of [
+      ["small-payment", true],
+      ["small-coincidence", false],
+      ["large-payment", true],
+      ["before-closing", false],
+      ["manual-receipt", false],
+      ["manual-unrelated", false],
+    ] as const) {
+      const [single] = await getBankTransactionsByIds(db, [id]);
+      for (const row of [single, byId.get(id)]) {
+        expect.soft(row?.excludedFromCalculation, id).toBe(excluded);
+      }
+    }
+    expect.soft(byId.get("small-receipt")).toMatchObject({
+      excludedFromCalculation: true,
+      classification: { categoryId: "transfer", source: "system_rule" },
     });
   });
 

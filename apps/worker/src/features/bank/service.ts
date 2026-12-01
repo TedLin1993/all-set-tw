@@ -488,15 +488,8 @@ async function loadMatchingContext(
     const cardIds = [...paymentAccountByCardId]
       .filter(([, payer]) => payer !== null && payerIds.has(payer))
       .map(([id]) => id);
-    const sortedDays = [...outflowDays].sort();
     try {
-      const overlapping = await listCreditCardBillsForMatching(db, cardIds, {
-        from: sortedDays[0]!,
-        to: sortedDays.at(-1)!,
-      });
-      bills = overlapping.filter((bill) =>
-        sortedDays.some((day) => day >= bill.from && day <= bill.to),
-      );
+      bills = await listCreditCardBillsForMatching(db, cardIds);
     } catch (error) {
       console.error("[card-payment] load bills failed:", error);
     }
@@ -507,7 +500,11 @@ async function loadMatchingContext(
       for (let offset = -span; offset <= span; offset++)
         days.add(shiftDay(day, offset));
     }
+    // 入帳歸屬需要相鄰帳期；只有覆蓋本次扣款日的帳單需要載入窗口內交易。
+    const visibleDays = [...outflowDays];
     for (const bill of bills) {
+      if (!visibleDays.some((day) => day >= bill.from && day <= bill.to))
+        continue;
       const to = shiftDay(bill.to, CARD_PAYMENT_POST_LAG_DAYS);
       for (
         let day = shiftDay(bill.from, -CARD_PAYMENT_EARLY_RECEIPT_DAYS);
@@ -532,7 +529,12 @@ async function loadMatchingContext(
       transactions: rows,
       bills,
       paymentAccountByCardId,
-      receipts: outflowDays.size ? rows.filter(isCardPaymentReceivedText) : [],
+      receipts: outflowDays.size
+        ? rows.filter(
+            (tx) =>
+              tx.calculationPreference !== 0 && isCardPaymentReceivedText(tx),
+          )
+        : [],
     };
   } catch (error) {
     console.error("[transfer] load matching transactions failed:", error);

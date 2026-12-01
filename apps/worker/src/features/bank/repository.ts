@@ -298,16 +298,15 @@ export async function listBankTransactionsForRefundMatching(
     .all();
 }
 
-/** 扣款日期與指定區間重疊、且有應繳或已繳金額的帳單。 */
+/** 取得指定卡片的有效繳款窗口，含可能與入帳重疊的相鄰帳期。 */
 export async function listCreditCardBillsForMatching(
   db: D1Database,
   cardIds: string[],
-  range: { from: string; to: string },
 ) {
   if (cardIds.length === 0) return [];
   const due = sql`date(substr(${bill.paymentDueDate}, 1, 10))`;
   const closing = sql`date(substr(${bill.statementClosingDate}, 1, 10))`;
-  const from = sql<string>`CASE WHEN ${due} IS NULL OR ${closing} < ${due}
+  const from = sql<string>`CASE WHEN ${due} IS NULL OR ${closing} <= ${due}
     THEN ${closing} ELSE date(${due}, '-25 days') END`;
   const to = sql<string>`coalesce(date(${due}, '+7 days'), date(${closing}, '+35 days'))`;
   return createDrizzle(db)
@@ -324,7 +323,7 @@ export async function listCreditCardBillsForMatching(
       and(
         sql`${bill.accountId} IN (SELECT value FROM json_each(${JSON.stringify(cardIds)}))`,
         sql`(${bill.statementAmount} > 0 OR ${bill.paidAmount} > 0)`,
-        sql`${from} <= ${range.to} AND ${to} >= ${range.from}`,
+        sql`${from} <= ${to}`,
       ),
     )
     .all();

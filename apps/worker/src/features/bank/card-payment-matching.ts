@@ -83,11 +83,11 @@ const CARD_PAYMENT_RECEIVED_EXCLUDE_PATTERN =
 
 /** 信用卡端正向「繳款入帳」關鍵字。 */
 const CARD_PAYMENT_RECEIVED_PATTERN =
-  /(?:繳款入帳|自扣已入帳|自動轉帳扣繳|自動扣繳|轉帳繳款|網銀繳款|跨行繳款|全國繳費網?繳款|感謝您?繳款|他行匯入繳款|他行繳款|繳款|還款|扣繳|自扣|\b(?:payment\s+received|auto\s*pay|card\s*payment)\b)/iu;
+  /(?:繳款|還款|扣繳|自扣|\b(?:payment\s+received|auto\s*pay|card\s*payment)\b)/iu;
 
 /** 啟發式帳單／卡端配對的排除字樣：提款、金融卡、電支儲值、費用、貸款、交割、稅費與保費。 */
 const CARD_PAYMENT_HEURISTIC_EXCLUDE_PATTERN =
-  /(?:atm\s*(?:提款|領款|取款)|跨行提款|現金提款|無卡提款|提領現金|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money).*(?:儲值|加值|提領)|(?:儲值|加值|提領).*(?:一卡通|ipass|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money)|手續費|服務費|管理費|製卡費|掛失|補發|匯費|利息|股息|股利|配息|薪資|獎金|年費|房貸|信貸|車貸|貸款|學貸|交割|股票款|定期定額|申購|保費|保險|所得稅|牌照稅|房屋稅|地價稅)/iu;
+  /(?:atm\s*(?:提款|領款|取款)|跨行提款|現金提款|無卡提款|提領現金|金融卡|簽帳卡|提款卡|現金卡|儲值卡|禮品卡|點數卡|會員卡|晶片卡|(?:一卡通|ipass|悠遊卡|easycard|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money).*(?:儲值|加值|提領)|(?:儲值|加值|提領).*(?:一卡通|ipass|悠遊卡|easycard|全支付|街口|悠遊付|icash\s?pay|line\s?pay\s?money)|手續費|服務費|管理費|製卡費|掛失|補發|匯費|利息|股息|股利|配息|薪資|獎金|年費|房貸|信貸|車貸|貸款|學貸|交割|股票款|定期定額|申購|保費|保險|所得稅|牌照稅|房屋稅|地價稅)/iu;
 
 /** 常見整數金額的卡端配對需有扣款帳戶或繳費管道佐證。 */
 const CARD_PAYMENT_CHANNEL_PATTERN =
@@ -281,23 +281,31 @@ export function findAutomaticCardPaymentTransactionIds(input: {
       })),
   );
 
+  const billsWithReceipts = new Set<CardPaymentBill>();
+  for (const receipt of receipts) {
+    const possible = input.bills.filter(
+      (bill) =>
+        bill.accountId === receipt.cardId &&
+        bill.currency.trim().toUpperCase() === receipt.currency &&
+        bill.from <= receipt.to &&
+        bill.to >= receipt.from &&
+        receipt.amount <=
+          Math.max(bill.statementAmount ?? 0, bill.paidAmount ?? 0),
+    );
+    const exact = possible.filter(
+      (bill) =>
+        receipt.amount === bill.statementAmount ||
+        receipt.amount === bill.paidAmount,
+    );
+    // 等額優先；部分入帳也須能唯一歸屬，才能取代該期的帳單證據。
+    const owners = exact.length ? exact : possible;
+    if (owners.length === 1) billsWithReceipts.add(owners[0]!);
+  }
+
   const billGroups = input.bills.map((bill) => {
     const payer = input.paymentAccountByCardId.get(bill.accountId);
+    if (!payer || billsWithReceipts.has(bill)) return [];
     const currency = bill.currency.trim().toUpperCase();
-    const maxAmount = Math.max(bill.statementAmount ?? 0, bill.paidAmount ?? 0);
-    // 已可能有此期全額或部分繳款入帳時，只採用入帳證據，避免同一帳單再排除另一筆支出。
-    if (
-      !payer ||
-      receipts.some(
-        (receipt) =>
-          receipt.cardId === bill.accountId &&
-          receipt.currency === currency &&
-          receipt.amount <= maxAmount &&
-          receipt.from <= bill.to &&
-          receipt.to >= bill.from,
-      )
-    )
-      return [];
     return outflows.filter(
       (out) =>
         out.accountId === payer &&

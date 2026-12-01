@@ -11,7 +11,7 @@
 - Tables：35
 - Explicit indexes：48
 - Other objects：0
-- Migrations：75
+- Migrations：76
 
 ## Tables
 
@@ -1945,6 +1945,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0075_dedupe_superseded_tdcc_report_activity.sql`](../apps/worker/migrations/0075_dedupe_superseded_tdcc_report_activity.sql)
 - [`0076_securities_settlement_rule.sql`](../apps/worker/migrations/0076_securities_settlement_rule.sql)
 - [`0077_card_payment_exclusion.sql`](../apps/worker/migrations/0077_card_payment_exclusion.sql)
+- [`0078_card_payment_received_rule.sql`](../apps/worker/migrations/0078_card_payment_received_rule.sql)
 
 ## 程式碼導覽
 
