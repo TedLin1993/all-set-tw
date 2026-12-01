@@ -716,7 +716,7 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 #### 保存的狀態
 
-帳密、`webState` 與短效 Browser reference 位於 `encrypted_config`；帳密變更時清除 `webState` 與 pending reference。Cookie 只保存官方 origin 與父網域下已確認的應用 cookie；storage 只保存新理財網的 token、帳戶、身分欄位，以及 `TWCACertIdxRef` 引用的 TWCA 憑證項目，各 origin 分開保存，不複製整份 profile。公開設定只回傳各平台是否完成與等待期限。
+帳密、`webState` 與短效 Browser reference 位於 `encrypted_config`；帳密變更時清除 `webState` 與 pending reference。Cookie 只保存官方 origin 與父網域下已確認的應用 cookie；storage 只保存新理財網的 token、帳戶、身分欄位，以及 `TWCACertIdxRef` 引用的 TWCA 憑證項目，各 origin 分開保存，不複製整份 profile。已存成 `authenticated: false` 的平台在重新連線時只還原憑證與 cookie，不還原過期的 token、帳戶與身分欄位，避免登入頁先把舊 token 判讀成已登入、再切回登入表單而打斷填寫。公開設定只回傳各平台是否完成與等待期限。
 
 #### 同步時自動重新登入
 

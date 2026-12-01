@@ -129,13 +129,19 @@ export function describeSinotradeSession(
   };
 }
 
+const NEWWEB_LOGIN_STORAGE_KEYS: readonly string[] = [
+  "newweb_token",
+  "acnts",
+  "userID",
+];
+
 /** 只保存官方網站已確認的登入項目，排除行銷追蹤與其他 origin 的資料。 */
 export function selectSinotradeStorage(
   platform: SinotradePlatform,
   storage: Record<string, string>,
 ) {
   const result: Record<string, string> = {};
-  const keys = platform === "newweb" ? ["newweb_token", "acnts", "userID"] : [];
+  const keys = platform === "newweb" ? NEWWEB_LOGIN_STORAGE_KEYS : [];
   for (const key of keys) if (storage[key]) result[key] = storage[key];
   const reference = storage.TWCACertIdxRef;
   if (reference) {
@@ -160,6 +166,22 @@ export function selectSinotradeStorage(
 const CERTIFICATE_STORAGE_KEY = /^(?:TWCACertIdxRef|TWCA\d+)$/;
 
 /**
+ * 已標成未登入的平台只還原憑證與 cookie，不還原過期的新理財網 token、帳戶與身分欄位：
+ * 登入頁讀到舊 token 會先被判讀成已登入再切回登入表單，打斷正在填寫的帳密。
+ */
+function withoutExpiredLogin(state: SinotradeOriginState | undefined) {
+  if (state?.authenticated !== false) return state;
+  return {
+    ...state,
+    localStorage: Object.fromEntries(
+      Object.entries(state.localStorage).filter(
+        ([key]) => !NEWWEB_LOGIN_STORAGE_KEYS.includes(key),
+      ),
+    ),
+  };
+}
+
+/**
  * The official site deploys one certificate to every platform (the same entry in each one's
  * storage). A platform without its own saved certificate starts from the other's, so one OTP
  * covers both and a never-saved platform does not issue a second certificate, which could
@@ -169,7 +191,7 @@ export function restorableSinotradeState(
   webState: SinotradeConfig["webState"],
   platform: SinotradePlatform,
 ): SinotradeOriginState | undefined {
-  const own = webState?.[platform];
+  const own = withoutExpiredLogin(webState?.[platform]);
   if (own?.localStorage.TWCACertIdxRef) return own;
   const other = webState?.[platform === "newweb" ? "savings" : "newweb"];
   const certificate = Object.fromEntries(
