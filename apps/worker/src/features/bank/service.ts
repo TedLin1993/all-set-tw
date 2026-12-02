@@ -28,6 +28,7 @@ import { resolveCalculationExclusion } from "./calculation-service";
 import {
   classificationOverrideLookupIds,
   classifyTransactions,
+  isAiClassifiable,
   type ClassificationResult,
 } from "../classification/service";
 import {
@@ -270,12 +271,12 @@ async function presentBankTransactions(
     classificationMap = new Map();
     classificationsReady = false;
   }
-  // AI results only fill in what overrides and rules left unclassified.
+  // AI results fill in what overrides and rules left unclassified, and replace
+  // spending keyword system rules; an undetermined answer keeps the rule.
   if (classificationsReady && aiClassificationsResult.ok) {
     for (const row of aiClassificationsResult.value) {
       if (!row.categoryId || !row.label) continue;
-      if (classificationMap.get(row.transactionId)?.source !== "fallback")
-        continue;
+      if (!isAiClassifiable(classificationMap.get(row.transactionId))) continue;
       classificationMap.set(row.transactionId, {
         categoryId: row.categoryId,
         label: row.label,

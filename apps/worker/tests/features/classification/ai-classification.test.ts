@@ -75,8 +75,12 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
         ["bistro", "2026-10-05", -500, "範例小館"],
         ["wallet", "2026-10-06", -120, "LINEPAY*範例商行"],
         ["unknown", "2026-08-10", -300, "XQZ-0001"],
-        // Caught by the system convenience-store rule; never sent to AI.
+        // Spending keyword system rules are sent to AI; an AI answer replaces
+        // the rule, an undetermined one keeps it.
         ["store", "2026-10-07", -60, "範例超市"],
+        ["parking", "2026-10-07", -40, "城市車旅範例超市"],
+        // Other system rules stay and are never sent.
+        ["fee", "2026-10-09", -30, "國外交易手續費"],
         ["manual", "2026-10-08", -800, "範例工作室"],
       ].map(([id, day, amount, description]) =>
         db
@@ -145,17 +149,32 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
     requests.length = 0;
   });
 
-  it("回補只送出規則無法判斷的活動，附上配對發票品項，低機率維持未分類", async () => {
+  it("回補送出規則無法判斷與消費類系統規則的活動，附上配對發票品項，低機率維持原分類", async () => {
+    const uncertain = clefAnswer({
+      shopping: 0.3,
+      food: 0.25,
+      fee: 0.25,
+      transport: 0.2,
+    });
     answer = (request) =>
-      request.state.交易摘要 === "XQZ-0001"
-        ? clefAnswer({ shopping: 0.3, food: 0.25, fee: 0.25, transport: 0.2 })
-        : clefAnswer({ food: 0.8, shopping: 0.2 });
+      request.state.交易摘要 === "XQZ-0001" ||
+      request.state.交易摘要 === "範例超市"
+        ? uncertain
+        : request.state.交易摘要 === "城市車旅範例超市"
+          ? clefAnswer({ transport: 0.9, shopping: 0.1 })
+          : clefAnswer({ food: 0.8, shopping: 0.2 });
     await startAiClassificationBackfill(env(), now);
     expect(await runScan()).toBe("done");
 
     expect(
       requests.map((request) => request.state.交易摘要 ?? "").sort(),
-    ).toEqual(["LINEPAY*範例商行", "XQZ-0001", "範例小館"]);
+    ).toEqual([
+      "LINEPAY*範例商行",
+      "XQZ-0001",
+      "城市車旅範例超市",
+      "範例小館",
+      "範例超市",
+    ]);
     const walletRequest = requests.find(
       (request) => request.state.交易摘要 === "LINEPAY*範例商行",
     );
@@ -183,14 +202,16 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
       wallet: ["food", "ai"],
       unknown: ["other", "fallback"],
       store: ["shopping", "system_rule"],
+      parking: ["transport", "ai"],
+      fee: ["fee", "system_rule"],
       manual: ["education", "override"],
       "new-bakery": ["food", "ai"],
       "pending-donut": ["food", "ai"],
     });
     expect((await getAiClassificationStatus(db)).backfill).toMatchObject({
       status: "completed",
-      classifiedCount: 2,
-      undeterminedCount: 1,
+      classifiedCount: 3,
+      undeterminedCount: 2,
     });
 
     // Unchanged input is not sent again.

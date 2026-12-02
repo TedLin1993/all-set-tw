@@ -2,7 +2,7 @@
   // 手機版分類快篩卡：點分類圖表的圓餅或圖例時（< 768px），取代直接套用列表篩選，
   // 就地開一張底部卡片顯示這個月該分類的總額／近 6 個月／活動清單，
   // 不必捲到很下面的列表就能看內容；「在列表中篩選」才套用原本的篩選行為。
-  import { X } from "@lucide/svelte";
+  import { Sparkles, X } from "@lucide/svelte";
   import Button from "@/shared/ui/Button.svelte";
   import { flowAmountSign, formatCurrency } from "@/shared/format/financial";
   import { formatActivityDate } from "../model/list";
@@ -188,8 +188,16 @@
                   <p class="truncate text-sm font-semibold">
                     {row.item.title}
                   </p>
-                  <p class="mt-0.5 truncate text-caption text-subtle">
-                    {formatActivityDate(row.item)}
+                  <p
+                    class="mt-0.5 flex items-center gap-1 text-caption text-subtle"
+                  >
+                    <span class="truncate">{formatActivityDate(row.item)}</span>
+                    {#if row.item.classificationSource === "ai"}<span
+                        class="inline-flex shrink-0 items-center"
+                        title="AI 自動分類"
+                      >
+                        <Sparkles aria-label="AI 自動分類" class="size-3" />
+                      </span>{/if}
                   </p>
                   <p class="mt-0.5 truncate text-caption text-subtle">
                     {[

@@ -1458,6 +1458,7 @@
                           {#if item.category}<CategoryBadge
                               label={item.category}
                               categoryId={item.categoryId}
+                              ai={item.classificationSource === "ai"}
                               class="py-0 pr-2 font-medium"
                             />{/if}
                         </div>{/if}
@@ -1609,6 +1610,7 @@
                         ><CategoryBadge
                           label={item.category}
                           categoryId={item.categoryId}
+                          ai={item.classificationSource === "ai"}
                         /></td
                       ><td class="py-3.5 pl-4"
                         ><div class="flex items-center justify-end gap-2">
@@ -1740,6 +1742,7 @@
               <CategoryBadge
                 label={detailItem.category}
                 categoryId={detailItem.categoryId}
+                ai={detailItem.classificationSource === "ai"}
                 class="mt-3"
               />
               {#if detailItem.excludedFromCalculation}<Badge
@@ -1921,6 +1924,7 @@
                     >{:else}<CategoryBadge
                       label={detailItem.category}
                       categoryId={detailItem.categoryId}
+                      ai={detailItem.classificationSource === "ai"}
                     />{/if}
                 </div>
 
