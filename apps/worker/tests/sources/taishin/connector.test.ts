@@ -22,7 +22,11 @@ import {
   fxOverview,
 } from "./fixtures/bank-data";
 
-type Request = { path: string; body: Record<string, unknown> | string };
+type Request = {
+  path: string;
+  body: Record<string, unknown> | string;
+  timeoutMs?: number;
+};
 
 describe("台新登入前復原", () => {
   it("驗證碼截圖不可見時最多準備三次，耗盡前不辨識或送出登入", async () => {
@@ -771,6 +775,19 @@ describe("台新必要金融查詢", () => {
     expect(safeErrorMessage(otherError)).toContain(
       "rb0800 QueryRealtimeBalance 回傳錯誤：(EBF9999)系統異常",
     );
+  });
+
+  it("帳單查詢使用較長的逾時，其他選擇性查詢維持原逾時（#417）", async () => {
+    const page = responsePage(() => undefined);
+    await fetchTaishinBankData(page.page, () => {}, bankNow);
+    const timeoutOf = (suffix: string) =>
+      page.evaluate.mock.calls
+        .filter(([, input]) => input.path.endsWith(suffix))
+        .map(([, input]) => input.timeoutMs);
+    expect(timeoutOf("/rb0708rwd/init")).not.toHaveLength(0);
+    expect(new Set(timeoutOf("/rb0708rwd/init"))).toEqual(new Set([15_000]));
+    expect(timeoutOf("/rb0708rwd/doXTPA")).toEqual([4_000]);
+    expect(timeoutOf("/rb0760/getCardOverviewData")).toEqual([4_000]);
   });
 
   it("即時消費忙碌重試耗盡時整次失敗，不能以空清單成功", async () => {
