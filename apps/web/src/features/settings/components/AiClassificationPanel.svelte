@@ -97,7 +97,7 @@
     if (!backfillState || backfillState.status === "idle")
       return hasResults
         ? totals
-        : "啟用前已同步的未分類活動不會自動處理，按下按鈕後才交由 AI 分類。";
+        : "啟用前已同步的活動不會自動處理，按下按鈕後才交由 AI 分類。";
     return backfillState.status === "running"
       ? `處理中，${totals}`
       : `${formatDateTime(backfillState.completedAt ?? undefined)} 完成，${totals}`;
@@ -110,8 +110,8 @@
       <div class="min-w-0">
         <h2 class="text-lg font-semibold">AI 自動分類</h2>
         <p class="text-sm text-muted-foreground">
-          規則無法判斷的活動，同步後由 AI
-          依各分類的定義自動分類；判斷不出來的維持未分類。
+          規則無法判斷，或只由購物、餐飲、交通等消費類系統規則分類的活動，同步後由
+          AI 依各分類的定義自動分類；判斷不出來的維持原分類。
         </p>
       </div>
       <Switch
@@ -195,8 +195,8 @@
       >
         {#if confirming === "enable"}
           <li>
-            啟用後同步進來的活動，若規則、手動分類、轉帳與退費配對都無法判斷，會由
-            Cloudflare Workers AI 依各分類的定義判斷；判斷不出來的維持未分類。
+            啟用後同步進來的活動，若規則、手動分類、轉帳與退費配對都無法判斷，或只由購物、餐飲、交通等消費類系統規則分類，會由
+            Cloudflare Workers AI 依各分類的定義判斷；判斷不出來的維持原分類。
           </li>
           <li>啟用前的紀錄不會自動處理；需要時可按「自動分類過往紀錄」。</li>
           <li>
@@ -207,9 +207,14 @@
             使用 Workers AI 每日免費額度，與驗證碼辨識共用。每天最多分類 2,000
             筆，約佔一半額度；超過時隔天自動繼續。
           </li>
-          <li>手動分類與規則永遠優先；AI 分類的活動可以直接改分類。</li>
+          <li>
+            手動分類、自訂規則，以及轉帳、繳卡費、投資等系統規則永遠優先；AI
+            分類的活動可以直接改分類。
+          </li>
         {:else if confirming === "backfill"}
-          <li>只處理目前未分類的活動，不會改動手動分類與規則分類。</li>
+          <li>
+            處理目前未分類，以及只由消費類系統規則分類的活動；不會改動手動分類與自訂規則。
+          </li>
           <li>
             在背景由新到舊逐月處理，可以離開此頁；完成後活動頁會顯示新分類。
           </li>
@@ -217,7 +222,7 @@
         {:else}
           <li>
             由 AI 分類的 {formatNumber(data?.classifiedCount ?? 0)}
-            筆活動會回到未分類；手動分類與規則不受影響。
+            筆活動會回到規則分類或未分類；手動分類與自訂規則不受影響。
           </li>
           <li>之後可以重新執行「自動分類過往紀錄」。</li>
         {/if}
