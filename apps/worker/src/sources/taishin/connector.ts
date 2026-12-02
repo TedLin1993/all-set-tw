@@ -62,6 +62,10 @@ const LOGIN_RESULT_POLL_MS = 500;
 const POST_LOGIN_PAGE_TIMEOUT_MS = 15_000;
 const REQUIRED_API_TIMEOUT_MS = 8_000;
 const OPTIONAL_API_TIMEOUT_MS = 4_000;
+// RB0708 init builds a whole statement with its posted details and can take
+// longer than the other optional queries. Aborting it early also leaves the
+// bank busy, so the realtime query that follows answers 系統忙碌.
+const BILL_API_TIMEOUT_MS = 15_000;
 const REALTIME_RETRY_ATTEMPTS = 3;
 const USER_AGENT =
   "Mozilla/5.0 (Linux; Android 14; Pixel 7 Build/UP1A.231105.003) " +
@@ -690,7 +694,7 @@ async function fetchCardholderPayloads(
           cardHolderFlagSelected: "1",
           cardNo: "",
         },
-        OPTIONAL_API_TIMEOUT_MS,
+        BILL_API_TIMEOUT_MS,
       );
     setStage("fetch_current_bill");
     const currentBill = await fetchBill(months[0]!);
