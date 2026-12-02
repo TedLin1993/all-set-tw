@@ -45,6 +45,7 @@ import {
 } from "../../../src/sources/taishin/protocol";
 import {
   fetchTaishinDeposits,
+  TaishinDepositNoPermissionError,
   type TaishinDepositData,
 } from "../../../src/sources/taishin/deposit-protocol";
 import {
@@ -2564,6 +2565,26 @@ describe("同步資料完整性（隔離 D1）", () => {
         )
         .first("n"),
     ).toBe(3);
+  });
+
+  it("台新無查詢權限的帳戶標示只有餘額，權限恢復後重新同步即清除", async () => {
+    await taishinSettings();
+    const transactionsUnavailableReason = async () =>
+      (await getBankAccounts(db)).find(
+        (row) => row.connectorId === "taishin" && row.currency === "TWD",
+      )?.transactionsUnavailableReason;
+    await writeTaishin(
+      await fetchTaishinDeposits(
+        (path, body) =>
+          path.endsWith("/web1/rb0101/query")
+            ? Promise.reject(new TaishinDepositNoPermissionError())
+            : depositRequest(path, body),
+        bankNow,
+      ),
+    );
+    expect(await transactionsUnavailableReason()).toBe("no_permission");
+    await writeTaishin(await fetchTaishinDeposits(depositRequest, bankNow));
+    expect(await transactionsUnavailableReason()).toBeNull();
   });
 
   it("重抓與入帳只保留一筆交易、原始時刻及使用者排除決定，空結果也保留歷史", async () => {

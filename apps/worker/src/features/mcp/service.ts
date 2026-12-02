@@ -64,6 +64,8 @@ export async function listAccounts(db: D1Database) {
       paymentDueDate: account.paymentDueDate ?? null,
       maturityDate: account.maturityDate ?? null,
       loanInterestRate: account.loanInterestRate ?? null,
+      transactionsUnavailableReason:
+        account.transactionsUnavailableReason ?? null,
       asOf: account.asOfAt ?? null,
     })),
     manualAssets: manualAssets.map((asset) => ({

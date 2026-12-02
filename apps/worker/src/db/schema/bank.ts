@@ -42,6 +42,7 @@ export const bankAccounts = sqliteTable(
     autopayBankCode: text("autopay_bank_code"),
     autopayAccountLast4: text("autopay_account_last4"),
     autopayAccountSourceId: text("autopay_account_source_id"),
+    transactionsUnavailableReason: text("transactions_unavailable_reason"),
   },
   (table) => [
     primaryKey({ columns: [table.id] }),
@@ -69,6 +70,10 @@ export const bankAccounts = sqliteTable(
     check(
       "bank_accounts_autopay_status_check",
       sql`autopay_status IS NULL OR autopay_status IN ('enabled', 'none')`,
+    ),
+    check(
+      "bank_accounts_transactions_unavailable_reason_check",
+      sql`transactions_unavailable_reason IS NULL OR transactions_unavailable_reason IN ('no_permission')`,
     ),
   ],
 );

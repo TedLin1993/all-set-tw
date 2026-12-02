@@ -130,6 +130,7 @@ const ENTITY_CONFIG: Record<SyncEntityType, EntityConfig> = {
       "autopay_bank_code",
       "autopay_account_last4",
       "autopay_account_source_id",
+      "transactions_unavailable_reason",
       "raw_payload",
       "created_at",
       "updated_at",
@@ -152,6 +153,8 @@ const ENTITY_CONFIG: Record<SyncEntityType, EntityConfig> = {
       "autopay_bank_code",
       "autopay_account_last4",
       "autopay_account_source_id",
+      // 每次同步依本次結果覆寫，權限恢復後自動清除。
+      "transactions_unavailable_reason",
       "raw_payload",
       "updated_at",
     ],

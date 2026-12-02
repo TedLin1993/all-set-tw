@@ -101,6 +101,8 @@ export function bankAccountRecord(
       autopay_bank_code: autopay?.bankCode ?? null,
       autopay_account_last4: autopay?.last4 ?? null,
       autopay_account_source_id: autopay?.depositSourceId ?? null,
+      transactions_unavailable_reason:
+        account.transactionsUnavailableReason ?? null,
       raw_payload: JSON.stringify(account.raw ?? account),
       created_at: now,
       updated_at: now,
