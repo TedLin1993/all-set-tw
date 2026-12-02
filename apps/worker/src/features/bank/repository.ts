@@ -9,6 +9,7 @@ import {
 } from "../../db";
 import { and, asc, desc, eq, isNull, lt, ne, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
+import type { BankAccountTransactionsUnavailableReason } from "@taiwan-fin-hub/shared";
 import type { TransactionPageCursor } from "../investments/repository";
 import type { MonthDateRange } from "../../platform/month-range";
 
@@ -163,6 +164,10 @@ export async function listBankAccounts(db: D1Database) {
       maturityDate: account.maturityDate,
       bankCode: account.bankCode,
       accountLast4: account.accountLast4,
+      transactionsUnavailableReason:
+        sql<BankAccountTransactionsUnavailableReason | null>`${account.transactionsUnavailableReason}`.as(
+          "transactionsUnavailableReason",
+        ),
       balance: balance.balance,
       availableBalance: balance.availableBalance,
       paymentDueDate: balance.paymentDueDate,

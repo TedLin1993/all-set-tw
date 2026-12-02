@@ -72,6 +72,19 @@
       ? `${label} · 更新 ${formatDate(asOfAt)}`
       : `${label} · 尚未取得更新時間`;
   }
+
+  /** 只同步餘額的帳戶說明；多幣別帳戶只有部分幣別受限時標示幣別。 */
+  function balanceOnlyNotice(members: BankAccountRow[]) {
+    const limited = members.filter(
+      (account) => account.transactionsUnavailableReason === "no_permission",
+    );
+    if (limited.length === 0) return null;
+    const currencies =
+      limited.length < members.length
+        ? `${limited.map((account) => account.currency).join("、")} `
+        : "";
+    return `${currencies}只同步餘額：網路銀行會員權限無法查詢交易明細，可向銀行申請帳戶查詢權限後重新同步。`;
+  }
   const institutionBills = $derived(
     bills
       .filter((bill) => cardsById.has(bill.accountId))
@@ -204,6 +217,7 @@
       <div class="mt-2 divide-y divide-border">
         {#each depositGroups as members (members[0]!.id)}
           {@const account = members[0]!}
+          {@const notice = balanceOnlyNotice(members)}
           <div
             class={members.length === 1
               ? "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 py-3"
@@ -226,6 +240,9 @@
               <p class="mt-1 text-caption text-subtle">
                 {depositGroupDetail(members)}
               </p>
+              {#if notice}
+                <p class="mt-1 text-caption text-coral">{notice}</p>
+              {/if}
             </div>
             {#if members.length === 1}
               <p class="text-right text-sm font-medium tabular-nums text-steel">

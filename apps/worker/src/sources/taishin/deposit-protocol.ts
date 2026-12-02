@@ -630,13 +630,14 @@ export async function fetchTaishinDeposits(
     if (result.bankAccounts.some((account) => account.sourceId === id))
       throw new TaishinDepositProtocolError("台新存款帳戶清單重複。");
     const last4 = accountIdentity(number).slice(-4);
-    result.bankAccounts.push({
+    const account: TaishinDepositData["bankAccounts"][number] = {
       sourceId: id,
       institutionName: "台新銀行",
       accountName: depositAccountName(typeName, last4, `末四碼 ${last4}`),
       accountType: /支票|支存/.test(name) ? "checking" : "savings",
       currency,
-    });
+    };
+    result.bankAccounts.push(account);
     result.bankBalanceSnapshots.push({
       accountId: id,
       sourceId: `${id}:balance:${endDay}`,
@@ -646,6 +647,14 @@ export async function fetchTaishinDeposits(
       asOfAt: now.toISOString(),
       raw: { balance, availableBalance },
     });
+    return account;
+  };
+  // 網銀會員沒有查詢權限時，臺幣明細查詢回空清單而不是錯誤，無法與「期間內沒有交易」區分，
+  // 因此不查明細，改標示原因讓介面與 MCP 說明這個帳戶只有餘額。
+  const markNoPermission = (
+    account: TaishinDepositData["bankAccounts"][number],
+  ) => {
+    account.transactionsUnavailableReason = "no_permission";
   };
   const checkWindow = (
     transactions: TaishinDepositData["bankTransactions"],
@@ -685,11 +694,13 @@ export async function fetchTaishinDeposits(
       // RB0100 with a balance, but RB0101 answers EBF0015. Keep the account
       // with the RB0100 balance and skip only its transaction details.
       if (balancePayload === undefined) {
-        addAccount(
-          account.accountNo,
-          "TWD",
-          account.accountTypeName,
-          amount(account.balance),
+        markNoPermission(
+          addAccount(
+            account.accountNo,
+            "TWD",
+            account.accountTypeName,
+            amount(account.balance),
+          ),
         );
         console.log(
           JSON.stringify({ event: "taishin_deposit_overview_balance_used" }),
@@ -809,13 +820,15 @@ export async function fetchTaishinDeposits(
         // Same as RB0101: an account the member cannot query answers EBF0015.
         // Keep it with the RB0800 overview balance and skip its details.
         if (balancePayload === undefined) {
-          addAccount(
-            group.ACCOUNT_NO,
-            currency,
-            group.ACCOUNT_NAME ?? "",
-            amount(detail.BALANCE),
-            undefined,
-            "",
+          markNoPermission(
+            addAccount(
+              group.ACCOUNT_NO,
+              currency,
+              group.ACCOUNT_NAME ?? "",
+              amount(detail.BALANCE),
+              undefined,
+              "",
+            ),
           );
           console.log(
             JSON.stringify({ event: "taishin_fx_overview_balance_used" }),
@@ -845,7 +858,7 @@ export async function fetchTaishinDeposits(
             "台新外幣即時餘額與查詢帳戶或幣別不符。",
           );
         // 群組的 ACCOUNT_NAME 可能是使用者自訂別名，只用即時餘額回應的帳戶種類命名。
-        addAccount(
+        const fxAccount = addAccount(
           group.ACCOUNT_NO,
           currency,
           group.ACCOUNT_NAME ?? "",
@@ -867,6 +880,7 @@ export async function fetchTaishinDeposits(
           },
         ).catch(skipNoPermission);
         if (payload === undefined) {
+          markNoPermission(fxAccount);
           console.log(
             JSON.stringify({
               event: "taishin_fx_detail_no_permission_skipped",

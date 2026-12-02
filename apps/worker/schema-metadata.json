@@ -26,7 +26,8 @@
         "autopay_status": "銀行頁面揭露的自動扣繳狀態：enabled（已設定）或 none（未設定）；來源未提供時為 NULL。",
         "autopay_bank_code": "自動扣繳帳戶的金融機構代碼；銀行頁面未提供或無法辨識時為 NULL。",
         "autopay_account_last4": "自動扣繳帳戶的帳號末四碼；不保存完整帳號。",
-        "autopay_account_source_id": "來源以完整帳號算出的自家存款帳戶 source_id，用於精準對應；只含雜湊，不含完整帳號。"
+        "autopay_account_source_id": "來源以完整帳號算出的自家存款帳戶 source_id，用於精準對應；只含雜湊，不含完整帳號。",
+        "transactions_unavailable_reason": "帳戶沒有交易明細的原因：no_permission（網路銀行會員權限無法查詢此帳戶明細，只同步餘額）；有明細時為 NULL。每次同步重新寫入，權限恢復後自動清除。"
       }
     },
     "bank_account_payment_accounts": {

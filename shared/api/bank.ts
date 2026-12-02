@@ -1,5 +1,11 @@
 export type BankTransactionStatus = "pending" | "posted";
 
+/**
+ * 帳戶沒有交易明細的原因。no_permission：網路銀行會員權限無法查詢此帳戶的明細，
+ * 只同步餘額，因此沒有交易，也無法與其他帳戶配對互轉。
+ */
+export type BankAccountTransactionsUnavailableReason = "no_permission";
+
 /** JSON returned by the bank API; nullable fields preserve the existing wire format. */
 export interface BankAccountResponse {
   id: string;
@@ -24,6 +30,8 @@ export interface BankAccountResponse {
   loanPaymentStatus?: "scheduled" | "collection_incomplete" | null;
   loanInstallmentsPaid?: number | null;
   loanInstallmentsTotal?: number | null;
+  /** 帳戶沒有交易明細的原因；有明細時為 null。 */
+  transactionsUnavailableReason?: BankAccountTransactionsUnavailableReason | null;
   /** 信用卡／貸款的扣款帳戶 ID；手動設定優先，其次為銀行提供且能唯一對應的存款帳戶。 */
   paymentAccountId?: string | null;
   /**

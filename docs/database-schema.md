@@ -11,7 +11,7 @@
 - Tables：35
 - Explicit indexes：48
 - Other objects：0
-- Migrations：76
+- Migrations：77
 
 ## Tables
 
@@ -20,7 +20,7 @@
 | [`ai_classification_settings`](#ai_classification_settings) | AI 自動分類的單列設定、掃描進度與每日呼叫用量。 | 18 | 0 | 0 |
 | [`ai_classifications`](#ai_classifications) | AI 對單筆銀行交易的分類判斷結果。 | 8 | 1 | 1 |
 | [`bank_account_payment_accounts`](#bank_account_payment_accounts) | 使用者手動指定的信用卡或貸款扣款帳戶，優先於銀行提供的自動扣繳帳戶。 | 4 | 0 | 0 |
-| [`bank_accounts`](#bank_accounts) | 各銀行與信用卡連接器同步回來的帳戶主檔；同一個實體帳戶可能同時存在多個來源記錄。 | 23 | 1 | 1 |
+| [`bank_accounts`](#bank_accounts) | 各銀行與信用卡連接器同步回來的帳戶主檔；同一個實體帳戶可能同時存在多個來源記錄。 | 24 | 1 | 1 |
 | [`bank_balance_snapshots`](#bank_balance_snapshots) | 帳戶在特定時間點的餘額快照，供資產總值與歷史圖表計算。 | 19 | 1 | 2 |
 | [`bank_transaction_preferences`](#bank_transaction_preferences) | 使用者對銀行交易的個別偏好：是否排除計算，以及交易備註。 | 5 | 1 | 1 |
 | [`bank_transactions`](#bank_transactions) | 銀行帳戶、信用卡與其他存款型連接器同步回來的交易明細。 | 19 | 3 | 7 |
@@ -225,6 +225,7 @@ CREATE TABLE bank_account_payment_accounts (
 | 21 | `autopay_bank_code` | 自動扣繳帳戶的金融機構代碼；銀行頁面未提供或無法辨識時為 NULL。 | TEXT | YES | — | — | — |
 | 22 | `autopay_account_last4` | 自動扣繳帳戶的帳號末四碼；不保存完整帳號。 | TEXT | YES | — | — | — |
 | 23 | `autopay_account_source_id` | 來源以完整帳號算出的自家存款帳戶 source_id，用於精準對應；只含雜湊，不含完整帳號。 | TEXT | YES | — | — | — |
+| 24 | `transactions_unavailable_reason` | 帳戶沒有交易明細的原因：no_permission（網路銀行會員權限無法查詢此帳戶明細，只同步餘額）；有明細時為 NULL。每次同步重新寫入，權限恢復後自動清除。 | TEXT | YES | — | — | — |
 
 #### Foreign keys
 
@@ -263,7 +264,11 @@ CHECK (
   loan_category IS NULL
   OR loan_category IN ('housing', 'personal', 'other')
 ), autopay_status TEXT
-  CHECK (autopay_status IS NULL OR autopay_status IN ('enabled', 'none')), autopay_bank_code TEXT, autopay_account_last4 TEXT, autopay_account_source_id TEXT,
+  CHECK (autopay_status IS NULL OR autopay_status IN ('enabled', 'none')), autopay_bank_code TEXT, autopay_account_last4 TEXT, autopay_account_source_id TEXT, transactions_unavailable_reason TEXT
+  CHECK (
+    transactions_unavailable_reason IS NULL
+    OR transactions_unavailable_reason IN ('no_permission')
+  ),
   UNIQUE (connector_id, source_id)
 )
 ```
@@ -1946,6 +1951,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0076_securities_settlement_rule.sql`](../apps/worker/migrations/0076_securities_settlement_rule.sql)
 - [`0077_card_payment_exclusion.sql`](../apps/worker/migrations/0077_card_payment_exclusion.sql)
 - [`0078_card_payment_received_rule.sql`](../apps/worker/migrations/0078_card_payment_received_rule.sql)
+- [`0079_bank_account_transactions_unavailable.sql`](../apps/worker/migrations/0079_bank_account_transactions_unavailable.sql)
 
 ## 程式碼導覽
 

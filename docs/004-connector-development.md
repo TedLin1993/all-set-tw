@@ -112,6 +112,7 @@ Schema 需要涵蓋同步期間會持久化的 secret state，否則 Zod parse �
   - 第一銀行、玉山以卡片帳戶區分，不需這兩個欄位；國泰、新光的交易資料沒有卡號，未填。
 - 支出與負債為負，退款與入帳為正。
 - `raw` 只能保留遮罩或白名單資料，主要功能不得依賴 raw shape。
+- 存款帳戶因銀行明確回覆無查詢權限而只同步餘額時，設定 `BankAccount.transactionsUnavailableReason = "no_permission"`；查詢失敗或回應不完整時不得以此代替錯誤。每次同步都會覆寫，查得到明細時保持 `undefined`，讓權限恢復後自動清除。
 - 信用卡／貸款帳戶的 `autopayAccount` 回報銀行頁面揭露的自動扣繳帳戶：只能放銀行代碼、末四碼，以及能以完整帳號算出的自家存款 sourceId，不得放入完整帳號。頁面明確顯示未設定時填 `null`；該頁未取得或解析失敗時保持 `undefined`，讓既有資料保留。對應與手動覆寫規則見後端文件「信用卡與貸款扣款帳戶」。
 - 一般 connector 的資料必須經 `record-mapper.ts` 與 staged persistence；durable-run
   connector 可直接以其 run item table 作為 staging source。資料 promotion 與 cursor
@@ -336,9 +337,10 @@ npm run build
 #### 存款與無卡
 
 - 先在同一登入工作階段取得存款，再查信用卡。信用卡端點的 `error` 字串或 `error.message` 明確回覆無卡時，以 `hasCreditCard: false` 略過信用卡，仍回傳存款。存款只接受成功回應中的完整空清單為沒有存款。
-- **沒有交易權限（`EBF0015`）**：網銀無法查詢某些帳戶的即時餘額，例如證券交割戶，或只有查詢權限的網銀會員。
-  - 臺幣：`web1/rb0101/query` 回 `RESULT = ERROR` 與 `(EBF0015)無交易權限` 時，改用 `web1/rb0100/query` 清單中同一帳戶的 `balance`，可用餘額保持未知，不查明細，記錄 `taishin_deposit_overview_balance_used`。
+- **沒有交易權限（`EBF0015`）**：網銀無法查詢某些帳戶的即時餘額，例如證券交割戶，或網銀會員權限沒有臺幣帳戶查詢功能（網銀「查詢交易明細」頁面同樣顯示會員權限無法執行）。
+  - 臺幣：`web1/rb0101/query` 回 `RESULT = ERROR` 與 `(EBF0015)無交易權限` 時，改用 `web1/rb0100/query` 清單中同一帳戶的 `balance`，可用餘額保持未知，不查明細，記錄 `taishin_deposit_overview_balance_used`。這類帳戶的明細 `web1/rb0102/query` 實測回空清單而不是錯誤，無法與期間內沒有交易區分，因此不改成照查。
   - 外幣：即時餘額 `getRB08000100QueryRealtimeBalance` 回 EBF0015 時，改用 `getRB08000100Data` 同幣別的 `BALANCE`（活存，不含定存的 `ALL_BALANCE`），不查明細，記錄 `taishin_fx_overview_balance_used`；明細 `getRB08020100ForeignTranDetail` 回 EBF0015 時保留即時餘額，只略過該幣別明細，記錄 `taishin_fx_detail_no_permission_skipped`。`RESULT`／`ERRORMSG` 與 `error` 兩種外層格式都接受。
+  - 以上三種情況都把該帳戶的 `transactionsUnavailableReason` 設為 `no_permission`，資產頁與 MCP 據此說明只同步餘額的原因。
   - 其他錯誤仍使同步失敗。
 - 同步錯誤會遮罩 24 字元以上的 token，因此錯誤訊息以「程式代號 動作」標示端點（例如 `rb0800 QueryRealtimeBalance`），避免長端點名稱被遮成 `[redacted]`。
 

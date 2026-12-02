@@ -643,6 +643,10 @@ describe("台新必要金融查詢", () => {
     expect(
       data.bankTransactions.find((row) => row.status === "pending")?.amount,
     ).toBe(-252);
+    // 查得到明細的帳戶不標示原因。
+    expect(
+      data.bankAccounts.map((row) => row.transactionsUnavailableReason),
+    ).toEqual([undefined, undefined, undefined, undefined]);
     expect(
       successful.evaluate.mock.calls.some(([, input]) =>
         input.path.endsWith("/qryRealTime"),
@@ -671,13 +675,18 @@ describe("台新必要金融查詢", () => {
       () => {},
       bankNow,
     );
+    // 只有無權限的帳戶標示原因，讓介面與 MCP 說明為何沒有交易明細。
     expect(
-      overviewOnly.bankAccounts.map((row) => [row.accountType, row.currency]),
+      overviewOnly.bankAccounts.map((row) => [
+        row.accountType,
+        row.currency,
+        row.transactionsUnavailableReason,
+      ]),
     ).toEqual([
-      ["savings", "TWD"],
-      ["savings", "USD"],
-      ["savings", "JPY"],
-      ["credit", "TWD"],
+      ["savings", "TWD", "no_permission"],
+      ["savings", "USD", undefined],
+      ["savings", "JPY", undefined],
+      ["credit", "TWD", undefined],
     ]);
     const twdAccountId = overviewOnly.bankAccounts[0]!.sourceId;
     // 總覽只有帳戶餘額，可用餘額保持未知。
@@ -712,7 +721,15 @@ describe("台新必要金融查詢", () => {
     const fxAccounts = fxOverviewOnly.bankAccounts.filter(
       (row) => row.accountType === "savings" && row.currency !== "TWD",
     );
-    expect(fxAccounts.map((row) => row.currency)).toEqual(["USD", "JPY"]);
+    expect(
+      fxAccounts.map((row) => [
+        row.currency,
+        row.transactionsUnavailableReason,
+      ]),
+    ).toEqual([
+      ["USD", "no_permission"],
+      ["JPY", "no_permission"],
+    ]);
     // 總覽 BALANCE 是活存餘額（不含定存的 ALL_BALANCE）。
     expect(
       fxOverviewOnly.bankBalanceSnapshots
@@ -744,13 +761,18 @@ describe("台新必要金融查詢", () => {
       () => {},
       bankNow,
     );
+    // 即時餘額查得到但明細無權限時，同樣標示該幣別只有餘額。
     expect(
-      fxBalanceOnly.bankAccounts.map((row) => [row.accountType, row.currency]),
+      fxBalanceOnly.bankAccounts.map((row) => [
+        row.accountType,
+        row.currency,
+        row.transactionsUnavailableReason,
+      ]),
     ).toEqual([
-      ["savings", "TWD"],
-      ["savings", "USD"],
-      ["savings", "JPY"],
-      ["credit", "TWD"],
+      ["savings", "TWD", undefined],
+      ["savings", "USD", "no_permission"],
+      ["savings", "JPY", "no_permission"],
+      ["credit", "TWD", undefined],
     ]);
     expect(
       fxBalanceOnly.bankTransactions.some((row) => row.currency !== "TWD"),

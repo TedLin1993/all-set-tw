@@ -421,6 +421,10 @@ Managed OAuth 設定與客戶端連線步驟見 [AI 助理連線指南](006-mcp.
 - **條件**：扣款帳戶不能是信用卡、貸款、定存或儲值帳戶，且須與款項同幣別或為台幣帳戶（外幣帳單常由台幣帳戶換匯扣繳）。推測只使用同幣別帳戶。
 - **API**：`PUT /api/bank/accounts/:id/payment-account`（`{ paymentAccountId: string | null }`）寫入手動設定，同路徑的 `DELETE` 改回銀行資料。對象不是有效的信用卡或貸款時回 `BANK_ACCOUNT_NOT_FOUND`（404），扣款帳戶不符合條件時回 `INVALID_PAYMENT_ACCOUNT`（400）。`/api/bank/accounts` 與 `/api/bank` 的信用卡與貸款附上 `paymentAccountId`、`paymentAccountSource`（`manual`／`bank`／`inferred`）與 `bankAutopay`，不回傳銀行資料的內部欄位。
 
+### 只有餘額的帳戶
+
+銀行明確回覆無查詢權限、只能同步餘額的存款帳戶，由 connector 以 `BankAccount.transactionsUnavailableReason` 回報原因（目前只有 `no_permission`），寫入 `bank_accounts.transactions_unavailable_reason`。每次同步都依本次結果覆寫，查得到明細時寫回 NULL，權限恢復後自動清除。`/api/bank/accounts`、`/api/bank` 與 MCP 的 `list_accounts` 都回傳 `transactionsUnavailableReason`，資產頁據此說明帳戶只有餘額；這類帳戶沒有交易，跨帳戶互轉的另一邊無法配對。
+
 ### 手動記錄的現金帳戶
 
 銀行與發票抓不到的現金收支由 `features/manual-transactions` 寫入。入口只有 `POST /api/manual-transactions`（MCP 的 `record_manual_transactions` 也呼叫它）與 `DELETE /api/manual-transactions/:id`；網頁版只提供刪除。

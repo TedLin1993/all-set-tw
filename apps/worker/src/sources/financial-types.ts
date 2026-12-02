@@ -1,4 +1,7 @@
-import type { BankTransactionStatus } from "@taiwan-fin-hub/shared";
+import type {
+  BankAccountTransactionsUnavailableReason,
+  BankTransactionStatus,
+} from "@taiwan-fin-hub/shared";
 
 /**
  * Connector 正規化後、寫入 D1 前的金融資料型別；僅供 Worker 與各來源使用。
@@ -133,6 +136,11 @@ export interface BankAccount {
    * 保留既有資料；null 表示銀行明確顯示未設定自動扣繳。
    */
   autopayAccount?: AutopayAccountHint | null;
+  /**
+   * 本次同步取不到此帳戶交易明細的原因；每次同步都會覆寫，undefined 表示有明細。
+   * 只在銀行明確回覆無權限時設定，不能用來表示查詢失敗。
+   */
+  transactionsUnavailableReason?: BankAccountTransactionsUnavailableReason;
   raw?: unknown;
 }
 

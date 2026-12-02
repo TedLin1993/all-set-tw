@@ -121,7 +121,7 @@ function createServer(
     "list_accounts",
     {
       description:
-        "列出銀行存款、信用卡、貸款帳戶的最新餘額（原幣別），以及手動記錄的其他資產。信用卡與貸款的欠款以負數表示；帳號只顯示末四碼。",
+        "列出銀行存款、信用卡、貸款帳戶的最新餘額（原幣別），以及手動記錄的其他資產。信用卡與貸款的欠款以負數表示；帳號只顯示末四碼。transactionsUnavailableReason 為 no_permission 表示網路銀行會員權限無法查詢該帳戶的交易明細，只同步餘額：該帳戶不會有交易紀錄，與它的互轉也無法自動配對（另一邊會算成收入或支出），使用者可向銀行申請帳戶查詢權限後重新同步。",
       annotations: READ_ONLY,
     },
     () => jsonResult("list_accounts", () => listAccounts(db)),
