@@ -9,6 +9,7 @@ import {
   listCreditCardBills,
   listCreditCardBillsForMatching,
   listCreditCardBillsInRange,
+  listLatestPostedDaysByAccountIds,
   listPaymentAccountSources,
   savePaymentAccountOverride,
   type BankTransactionPageRow,
@@ -58,6 +59,11 @@ import {
   matchRefundsToPurchases,
   refundOriginalDayRange,
 } from "./refund-matching";
+import {
+  findStaleCardAuthorizationIds,
+  isRealtimeCardAuthorizationPending,
+  resolveSyncedDayByAccountId,
+} from "./stale-authorization";
 
 type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
@@ -237,6 +243,7 @@ async function presentBankTransactions(
     pageOverridesResult,
     candidateOverridesResult,
     aiClassificationsResult,
+    latestPostedDays,
   ] = await Promise.all([
     rules,
     pageOverrides,
@@ -247,7 +254,16 @@ async function presentBankTransactions(
       ),
     ),
     settle(listAiClassifications(db, [...transactionsById.keys()])),
+    loadLatestPostedDaysForPendingCards(db, transactionsForClassification),
   ]);
+  const syncedDayByAccountId = resolveSyncedDayByAccountId(
+    accounts,
+    latestPostedDays,
+  );
+  const stalePendingIds = findStaleCardAuthorizationIds(
+    transactionsForClassification,
+    syncedDayByAccountId,
+  );
   let classificationMap: Map<string, ClassificationResult>;
   let classificationsReady = true;
   try {
@@ -357,6 +373,7 @@ async function presentBankTransactions(
     (transaction) =>
       !resolveCalculationExclusion({
         ...transaction,
+        stalePending: stalePendingIds.has(transaction.id),
         classificationExcludedFromCalculation: classificationMap.get(
           transaction.id,
         )?.excludedFromCalculation,
@@ -430,8 +447,10 @@ async function presentBankTransactions(
               excludedFromCalculation: true,
             }
           : refundOrOffsetClassification(transaction.id);
+      const stalePending = stalePendingIds.has(transaction.id);
       return {
         ...normalizeBankTransactionDisplay(transaction),
+        ...(stalePending ? { stalePending: true } : {}),
         excludedFromCalculation: resolveCalculationExclusion({
           transferPeerId: transaction.transferPeerId,
           accountType: transaction.accountType,
@@ -441,6 +460,7 @@ async function presentBankTransactions(
           calculationPreference: transaction.calculationPreference,
           classificationExcludedFromCalculation:
             classification?.excludedFromCalculation,
+          stalePending,
         }),
         classification,
       };
@@ -561,6 +581,27 @@ async function loadRefundPurchaseCandidates(
   } catch (error) {
     console.error("[refund] load refund candidates failed:", error);
     return [];
+  }
+}
+
+/** Loads latest posted dates for card accounts with pending authorizations across page and out-of-page candidates. */
+async function loadLatestPostedDaysForPendingCards(
+  db: D1Database,
+  transactions: BankTransactionPageRow[],
+) {
+  const pendingAccountIds = [
+    ...new Set(
+      transactions
+        .filter(isRealtimeCardAuthorizationPending)
+        .map((tx) => tx.accountId),
+    ),
+  ];
+  if (pendingAccountIds.length === 0) return new Map<string, string>();
+  try {
+    return await listLatestPostedDaysByAccountIds(db, pendingAccountIds);
+  } catch (error) {
+    console.error("[stale-auth] load latest posted days failed:", error);
+    return new Map<string, string>();
   }
 }
 

@@ -12,6 +12,7 @@ export interface MatchingTransaction {
   counterparty?: string | null;
   description?: string | null;
   excludedFromCalculation?: boolean;
+  stalePending?: boolean;
 }
 export interface MatchingInvoice {
   id: string;
@@ -206,7 +207,11 @@ function addAutomaticMatches<I extends MatchingInvoice>(
     const matchingTransactions = transactionsByKey.get(key);
     if (!matchingTransactions) continue;
     matchingInvoices.sort(compareById);
-    matchingTransactions.sort(compareById);
+    matchingTransactions.sort(
+      (left, right) =>
+        Number(Boolean(left.stalePending)) -
+          Number(Boolean(right.stalePending)) || compareById(left, right),
+    );
     const pairCount = Math.min(
       matchingInvoices.length,
       matchingTransactions.length,

@@ -303,6 +303,34 @@ export async function listBankTransactionsForRefundMatching(
     .all();
 }
 
+/** 取得指定帳戶最新一筆已入帳交易的交易日（YYYY-MM-DD），作為即時授權逾期的同步基準。 */
+export async function listLatestPostedDaysByAccountIds(
+  db: D1Database,
+  accountIds: string[],
+) {
+  const ids = [...new Set(accountIds.filter(Boolean))];
+  if (ids.length === 0) return new Map<string, string>();
+  const rows = await createDrizzle(db)
+    .select({
+      accountId: txn.accountId,
+      latestDay: sql<string | null>`MAX(${bankTransactionDay})`.as("latestDay"),
+    })
+    .from(txn)
+    .where(
+      and(
+        eq(txn.status, "posted"),
+        sql`${txn.accountId} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+      ),
+    )
+    .groupBy(txn.accountId)
+    .all();
+  const latestByAccount = new Map<string, string>();
+  for (const row of rows) {
+    if (row.latestDay) latestByAccount.set(row.accountId, row.latestDay);
+  }
+  return latestByAccount;
+}
+
 /** 取得指定卡片的有效繳款窗口，含可能與入帳重疊的相鄰帳期。 */
 export async function listCreditCardBillsForMatching(
   db: D1Database,

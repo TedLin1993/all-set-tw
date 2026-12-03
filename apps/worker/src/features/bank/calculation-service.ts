@@ -15,6 +15,7 @@ export type CalculationTransaction = {
   counterparty?: string | null;
   calculationPreference?: number | null;
   classificationExcludedFromCalculation?: boolean | null;
+  stalePending?: boolean | null;
 };
 
 export class BankTransactionNotFoundError extends Error {}
@@ -22,6 +23,7 @@ export class BankTransactionNotFoundError extends Error {}
 export function isDefaultCalculationExcluded(
   transaction: CalculationTransaction,
 ) {
+  if (transaction.stalePending) return true;
   if (transaction.accountType === "time_deposit" && transaction.transferPeerId)
     return true;
   if (isDepositCardPaymentText(transaction)) return true;

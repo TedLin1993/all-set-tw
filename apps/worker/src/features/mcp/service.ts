@@ -242,6 +242,7 @@ export async function searchActivities(
       category: item.category,
       note: item.note ?? null,
       excludedFromCalculation: item.excludedFromCalculation ?? false,
+      ...(item.stalePending ? { stalePending: true } : {}),
       status: item.status,
       // 手動記錄可由 AI 助理修改或刪除，因此附上識別碼。
       ...(item.manual ? { manualTransactionId: item.transactionId } : {}),
