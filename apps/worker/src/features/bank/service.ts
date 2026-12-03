@@ -61,7 +61,7 @@ import {
 } from "./refund-matching";
 import {
   findStaleCardAuthorizationIds,
-  isRealtimeCardAuthorizationPending,
+  isCardAuthorizationPending,
   resolveSyncedDayByAccountId,
 } from "./stale-authorization";
 
@@ -591,9 +591,7 @@ async function loadLatestPostedDaysForPendingCards(
 ) {
   const pendingAccountIds = [
     ...new Set(
-      transactions
-        .filter(isRealtimeCardAuthorizationPending)
-        .map((tx) => tx.accountId),
+      transactions.filter(isCardAuthorizationPending).map((tx) => tx.accountId),
     ),
   ];
   if (pendingAccountIds.length === 0) return new Map<string, string>();

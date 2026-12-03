@@ -1,5 +1,5 @@
 import { createSyncExecution } from "../../features/sync/execution";
-import { prepareCardAuthorizationWrite } from "../../features/sync/card-authorization-write";
+import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
 import { createFubonEgressFetcher } from "../../platform/fubon-egress";
 import { canonicalSyncLockRowId } from "../../features/sync/lock";
@@ -277,7 +277,7 @@ export async function syncFubon(
     ),
   ];
 
-  const prepared = await prepareCardAuthorizationWrite(
+  const prepared = await prepareUnbilledCardWrite(
     env.DB,
     connectorId,
     records,

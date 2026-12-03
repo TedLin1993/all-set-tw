@@ -26,6 +26,7 @@ import { prepareCtbcAuthorizationWrite } from "../../../src/sources/ctbc/authori
 import { parseNextbankMainAccount } from "../../../src/sources/nextbank/protocol";
 import { prepareNextbankTransactionWrite } from "../../../src/sources/nextbank/transactions";
 import { prepareCardAuthorizationWrite } from "../../../src/features/sync/card-authorization-write";
+import { prepareUnbilledCardWrite } from "../../../src/features/sync/card-unbilled-write";
 import { parseFirstbankData } from "../../../src/sources/firstbank/protocol";
 import {
   parseChbData,
@@ -1123,11 +1124,11 @@ describe("同步資料完整性（隔離 D1）", () => {
     },
   );
 
-  it.each(["taishin", "esun", "sinopac", "ctbc", "firstbank"] as const)(
+  it.each(["taishin", "esun", "sinopac", "ctbc", "ubot"] as const)(
     "%s 預授權數日後才請款或明細早一天時跨日配對並保留明細日期，多筆可能或明細早兩天時不配對",
     async (connectorId) => {
       const accountSourceId =
-        connectorId === "esun" || connectorId === "firstbank"
+        connectorId === "esun"
           ? `credit:${connectorId}:1234`
           : `credit:${connectorId}:main`;
       const cardAccount = bankAccountRecord(
@@ -1237,7 +1238,7 @@ describe("同步資料完整性（隔離 D1）", () => {
         ]);
         await expectVisible();
       }
-      if (connectorId === "taishin" || connectorId === "firstbank") {
+      if (connectorId === "taishin" || connectorId === "ubot") {
         // 授權之後以原識別入帳時，沿既有跨日連結更新明細，日期不退回授權日。
         await write([make("realtime", "a", "2026-10-07", -21290, "posted")]);
         await expectVisible();
@@ -1249,10 +1250,10 @@ describe("同步資料完整性（隔離 D1）", () => {
   );
 
   it.each(["firstbank", "hncb", "megabank"] as const)(
-    "%s 解析後的兩筆同額消費入帳與重抓不遺失、不重複，晚到舊識別更新既有目標",
+    "%s 未出帳明細即為已入帳，結帳合併與重抓不遺失、不重複，並移轉使用者設定",
     async (connectorId) => {
       const date = new Date("2026-10-08T00:00:00Z");
-      const parse = (status: "pending" | "posted", includePending = false) => {
+      const parse = (stage: "unbilled" | "billed", includeUnbilled = false) => {
         const tx = {
           CardNo: "99991234",
           TransDate: "2026/10/05",
@@ -1261,7 +1262,7 @@ describe("同步資料完整性（隔離 D1）", () => {
         };
         if (connectorId === "firstbank")
           return parseFirstbankData(
-            status === "pending"
+            stage === "unbilled"
               ? {
                   cardUnbilled: {
                     HEAD: { MSGID: "CMSQRY0008", RETURNCODE: "0000" },
@@ -1290,9 +1291,9 @@ describe("同步資料完整性（隔離 D1）", () => {
             date,
           );
         if (connectorId === "hncb") {
-          const html = `<p>帳單年月：2026/10 信用額度：10000 ****1234</p><table>${[1, 2].map((index) => `<tr><td>${status === "pending" ? index : index + 6}</td><td>10/05</td><td>10/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr>`).join("")}</table>`;
+          const html = `<p>帳單年月：2026/10 信用額度：10000 ****1234</p><table>${[1, 2].map((index) => `<tr><td>${stage === "unbilled" ? index : index + 6}</td><td>10/05</td><td>10/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr>`).join("")}</table>`;
           return parseHncbData(
-            status === "pending"
+            stage === "unbilled"
               ? { unbilledHtml: html }
               : { billsHtml: [html] },
             date,
@@ -1306,8 +1307,8 @@ describe("同步資料完整性（隔離 D1）", () => {
           sourceAmt: "252",
           sourceCurr: "TWD",
         };
-        const pending = { ...row, acctMon: "999912" };
-        const posted = { ...row, acctMon: "202610" };
+        const unbilled = { ...row, acctMon: "999912" };
+        const billed = { ...row, acctMon: "202610" };
         return parseMegabankData(
           {
             deposits: {},
@@ -1318,11 +1319,11 @@ describe("同步資料完整性（隔離 D1）", () => {
             cardTransactions: {
               rsData: {
                 detailList:
-                  status === "pending"
-                    ? [pending, pending]
-                    : includePending
-                      ? [pending, pending, posted, posted]
-                      : [posted, posted],
+                  stage === "unbilled"
+                    ? [unbilled, unbilled]
+                    : includeUnbilled
+                      ? [unbilled, unbilled, billed, billed]
+                      : [billed, billed],
               },
             },
           },
@@ -1338,7 +1339,7 @@ describe("同步資料完整性（隔離 D1）", () => {
             bankTransactionRecord(connectorId, row, now),
           ),
         ];
-        const prepared = await prepareCardAuthorizationWrite(
+        const prepared = await prepareUnbilledCardWrite(
           db,
           connectorId,
           records,
@@ -1355,24 +1356,218 @@ describe("同步資料完整性（隔離 D1）", () => {
         );
         await persistStagedSyncWrite(db, prepared);
       };
-      expect(parse("pending").bankTransactions).toHaveLength(2);
-      await write(parse("pending"));
-      await write(parse("posted", true));
+      const initial = parse("unbilled");
+      expect(initial.bankTransactions).toHaveLength(2);
+      expect(
+        initial.bankTransactions.every((tx) => tx.status === "posted"),
+      ).toBe(true);
+      await write(initial);
+      const unbilledVisible = await listBankTransactions(db, 20);
+      expect(unbilledVisible).toHaveLength(2);
+      const firstUnbilledId = unbilledVisible[0]!.id;
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, note, created_at, updated_at)
+             VALUES (?, 1, '未出帳備註', ?, ?)`,
+          )
+          .bind(firstUnbilledId, now, now),
+        db
+          .prepare(
+            `INSERT INTO classification_overrides (id, target_type, target_id, category_id, created_at, updated_at)
+             VALUES (?, 'bank_transaction', ?, 'food', ?, ?)`,
+          )
+          .bind(
+            `override:bank_transaction:${firstUnbilledId}`,
+            firstUnbilledId,
+            now,
+            now,
+          ),
+      ]);
+
+      await write(parse("billed", true));
       const ids = (await listBankTransactions(db, 20))
         .map((row) => row.id)
         .sort();
       expect(ids).toHaveLength(2);
-      for (const data of [parse("posted"), parse("pending"), parse("posted")])
+      for (const data of [parse("billed"), parse("unbilled"), parse("billed")])
         await write(data);
       const visible = await listBankTransactions(db, 20);
       expect(visible.map((row) => row.id).sort()).toEqual(ids);
       expect(visible.every((row) => row.status === "posted")).toBe(true);
       expect(visible.reduce((total, row) => total + row.amount, 0)).toBe(-504);
+      // 確認未出帳階段的使用者分類、排除計算與備註在合併成帳單後仍保留在其中一筆可見列上。
+      const prefs = (
+        await db
+          .prepare(
+            "SELECT transaction_id, excluded_from_calculation, note FROM bank_transaction_preferences",
+          )
+          .all<{
+            transaction_id: string;
+            excluded_from_calculation: number;
+            note: string;
+          }>()
+      ).results;
+      expect(prefs).toHaveLength(1);
+      expect(ids).toContain(prefs[0]!.transaction_id);
+      expect(prefs[0]).toMatchObject({
+        excluded_from_calculation: 1,
+        note: "未出帳備註",
+      });
+      const overrides = (
+        await db
+          .prepare(
+            "SELECT target_id, category_id FROM classification_overrides",
+          )
+          .all<{ target_id: string; category_id: string }>()
+      ).results;
+      expect(overrides).toHaveLength(1);
+      expect(ids).toContain(overrides[0]!.target_id);
+      expect(overrides[0]?.category_id).toBe("food");
       expect(
         (await db.prepare("PRAGMA foreign_key_check").all()).results,
       ).toEqual([]);
     },
   );
+
+  it("未出帳寫入平滑升級舊版 pending 列，且兩端發票衝突時保留不刪除", async () => {
+    const account = bankAccountRecord(
+      "hncb",
+      { sourceId: "credit:hncb:1234", accountType: "credit", currency: "TWD" },
+      now,
+    );
+    const makeTx = (
+      sourceId: string,
+      day: string,
+      amount: number,
+      status: "pending" | "posted",
+      unbilled?: boolean,
+    ) =>
+      bankTransactionRecord(
+        "hncb",
+        {
+          accountId: "credit:hncb:1234",
+          sourceId,
+          authorizedAt: day,
+          postedDate: status === "posted" && !unbilled ? day : undefined,
+          amount,
+          currency: "TWD",
+          description: "範例商店",
+          status,
+          raw: unbilled ? { unbilled: true } : {},
+        },
+        now,
+      );
+    // 舊版 D1 中三筆 pending 未出帳列：
+    // 1. sameId：下次仍未出帳，以同 ID 直接升級為 posted
+    // 2. merged：結帳後換了列號，合併進帳單列並移轉發票
+    // 3. conflict：與帳單列各自連結不同發票，保留不合併
+    const legacySameId = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-01:100:1",
+      "2026-10-01",
+      -100,
+      "pending",
+    );
+    const legacyMerged = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-02:200:1",
+      "2026-10-02",
+      -200,
+      "pending",
+    );
+    const legacyConflict = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-03:300:1",
+      "2026-10-03",
+      -300,
+      "pending",
+    );
+    const billedConflict = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-03:300:9",
+      "2026-10-03",
+      -300,
+      "posted",
+    );
+    await persistStagedSyncWrite(db, {
+      records: [
+        account,
+        legacySameId,
+        legacyMerged,
+        legacyConflict,
+        billedConflict,
+      ],
+    });
+    await db.batch([
+      ...["inv-merged", "inv-conflict-old", "inv-conflict-new"].map((id) =>
+        db
+          .prepare(
+            `INSERT INTO invoices (id, connector_id, source_id, invoice_number, invoice_date, amount, created_at, updated_at)
+             VALUES (?, 'einvoice', ?, ?, '2026-10-02', 200, ?, ?)`,
+          )
+          .bind(id, id, id, now, now),
+      ),
+      db
+        .prepare(
+          `INSERT INTO invoice_transaction_preferences (invoice_id, transaction_id, decision, created_at, updated_at)
+           VALUES ('inv-merged', ?, 'linked', ?, ?)`,
+        )
+        .bind(legacyMerged.recordKey, now, now),
+      db
+        .prepare(
+          `INSERT INTO invoice_transaction_preferences (invoice_id, transaction_id, decision, created_at, updated_at)
+           VALUES ('inv-conflict-old', ?, 'linked', ?, ?)`,
+        )
+        .bind(legacyConflict.recordKey, now, now),
+      db
+        .prepare(
+          `INSERT INTO invoice_transaction_preferences (invoice_id, transaction_id, decision, created_at, updated_at)
+           VALUES ('inv-conflict-new', ?, 'linked', ?, ?)`,
+        )
+        .bind(billedConflict.recordKey, now, now),
+    ]);
+
+    const upgradedSameId = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-01:100:1",
+      "2026-10-01",
+      -100,
+      "posted",
+      true,
+    );
+    const billedMerged = makeTx(
+      "hncb:card:tx:v2:1234:2026-10-02:200:8",
+      "2026-10-02",
+      -200,
+      "posted",
+    );
+    const prepared = await prepareUnbilledCardWrite(
+      db,
+      "hncb",
+      [upgradedSameId, billedMerged, billedConflict],
+      {
+        sourcePattern: "hncb:card:tx:v2:%",
+        cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+      },
+    );
+    await persistStagedSyncWrite(db, prepared);
+
+    const rows = await listBankTransactions(db, 20);
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    expect(byId.get(legacySameId.recordKey)?.status).toBe("posted");
+    expect(byId.has(legacyMerged.recordKey)).toBe(false);
+    expect(byId.get(billedMerged.recordKey)?.status).toBe("posted");
+    // 發票隨合併移轉至帳單列。
+    expect(
+      await db
+        .prepare(
+          "SELECT transaction_id FROM invoice_transaction_preferences WHERE invoice_id = 'inv-merged'",
+        )
+        .first("transaction_id"),
+    ).toBe(billedMerged.recordKey);
+    // 兩端皆已連結發票時不合併也不刪舊列。
+    expect(byId.has(legacyConflict.recordKey)).toBe(true);
+    expect(byId.has(billedConflict.recordKey)).toBe(true);
+    expect(
+      (await db.prepare("PRAGMA foreign_key_check").all()).results,
+    ).toEqual([]);
+  });
 
   it("摘要卡帳戶併回實體卡後，來源再次退回摘要卡仍更新同一筆快照、帳單與交易", async () => {
     const write = (

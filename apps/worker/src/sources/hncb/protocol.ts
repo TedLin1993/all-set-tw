@@ -287,27 +287,26 @@ function parseCreditCards(
   ];
 
   const currentBill = limitedBills[0];
-  const pendingSum = netSpendSum(
-    transactions.filter((transaction) => transaction.status === "pending"),
-  );
+  const unbilledSum =
+    unbilled && hasUnbilled ? netSpendSum(unbilled.transactions) : 0;
   const statementAmount = currentBill
     ? (currentBill.statementAmount ?? netSpendSum(currentBill.transactions))
     : 0;
   // 華南帳單頁沒有已繳金額，以帳單應繳總額作為剩餘應繳。
-  const liability = statementAmount + pendingSum;
+  const liability = statementAmount + unbilledSum;
   // 未出帳只有退款或繳款時淨額為 0，仍需寫入 0 元快照更新餘額。
   if (currentBill || hasUnbilled || liability > 0) {
     snapshots.push({
       accountId: mainAccountId,
       sourceId: `snapshot:hncb:credit:${primaryCardLast4}`,
-      balance: creditCardLiabilityBalance(statementAmount, pendingSum),
+      balance: creditCardLiabilityBalance(statementAmount, unbilledSum),
       statementBalance: currentBill ? statementAmount : undefined,
       statementClosingDate: currentBill?.statementClosingDate,
       paymentDueDate: currentBill?.paymentDueDate,
       noPaymentNeeded: liability === 0,
       currency: "TWD",
       asOfAt,
-      raw: { statementAmount, pendingSum },
+      raw: { statementAmount, pendingSum: unbilledSum },
     });
   }
 
@@ -451,20 +450,19 @@ function parseSingleBillHtml(
       parsedRow.postDateStr && /^\d{2}[/.-]\d{2}$/.test(parsedRow.postDateStr)
         ? resolveCardTxDate(parsedRow.postDateStr, anchor)
         : undefined;
-    const status = isUnbilled ? "pending" : "posted";
     const sourceId = `hncb:card:tx:v2:${currentCardLast4}:${authorizedAt}:${Math.abs(parsedRow.amount)}:${parsedRow.no || "0"}`;
 
     transactions.push({
       accountId: `credit:hncb:${currentCardLast4}`,
       sourceId,
       authorizedAt,
-      postedDate: status === "posted" ? postedDate || authorizedAt : undefined,
+      postedDate: postedDate || (isUnbilled ? undefined : authorizedAt),
       description: parsedRow.description,
       amount: parsedRow.amount,
       currency: "TWD",
-      status,
+      status: "posted",
       cardLast4: currentCardLast4 === "main" ? undefined : currentCardLast4,
-      raw: parsedRow,
+      raw: isUnbilled ? { ...parsedRow, unbilled: true } : parsedRow,
     });
   }
 

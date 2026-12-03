@@ -235,7 +235,19 @@ export function parseMegabankData(
     const currency = currencyAt(row.CURR_CODE);
     if (currency) cardCurrencies.add(currency);
   }
-  const cardOccurrences = new Map<string, number>();
+  type MegabankCardEntry = {
+    key: string;
+    unbilled: boolean;
+    accountId: string;
+    authorizedAt: string;
+    postedDate?: string;
+    amount: number;
+    currency: string;
+    description: string;
+    cardLast4?: string;
+  };
+  const billedEntries: MegabankCardEntry[] = [];
+  const unbilledEntries: MegabankCardEntry[] = [];
   for (const outer of arrayAt(
     dataAt(payloads.cardTransactions),
     "detailList",
@@ -268,24 +280,61 @@ export function parseMegabankData(
         originalAmount,
         originalCurrency,
       ].join("|");
-      const occurrence = cardOccurrences.get(key) ?? 0;
-      cardOccurrences.set(key, occurrence + 1);
-      const pending = stringAt(value, "acctMon") === "999912";
-      bankTransactions.push({
+      const unbilled = stringAt(value, "acctMon") === "999912";
+      const entry: MegabankCardEntry = {
+        key,
+        unbilled,
         accountId: cardAccountId(currency),
-        sourceId: `megabank:card:tx:${hash(key)}:${occurrence}`,
         authorizedAt: date,
-        postedDate: pending
-          ? undefined
-          : dateAt(value.postDate ?? value.accountDate),
+        postedDate: dateAt(value.postDate ?? value.accountDate),
         amount: signedCardAmount(amountValue, description),
         currency,
         description,
-        status: pending ? "pending" : "posted",
         cardLast4: last4(cardNo) || undefined,
-        raw: { cardLast4: last4(cardNo) },
-      });
+      };
+      if (unbilled) unbilledEntries.push(entry);
+      else billedEntries.push(entry);
     }
+  }
+  // 已出帳與未出帳各自編號並以已出帳優先去重，避免結帳交接期同批回傳造成重複。
+  const billedOccurrences = new Map<string, number>();
+  const billedSourceIds = new Set<string>();
+  for (const entry of billedEntries) {
+    const occurrence = billedOccurrences.get(entry.key) ?? 0;
+    billedOccurrences.set(entry.key, occurrence + 1);
+    const sourceId = `megabank:card:tx:${hash(entry.key)}:${occurrence}`;
+    billedSourceIds.add(sourceId);
+    bankTransactions.push({
+      accountId: entry.accountId,
+      sourceId,
+      authorizedAt: entry.authorizedAt,
+      postedDate: entry.postedDate,
+      amount: entry.amount,
+      currency: entry.currency,
+      description: entry.description,
+      status: "posted",
+      cardLast4: entry.cardLast4,
+      raw: { cardLast4: entry.cardLast4 },
+    });
+  }
+  const unbilledOccurrences = new Map<string, number>();
+  for (const entry of unbilledEntries) {
+    const occurrence = unbilledOccurrences.get(entry.key) ?? 0;
+    unbilledOccurrences.set(entry.key, occurrence + 1);
+    const sourceId = `megabank:card:tx:${hash(entry.key)}:${occurrence}`;
+    if (billedSourceIds.has(sourceId)) continue;
+    bankTransactions.push({
+      accountId: entry.accountId,
+      sourceId,
+      authorizedAt: entry.authorizedAt,
+      postedDate: entry.postedDate,
+      amount: entry.amount,
+      currency: entry.currency,
+      description: entry.description,
+      status: "posted",
+      cardLast4: entry.cardLast4,
+      raw: { cardLast4: entry.cardLast4, unbilled: true },
+    });
   }
   if (
     arrayAt(dataAt(payloads.cardHome), "cardNumbers").length > 0 &&

@@ -499,7 +499,10 @@ describe("台北富邦部分失敗容錯", () => {
       ),
     ).toBe(false);
     expect(
-      data.bankTransactions.filter((tx) => tx.status === "pending"),
+      data.bankTransactions.filter(
+        (tx) =>
+          (tx.raw as { unbilled?: boolean } | undefined)?.unbilled === true,
+      ),
     ).toHaveLength(1);
   });
 
@@ -530,7 +533,9 @@ describe("台北富邦部分失敗容錯", () => {
     expect(
       data.bankTransactions.filter(
         (tx) =>
-          tx.status === "posted" && tx.accountId === FUBON_CREDIT_ACCOUNT_ID,
+          tx.status === "posted" &&
+          tx.accountId === FUBON_CREDIT_ACCOUNT_ID &&
+          (tx.raw as { unbilled?: boolean } | undefined)?.unbilled !== true,
       ),
     ).toHaveLength(2);
   });

@@ -921,12 +921,12 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
           -880,
           "範例餐廳",
         ],
-        // 台北富邦：pending 為未出帳已請款明細，滿 19 天仍不應視為逾期授權
+        // 台北富邦：未出帳已統一寫為 posted，滿 19 天仍維持計入且不標示逾期
         [
-          "fubon-unbilled-pending",
+          "fubon-unbilled-posted",
           "fubon",
           "fubon-card",
-          "pending",
+          "posted",
           "2026-11-01",
           null,
           -1990,
@@ -985,7 +985,7 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
     await dispose();
   });
 
-  it("依帳戶同步基準日排除超過 14 天的即時授權，保留使用者覆寫且不影響未出帳型來源", async () => {
+  it("依帳戶同步基準日排除超過 14 天的信用卡即時授權，保留使用者覆寫且不影響未出帳 posted 明細", async () => {
     const { transactions } = await getBankRange(db, {
       from: "2026-11-01",
       to: "2026-12-01",
@@ -1012,10 +1012,10 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
       excludedFromCalculation: false,
     });
     expect(byId.get("sinopac-paused-sync")?.stalePending).toBeUndefined();
-    expect(byId.get("fubon-unbilled-pending")).toMatchObject({
+    expect(byId.get("fubon-unbilled-posted")).toMatchObject({
       excludedFromCalculation: false,
     });
-    expect(byId.get("fubon-unbilled-pending")?.stalePending).toBeUndefined();
+    expect(byId.get("fubon-unbilled-posted")?.stalePending).toBeUndefined();
 
     // 無快照帳戶的單日與單筆查詢，退款配對對頁外逾期授權的排除結果須與整月一致。
     const singleDay = await getBankRange(db, {
