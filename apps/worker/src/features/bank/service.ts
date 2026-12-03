@@ -227,32 +227,23 @@ async function presentBankTransactions(
   // Page overrides load beside the transfer candidates; only candidates from
   // outside the page need a further round trip.
   const pageOverrides = loadClassificationOverrides(db, transactions);
-  const [matching, refundPurchaseCandidates, latestPostedDays] =
-    await Promise.all([
-      loadMatchingContext(db, transactions, accounts, paymentSources),
-      loadRefundPurchaseCandidates(db, transactions),
-      loadLatestPostedDaysForPendingCards(db, transactions),
-    ]);
+  const [matching, refundPurchaseCandidates] = await Promise.all([
+    loadMatchingContext(db, transactions, accounts, paymentSources),
+    loadRefundPurchaseCandidates(db, transactions),
+  ]);
   const transferCandidates = matching.transactions;
   const transactionsById = new Map(
     transferCandidates.map((row) => [row.id, row]),
   );
   for (const row of refundPurchaseCandidates) transactionsById.set(row.id, row);
   const transactionsForClassification = [...transactionsById.values()];
-  const syncedDayByAccountId = resolveSyncedDayByAccountId(
-    accounts,
-    latestPostedDays,
-  );
-  const stalePendingIds = findStaleCardAuthorizationIds(
-    transactionsForClassification,
-    syncedDayByAccountId,
-  );
   const pageIds = new Set(transactions.map((row) => row.id));
   const [
     rulesResult,
     pageOverridesResult,
     candidateOverridesResult,
     aiClassificationsResult,
+    latestPostedDays,
   ] = await Promise.all([
     rules,
     pageOverrides,
@@ -263,7 +254,16 @@ async function presentBankTransactions(
       ),
     ),
     settle(listAiClassifications(db, [...transactionsById.keys()])),
+    loadLatestPostedDaysForPendingCards(db, transactionsForClassification),
   ]);
+  const syncedDayByAccountId = resolveSyncedDayByAccountId(
+    accounts,
+    latestPostedDays,
+  );
+  const stalePendingIds = findStaleCardAuthorizationIds(
+    transactionsForClassification,
+    syncedDayByAccountId,
+  );
   let classificationMap: Map<string, ClassificationResult>;
   let classificationsReady = true;
   try {
@@ -584,7 +584,7 @@ async function loadRefundPurchaseCandidates(
   }
 }
 
-/** Loads latest posted dates only for card accounts with pending authorizations on the page. */
+/** Loads latest posted dates for card accounts with pending authorizations across page and out-of-page candidates. */
 async function loadLatestPostedDaysForPendingCards(
   db: D1Database,
   transactions: BankTransactionPageRow[],

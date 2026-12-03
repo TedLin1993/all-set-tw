@@ -888,6 +888,28 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
           -26400,
           "範例商城",
         ],
+        // 玉山無快照：11/05 已分類的逾期 pending 與 11/20 同商家同額 posted 退款，
+        // 單日／單筆查詢時也應查到該帳戶同步基準而排除逾期授權，避免隨查詢範圍改變退款歸類。
+        [
+          "esun-stale-purchase",
+          "esun",
+          "esun-card",
+          "pending",
+          "2026-11-05T11:00:00+08:00",
+          null,
+          -660,
+          "範例特約商",
+        ],
+        [
+          "esun-refund-after-stale",
+          "esun",
+          "esun-card",
+          "posted",
+          "2026-11-20",
+          "2026-11-21",
+          660,
+          "範例特約商",
+        ],
         // 永豐停更於 11/12：11/01 的 pending 距基準日只差 11 天 → 不因系統時間誤判
         [
           "sinopac-paused-sync",
@@ -949,6 +971,13 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
            VALUES ('taishin-user-included', 0, ?, ?)`,
         )
         .bind(now, now),
+      db
+        .prepare(
+          `INSERT INTO classification_overrides
+             (id, target_type, target_id, category_id, created_at, updated_at)
+           VALUES ('override:bank_transaction:esun-stale-purchase', 'bank_transaction', 'esun-stale-purchase', 'food', ?, ?)`,
+        )
+        .bind(now, now),
     ]);
   });
 
@@ -987,5 +1016,22 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
       excludedFromCalculation: false,
     });
     expect(byId.get("fubon-unbilled-pending")?.stalePending).toBeUndefined();
+
+    // 無快照帳戶的單日與單筆查詢，退款配對對頁外逾期授權的排除結果須與整月一致。
+    const singleDay = await getBankRange(db, {
+      from: "2026-11-20",
+      to: "2026-11-21",
+    });
+    const [singleById] = await getBankTransactionsByIds(db, [
+      "esun-refund-after-stale",
+    ]);
+    for (const refundRow of [
+      byId.get("esun-refund-after-stale"),
+      singleDay.transactions.find((tx) => tx.id === "esun-refund-after-stale"),
+      singleById,
+    ]) {
+      expect(refundRow?.classification?.refund).toBeUndefined();
+      expect(refundRow?.classification?.source).toBe("fallback");
+    }
   });
 });
