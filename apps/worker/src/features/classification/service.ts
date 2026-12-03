@@ -26,26 +26,19 @@ export type ClassifiedTransaction = {
 };
 
 /**
- * Spending keyword rules an AI answer may replace. Rules that move money or
- * exclude it from calculation, and every user rule, always stay.
+ * Whether AI classifies this transaction, and its answer is applied. AI wins
+ * over system rules, except those that exclude the money from calculation
+ * (card payments, securities settlement); user rules always stay.
  */
-const AI_REPLACEABLE_SYSTEM_RULE_IDS = new Set([
-  "system:bank:convenience-store",
-  "system:bank:shopping-keywords",
-  "system:bank:food-keywords",
-  "system:bank:food-delivery",
-  "system:shared:transport-keywords",
-  "system:bank:software-keywords",
-]);
-
-/** Whether AI classifies this transaction, and its answer is applied. */
 export function isAiClassifiable(
-  classification: Pick<ClassificationResult, "source" | "ruleId"> | undefined,
+  classification:
+    | Pick<ClassificationResult, "source" | "excludedFromCalculation">
+    | undefined,
 ) {
   return (
     classification?.source === "fallback" ||
     (classification?.source === "system_rule" &&
-      AI_REPLACEABLE_SYSTEM_RULE_IDS.has(classification.ruleId ?? ""))
+      !classification.excludedFromCalculation)
   );
 }
 
@@ -53,11 +46,9 @@ export function matchesClassificationRule(
   rule: { field: string; operator: string; pattern: string },
   transaction: ClassifiedTransaction,
 ) {
-  const anyText = [
-    transaction.description,
-    transaction.counterparty,
-    transaction.sourceId,
-  ]
+  // Source IDs often embed hashes, where short keywords such as "fee" match
+  // by chance; only the source_id field matches them.
+  const anyText = [transaction.description, transaction.counterparty]
     .filter(Boolean)
     .join(" ")
     .toLowerCase();
