@@ -41,6 +41,7 @@ export type HncbData = {
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
   bankTransactions: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills: Array<Omit<CreditCardBill, "id" | "connectorId">>;
+  cardUnbilledComplete: boolean;
 };
 
 export function parseHncbData(
@@ -74,7 +75,13 @@ export function parseHncbData(
           payloads.billsHtml ?? [],
           asOfAt,
         )
-      : { accounts: [], snapshots: [], transactions: [], bills: [] };
+      : {
+          accounts: [],
+          snapshots: [],
+          transactions: [],
+          bills: [],
+          cardUnbilledComplete: false,
+        };
   bankAccounts.push(...cardData.accounts);
   bankBalanceSnapshots.push(...cardData.snapshots);
   bankTransactions.push(...cardData.transactions);
@@ -85,6 +92,7 @@ export function parseHncbData(
     bankBalanceSnapshots,
     bankTransactions,
     creditCardBills,
+    cardUnbilledComplete: cardData.cardUnbilledComplete,
   };
 }
 
@@ -226,6 +234,15 @@ function parseCreditCards(
   const unbilled = unbilledHtml
     ? parseSingleBillHtml(unbilledHtml, true, asOfAt)
     : undefined;
+  const unbilledText = unbilledHtml
+    ? stripTags(normalizeHncbHtml(unbilledHtml))
+    : "";
+  const cardUnbilledComplete = Boolean(
+    unbilled &&
+    unbilled.skippedTransactionRows === 0 &&
+    (unbilled.transactions.length > 0 ||
+      isExplicitEmptyUnbilledText(unbilledText)),
+  );
   if (unbilled && isUsefulBillParse(unbilled)) {
     if (unbilled.creditLimit !== undefined && creditLimit === undefined) {
       creditLimit = unbilled.creditLimit;
@@ -239,7 +256,13 @@ function parseCreditCards(
     limitedBills.length === 0 &&
     (!unbilled || !isUsefulBillParse(unbilled))
   ) {
-    return { accounts: [], snapshots: [], transactions: [], bills: [] };
+    return {
+      accounts: [],
+      snapshots: [],
+      transactions: [],
+      bills: [],
+      cardUnbilledComplete,
+    };
   }
 
   const mainAccountId = `credit:hncb:${primaryCardLast4}`;
@@ -287,27 +310,26 @@ function parseCreditCards(
   ];
 
   const currentBill = limitedBills[0];
-  const pendingSum = netSpendSum(
-    transactions.filter((transaction) => transaction.status === "pending"),
-  );
+  const unbilledSum =
+    unbilled && hasUnbilled ? netSpendSum(unbilled.transactions) : 0;
   const statementAmount = currentBill
     ? (currentBill.statementAmount ?? netSpendSum(currentBill.transactions))
     : 0;
   // 華南帳單頁沒有已繳金額，以帳單應繳總額作為剩餘應繳。
-  const liability = statementAmount + pendingSum;
+  const liability = statementAmount + unbilledSum;
   // 未出帳只有退款或繳款時淨額為 0，仍需寫入 0 元快照更新餘額。
   if (currentBill || hasUnbilled || liability > 0) {
     snapshots.push({
       accountId: mainAccountId,
       sourceId: `snapshot:hncb:credit:${primaryCardLast4}`,
-      balance: creditCardLiabilityBalance(statementAmount, pendingSum),
+      balance: creditCardLiabilityBalance(statementAmount, unbilledSum),
       statementBalance: currentBill ? statementAmount : undefined,
       statementClosingDate: currentBill?.statementClosingDate,
       paymentDueDate: currentBill?.paymentDueDate,
       noPaymentNeeded: liability === 0,
       currency: "TWD",
       asOfAt,
-      raw: { statementAmount, pendingSum },
+      raw: { statementAmount, pendingSum: unbilledSum },
     });
   }
 
@@ -316,7 +338,12 @@ function parseCreditCards(
     snapshots,
     transactions: dedupeTransactions(transactions),
     bills,
+    cardUnbilledComplete,
   };
+}
+
+function isExplicitEmptyUnbilledText(text: string) {
+  return /查無.{0,6}(?:資料|消費|明細)|無未出帳|目前無消費/u.test(text);
 }
 
 function isUsefulBillParse(parsed: {
@@ -417,6 +444,7 @@ function parseSingleBillHtml(
     : monthAnchorFromTimestamp(asOfAt);
 
   const transactions: Array<Omit<BankTransaction, "id" | "connectorId">> = [];
+  let skippedTransactionRows = 0;
   const rowRegex = /<tr[^>]*>([\s\S]*?<\/tr>)/gi;
   let rowMatch: RegExpExecArray | null;
   let currentCardLast4 = cardLast4;
@@ -439,8 +467,18 @@ function parseSingleBillHtml(
       continue;
     }
 
-    const parsedRow = parseCreditTxRow(extractCells(rowHtml));
-    if (!parsedRow) continue;
+    const cells = extractCells(rowHtml);
+    const parsedRow = parseCreditTxRow(cells);
+    if (!parsedRow) {
+      if (
+        cells[0]?.trim() !== "No." &&
+        cells[1]?.trim() !== "消費日" &&
+        cells.some((cell) => /^\d{2}[/.-]\d{2}$/.test(cell.trim()))
+      ) {
+        skippedTransactionRows += 1;
+      }
+      continue;
+    }
 
     if (parsedRow.extraCardLast4) {
       currentCardLast4 = parsedRow.extraCardLast4;
@@ -451,20 +489,19 @@ function parseSingleBillHtml(
       parsedRow.postDateStr && /^\d{2}[/.-]\d{2}$/.test(parsedRow.postDateStr)
         ? resolveCardTxDate(parsedRow.postDateStr, anchor)
         : undefined;
-    const status = isUnbilled ? "pending" : "posted";
     const sourceId = `hncb:card:tx:v2:${currentCardLast4}:${authorizedAt}:${Math.abs(parsedRow.amount)}:${parsedRow.no || "0"}`;
 
     transactions.push({
       accountId: `credit:hncb:${currentCardLast4}`,
       sourceId,
       authorizedAt,
-      postedDate: status === "posted" ? postedDate || authorizedAt : undefined,
+      postedDate: postedDate || (isUnbilled ? undefined : authorizedAt),
       description: parsedRow.description,
       amount: parsedRow.amount,
       currency: "TWD",
-      status,
+      status: "posted",
       cardLast4: currentCardLast4 === "main" ? undefined : currentCardLast4,
-      raw: parsedRow,
+      raw: isUnbilled ? { ...parsedRow, unbilled: true } : parsedRow,
     });
   }
 
@@ -479,6 +516,7 @@ function parseSingleBillHtml(
     creditLimit,
     cardLast4,
     transactions,
+    skippedTransactionRows,
   };
 }
 
@@ -567,8 +605,8 @@ function parseCreditTxRow(cells: string[]) {
 }
 
 function findLastAmountIndex(cells: string[], dateIndexes: number[]) {
-  for (let index = cells.length - 1; index >= 0; index -= 1) {
-    if (dateIndexes.includes(index)) continue;
+  const lastDateIdx = dateIndexes.at(-1) ?? -1;
+  for (let index = cells.length - 1; index > lastDateIdx; index -= 1) {
     const cell = cells[index] ?? "";
     if (!cell || cell === "-") continue;
     const cleaned = cell.replace(/[$, ]/g, "");

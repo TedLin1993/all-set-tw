@@ -1,21 +1,7 @@
 import { STALE_CARD_AUTHORIZATION_MAX_DAYS } from "@taiwan-fin-hub/shared";
 
-/**
- * 具備獨立即時授權（pending）與已請款明細（posted）的信用卡來源。
- * 第一、華南、兆豐、台北富邦把已請款但未出帳的明細記為 pending（待結帳才變 posted），
- * 不屬於即時授權，不可套用逾期未入帳排除。
- */
-const REALTIME_CARD_AUTHORIZATION_CONNECTORS = new Set([
-  "taishin",
-  "esun",
-  "sinopac",
-  "ctbc",
-  "ubot",
-]);
-
 export type StaleAuthorizationCandidate = {
   id: string;
-  connectorId: string;
   accountId: string;
   accountType?: string | null;
   status: string;
@@ -38,16 +24,14 @@ export function taipeiDay(value: string | null | undefined) {
     : undefined;
 }
 
-export function isRealtimeCardAuthorizationPending(
-  transaction: Pick<
-    StaleAuthorizationCandidate,
-    "connectorId" | "accountType" | "status"
-  >,
+/**
+ * 所有信用卡來源統一：只有尚未請款的即時授權為 pending，已請款未出帳與帳單明細皆為 posted。
+ */
+export function isCardAuthorizationPending(
+  transaction: Pick<StaleAuthorizationCandidate, "accountType" | "status">,
 ) {
   return (
-    transaction.status === "pending" &&
-    transaction.accountType === "credit" &&
-    REALTIME_CARD_AUTHORIZATION_CONNECTORS.has(transaction.connectorId)
+    transaction.status === "pending" && transaction.accountType === "credit"
   );
 }
 
@@ -72,7 +56,7 @@ export function resolveSyncedDayByAccountId(
 }
 
 /**
- * 找出超過 STALE_CARD_AUTHORIZATION_MAX_DAYS 天仍未入帳的即時授權 ID。
+ * 找出超過 STALE_CARD_AUTHORIZATION_MAX_DAYS 天仍未入帳的信用卡即時授權 ID。
  * 以該帳戶已同步到的基準日（而非系統當下日期）比較，避免停更太久時誤判未同步的授權。
  */
 export function findStaleCardAuthorizationIds(
@@ -81,7 +65,7 @@ export function findStaleCardAuthorizationIds(
 ) {
   const staleIds = new Set<string>();
   for (const transaction of transactions) {
-    if (!isRealtimeCardAuthorizationPending(transaction)) continue;
+    if (!isCardAuthorizationPending(transaction)) continue;
     const authDay = taipeiDay(
       transaction.authorizedAt ?? transaction.postedDate,
     );

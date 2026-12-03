@@ -1,5 +1,5 @@
 import { createSyncExecution } from "../../features/sync/execution";
-import { prepareCardAuthorizationWrite } from "../../features/sync/card-authorization-write";
+import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
 import { canonicalSyncLockRowId } from "../../features/sync/lock";
 import {
@@ -226,13 +226,15 @@ export async function syncHncb(
     );
   }
 
-  const prepared = await prepareCardAuthorizationWrite(
+  const prepared = await prepareUnbilledCardWrite(
     env.DB,
     connectorId,
     records,
     {
       sourcePattern: "hncb:card:tx:v2:%",
       cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+      // 未出帳頁抓取或解析未確認完整時，僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
+      mergeAcrossIds: result.cardUnbilledComplete === true,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {

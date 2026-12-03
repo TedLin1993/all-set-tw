@@ -1,5 +1,5 @@
 import { createSyncExecution } from "../../features/sync/execution";
-import { prepareCardAuthorizationWrite } from "../../features/sync/card-authorization-write";
+import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
 import { canonicalSyncLockRowId } from "../../features/sync/lock";
 import {
@@ -220,7 +220,7 @@ export async function syncFirstbank(
       ),
     );
   }
-  const prepared = await prepareCardAuthorizationWrite(
+  const prepared = await prepareUnbilledCardWrite(
     env.DB,
     connectorId,
     records,
@@ -230,6 +230,7 @@ export async function syncFirstbank(
         row.source_id.startsWith("firstbank:card:tx:")
           ? row.account_id.match(/:credit:firstbank:(\d{4})$/)?.[1]
           : undefined,
+      mergeAcrossIds: result.cardUnbilledComplete === true,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {

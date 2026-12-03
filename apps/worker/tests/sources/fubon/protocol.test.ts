@@ -206,7 +206,9 @@ describe("台北富邦信用卡", () => {
     const posted = data.bankTransactions.filter(
       (transaction) =>
         transaction.status === "posted" &&
-        transaction.accountId === FUBON_CREDIT_ACCOUNT_ID,
+        transaction.accountId === FUBON_CREDIT_ACCOUNT_ID &&
+        (transaction.raw as { unbilled?: boolean } | undefined)?.unbilled !==
+          true,
     );
     expect(
       posted.map((transaction) => [
@@ -243,7 +245,7 @@ describe("台北富邦信用卡", () => {
     ).toBe(bill?.newCharges);
   });
 
-  it("未出帳消費為待入帳，負債合計剩餘應繳與未出帳總額", () => {
+  it("未出帳消費為已入帳並標記 unbilled，負債合計剩餘應繳與未出帳總額", () => {
     expect(parseFubonUnbilled(unbilledHtml)).toMatchObject({
       expectedClosingDate: "2026-10-26",
       total: 640,
@@ -251,15 +253,18 @@ describe("台北富邦信用卡", () => {
     const data = parseFubonData(payloads(), NOW);
     expect(
       data.bankTransactions.filter(
-        (transaction) => transaction.status === "pending",
+        (transaction) =>
+          (transaction.raw as { unbilled?: boolean } | undefined)?.unbilled ===
+          true,
       ),
     ).toEqual([
       expect.objectContaining({
         sourceId: "fubon:card:tx:v1:9876:2026-09-30:-640:1",
         authorizedAt: "2026-09-30",
+        status: "posted",
         amount: -640,
         cardLast4: "9876",
-        raw: expect.objectContaining({ cardLast4: "9876" }),
+        raw: expect.objectContaining({ cardLast4: "9876", unbilled: true }),
       }),
     ]);
     const snapshot = data.bankBalanceSnapshots.find(

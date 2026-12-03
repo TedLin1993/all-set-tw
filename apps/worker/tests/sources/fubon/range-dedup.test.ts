@@ -439,15 +439,19 @@ describe("台北富邦交易去重", () => {
         tx.sourceId.startsWith("fubon:card:tx:v1:9876:2026-09-09:-1050:"),
     );
     expect(
-      matching.map((tx) => [tx.sourceId.split(":").at(-1), tx.status]),
+      matching.map((tx) => [
+        tx.sourceId.split(":").at(-1),
+        tx.status,
+        Boolean((tx.raw as { unbilled?: boolean } | undefined)?.unbilled),
+      ]),
     ).toEqual([
-      ["1", "posted"],
-      ["2", "pending"],
+      ["1", "posted", false],
+      ["2", "posted", true],
     ]);
     expect(report.summary().duplicatesRemoved.cardTransactions).toBe(0);
 
     // 沒有相同帳單列時，未出帳列為序號 1，入帳後帳單列同樣為序號 1（upsert 同一筆）。
-    const pendingOnly = parseFubonData(
+    const unbilledOnly = parseFubonData(
       {
         ...base,
         card: {
@@ -458,8 +462,10 @@ describe("台北富邦交易去重", () => {
         },
       },
       new Date("2026-10-15T02:00:00Z"),
-    ).bankTransactions.find((tx) => tx.status === "pending");
-    expect(pendingOnly?.sourceId).toBe(
+    ).bankTransactions.find(
+      (tx) => (tx.raw as { unbilled?: boolean } | undefined)?.unbilled === true,
+    );
+    expect(unbilledOnly?.sourceId).toBe(
       "fubon:card:tx:v1:9876:2026-09-30:-640:1",
     );
   });

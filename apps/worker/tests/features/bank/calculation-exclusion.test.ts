@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import { isDefaultCalculationExcluded } from "../../../src/features/bank/calculation-service";
@@ -921,12 +923,12 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
           -880,
           "範例餐廳",
         ],
-        // 台北富邦：pending 為未出帳已請款明細，滿 19 天仍不應視為逾期授權
+        // 台北富邦：未出帳已統一寫為 posted，滿 19 天仍維持計入且不標示逾期
         [
-          "fubon-unbilled-pending",
+          "fubon-unbilled-posted",
           "fubon",
           "fubon-card",
-          "pending",
+          "posted",
           "2026-11-01",
           null,
           -1990,
@@ -985,7 +987,7 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
     await dispose();
   });
 
-  it("依帳戶同步基準日排除超過 14 天的即時授權，保留使用者覆寫且不影響未出帳型來源", async () => {
+  it("依帳戶同步基準日排除超過 14 天的信用卡即時授權，保留使用者覆寫且不影響未出帳 posted 明細", async () => {
     const { transactions } = await getBankRange(db, {
       from: "2026-11-01",
       to: "2026-12-01",
@@ -1012,10 +1014,10 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
       excludedFromCalculation: false,
     });
     expect(byId.get("sinopac-paused-sync")?.stalePending).toBeUndefined();
-    expect(byId.get("fubon-unbilled-pending")).toMatchObject({
+    expect(byId.get("fubon-unbilled-posted")).toMatchObject({
       excludedFromCalculation: false,
     });
-    expect(byId.get("fubon-unbilled-pending")?.stalePending).toBeUndefined();
+    expect(byId.get("fubon-unbilled-posted")?.stalePending).toBeUndefined();
 
     // 無快照帳戶的單日與單筆查詢，退款配對對頁外逾期授權的排除結果須與整月一致。
     const singleDay = await getBankRange(db, {
@@ -1033,5 +1035,68 @@ describe("即時授權逾期未入帳自動排除計算（隔離 D1）", () => {
       expect(refundRow?.classification?.refund).toBeUndefined();
       expect(refundRow?.classification?.source).toBe("fallback");
     }
+  });
+
+  it("migration 0081 將四家既有信用卡未配對未出帳列升級為 posted，不動已隱藏列、存款與即時授權來源", async () => {
+    const now = "2026-11-20T08:00:00Z";
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO bank_accounts
+             (id, connector_id, source_id, institution_name, account_name, account_type, currency, created_at, updated_at)
+           VALUES ('firstbank-sav', 'firstbank', 'bank:firstbank:1111:aaaa:TWD', '第一銀行', '活存', 'savings', 'TWD', ?, ?)`,
+        )
+        .bind(now, now),
+      // 富邦既有 19 天前舊版 pending 未出帳列（尚未配對）
+      db
+        .prepare(
+          `INSERT INTO bank_transactions
+             (id, connector_id, account_id, source_id, status, authorized_at, amount, currency, description, counterparty, raw_payload, created_at, updated_at)
+           VALUES ('mig-fubon-legacy', 'fubon', 'fubon-card', 'fubon:card:tx:v1:9876:2026-11-01:-750:1', 'pending', '2026-11-01', -750, 'TWD', '舊未出帳', '舊未出帳', '{"cardLast4":"9876"}', ?, ?)`,
+        )
+        .bind(now, now),
+      // 富邦既有已配對隱藏的舊版 pending 列（不可升級復活）
+      db
+        .prepare(
+          `INSERT INTO bank_transactions
+             (id, connector_id, account_id, source_id, status, authorized_at, amount, currency, description, counterparty, raw_payload, matched_transaction_id, created_at, updated_at)
+           VALUES ('mig-fubon-hidden', 'fubon', 'fubon-card', 'fubon:card:tx:v1:9876:2026-11-01:-1990:9', 'pending', '2026-11-01', -1990, 'TWD', '舊隱藏', '舊隱藏', '{}', 'fubon-unbilled-posted', ?, ?)`,
+        )
+        .bind(now, now),
+      // 第一銀行存款 pending 圈存列（不可被信用卡 migration 誤改）
+      db
+        .prepare(
+          `INSERT INTO bank_transactions
+             (id, connector_id, account_id, source_id, status, authorized_at, amount, currency, description, counterparty, raw_payload, created_at, updated_at)
+           VALUES ('mig-firstbank-sav-pending', 'firstbank', 'firstbank-sav', 'firstbank:dep:1', 'pending', '2026-11-01', -500, 'TWD', '存款圈存', '存款圈存', '{}', ?, ?)`,
+        )
+        .bind(now, now),
+    ]);
+
+    const migrationSql = readFileSync(
+      resolve(process.cwd(), "migrations/0081_unify_unbilled_card_posted.sql"),
+      "utf8",
+    );
+    await db.prepare(migrationSql).run();
+
+    const { transactions } = await getBankRange(db, {
+      from: "2026-11-01",
+      to: "2026-12-01",
+    });
+    const byId = new Map(transactions.map((tx) => [tx.id, tx]));
+    // 升級後的富邦舊未出帳列立即為 posted，不標記 stalePending、維持計入。
+    expect(byId.get("mig-fubon-legacy")).toMatchObject({
+      status: "posted",
+      excludedFromCalculation: false,
+    });
+    expect(byId.get("mig-fubon-legacy")?.stalePending).toBeUndefined();
+    // 已隱藏列維持隱藏不復活；存款圈存維持 pending；台新即時授權維持逾期排除。
+    expect(byId.has("mig-fubon-hidden")).toBe(false);
+    expect(byId.get("mig-firstbank-sav-pending")?.status).toBe("pending");
+    expect(byId.get("taishin-fuel-stale")).toMatchObject({
+      status: "pending",
+      stalePending: true,
+      excludedFromCalculation: true,
+    });
   });
 });

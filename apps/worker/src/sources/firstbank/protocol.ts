@@ -51,6 +51,7 @@ export type FirstbankData = {
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
   bankTransactions: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills: Array<Omit<CreditCardBill, "id" | "connectorId">>;
+  cardUnbilledComplete: boolean;
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -216,6 +217,12 @@ export function parseFirstbankData(
       ...cards.transactions,
     ]),
     creditCardBills: dedupeBySourceId(cards.bills),
+    cardUnbilledComplete:
+      payloads.hasCreditCard !== false &&
+      payloads.cardUnbilled !== undefined &&
+      payloads.cardUnbilled !== null &&
+      (typeof payloads.cardUnbilled !== "string" ||
+        payloads.cardUnbilled.trim() !== ""),
   };
 }
 
@@ -690,7 +697,8 @@ type CardTransaction = {
   postedDate?: string;
   amount: number;
   description: string;
-  status: "pending" | "posted";
+  status: "posted";
+  unbilled?: boolean;
 };
 
 type CardParseResult = {
@@ -898,6 +906,8 @@ function cardTransactionRecords(transactions: CardTransaction[]) {
 function cardTransactionRecord(
   transaction: CardTransaction,
 ): Omit<BankTransaction, "id" | "connectorId"> {
+  // 保留既有未出帳列以 "pending" 雜湊的 sourceId，讓舊版 D1 的 pending 列能直接升級為 posted。
+  const identityStage = transaction.unbilled ? "pending" : "posted";
   const identity = [
     transaction.cardKey,
     transaction.authorizedAt,
@@ -905,18 +915,17 @@ function cardTransactionRecord(
     transaction.amount,
     transaction.currency,
     transaction.description,
-    transaction.status,
+    identityStage,
   ].join("|");
   return {
     accountId: cardAccountId(transaction.cardKey),
     sourceId: `firstbank:card:tx:${stableHash(identity)}`,
-    postedDate:
-      transaction.status === "posted" ? transaction.postedDate : undefined,
+    postedDate: transaction.postedDate,
     authorizedAt: transaction.authorizedAt,
     amount: transaction.amount,
     currency: transaction.currency,
     description: transaction.description,
-    status: transaction.status,
+    status: "posted",
     raw: {
       cardLast4:
         transaction.cardKey === "main" ? undefined : transaction.cardKey,
@@ -924,7 +933,8 @@ function cardTransactionRecord(
       postedDate: transaction.postedDate,
       amount: transaction.amount,
       currency: transaction.currency,
-      status: transaction.status,
+      status: "posted",
+      ...(transaction.unbilled ? { unbilled: true } : {}),
     },
   };
 }
@@ -1053,7 +1063,8 @@ function parseCardUnbilled(payload: unknown): CardTransaction[] {
       authorizedAt: date,
       amount: signedCardAmount(rawAmount, description),
       description,
-      status: "pending",
+      status: "posted",
+      unbilled: true,
     });
   }
   return output;

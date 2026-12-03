@@ -19,6 +19,8 @@ export interface SyncResult<TResult> {
   bankBalanceSnapshots?: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
   bankTransactions?: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills?: Array<Omit<CreditCardBill, "id" | "connectorId">>;
+  /** 來源本次是否完整取得未出帳明細清單（抓取失敗時應為 false，避免誤刪既有未出帳列）。 */
+  cardUnbilledComplete?: boolean;
   investmentTransactions?: Array<
     Omit<InvestmentTransaction, "id" | "connectorId">
   >;

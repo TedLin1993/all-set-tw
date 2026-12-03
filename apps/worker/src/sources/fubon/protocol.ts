@@ -1494,10 +1494,10 @@ export function summarizeFubonResult(data: FubonData, report: FubonSyncReport) {
     ),
   ];
   const foreignAccounts = deposits.length - twdAccounts;
-  const postedCard = cardTransactions.filter(
-    (txn) => txn.status !== "pending",
+  const unbilledCard = cardTransactions.filter(
+    (txn) => (txn.raw as { unbilled?: boolean } | undefined)?.unbilled === true,
   ).length;
-  const unbilledCard = cardTransactions.length - postedCard;
+  const postedCard = cardTransactions.length - unbilledCard;
   const depositTransactions =
     data.bankTransactions.length - cardTransactions.length;
   const succeeded = counts.reduce((sum, count) => sum + count.ok, 0);
@@ -1701,20 +1701,16 @@ function parseCreditCards(
     };
   });
 
-  // 帳單（posted）與未出帳（pending）共用序號計數，posted 先分配：同卡同日同金額的
-  // 未出帳列不會與已入帳列撞 ID 而被合併；未出帳轉入帳單時沿用相同 ID（upsert）。
+  // 帳單與未出帳皆為銀行已請款明細（posted），共用序號計數且帳單優先分配：
+  // 同卡同日同金額的未出帳列不會與帳單列撞 ID；未出帳轉入帳單時沿用相同 ID（upsert）。
   const cardOccurrences = new Map<string, number>();
   const allCardTransactions: FubonData["bankTransactions"] = [
     ...cardTransactions(
       bills.flatMap((bill) => bill.transactions),
-      "posted",
+      false,
       cardOccurrences,
     ),
-    ...cardTransactions(
-      unbilled?.transactions ?? [],
-      "pending",
-      cardOccurrences,
-    ),
+    ...cardTransactions(unbilled?.transactions ?? [], true, cardOccurrences),
   ];
   const transactions = dedupeBySourceId(allCardTransactions);
   report.duplicates(
@@ -1771,11 +1767,11 @@ function parseCreditCards(
 
 /**
  * 交易 ID：卡片末四碼（繳款列無卡片時為 `account`）、消費日、帶正負號金額與同組序號。
- * 不含店名，未出帳轉入帳單時可沿用相同 ID；未出帳列為 `pending`，帳單列為 `posted`。
+ * 不含店名，未出帳轉入帳單時可沿用相同 ID；未出帳與帳單皆為 `posted`，未出帳另於 raw 標記 `unbilled: true`。
  */
 function cardTransactions(
   rows: FubonCardTransaction[],
-  status: "pending" | "posted",
+  unbilled: boolean,
   occurrences = new Map<string, number>(),
 ): FubonData["bankTransactions"] {
   return rows.map((row) => {
@@ -1788,17 +1784,18 @@ function cardTransactions(
       accountId: FUBON_CREDIT_ACCOUNT_ID,
       sourceId: `fubon:card:tx:v1:${identity}:${occurrence}`,
       authorizedAt: row.transactionDate,
-      postedDate: status === "posted" ? row.postedDate : undefined,
+      postedDate: row.postedDate,
       amount,
       currency: "TWD",
       description: maskFubonText(row.description) || "台北富邦信用卡",
-      status,
+      status: "posted",
       cardLast4: row.cardLast4,
       raw: {
         cardLast4: row.cardLast4,
         bankPostedDate: row.postedDate,
         foreignCurrency: row.foreignCurrency,
         foreignAmount: row.foreignAmount,
+        ...(unbilled ? { unbilled: true } : {}),
       },
     };
   });
