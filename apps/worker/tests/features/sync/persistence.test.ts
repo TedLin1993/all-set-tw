@@ -1676,6 +1676,34 @@ describe("同步資料完整性（隔離 D1）", () => {
       new Date("2026-11-10T00:00:00Z"),
     );
     expect(failedUnbilledParse.cardUnbilledComplete).toBe(false);
+    // 只有標頭信用額度、沒有交易列也無明確無消費提示，或有部分帶日期列解析失敗時，皆不可視為完整。
+    expect(
+      parseHncbData(
+        {
+          unbilledHtml: "<p>信用額度：10000 ****1234</p><table></table>",
+          billsHtml: [billOnlyHtml],
+        },
+        new Date("2026-11-10T00:00:00Z"),
+      ).cardUnbilledComplete,
+    ).toBe(false);
+    expect(
+      parseHncbData(
+        {
+          unbilledHtml: `<p>信用額度：10000 ****1234</p><table><tr><td>1</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr><tr><td>2</td><td>11/06</td><td>格式異常列</td></tr></table>`,
+          billsHtml: [billOnlyHtml],
+        },
+        new Date("2026-11-10T00:00:00Z"),
+      ).cardUnbilledComplete,
+    ).toBe(false);
+    expect(
+      parseHncbData(
+        {
+          unbilledHtml: "<p>信用額度：10000 查無未出帳消費資料</p>",
+          billsHtml: [billOnlyHtml],
+        },
+        new Date("2026-11-10T00:00:00Z"),
+      ).cardUnbilledComplete,
+    ).toBe(true);
     const recoveredParse = parseHncbData(
       { unbilledHtml: unbilledOneHtml, billsHtml: [billOnlyHtml] },
       new Date("2026-11-10T00:00:00Z"),

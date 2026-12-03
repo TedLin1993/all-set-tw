@@ -239,7 +239,9 @@ function parseCreditCards(
     : "";
   const cardUnbilledComplete = Boolean(
     unbilled &&
-    (isUsefulBillParse(unbilled) || isExplicitEmptyUnbilledText(unbilledText)),
+    unbilled.skippedTransactionRows === 0 &&
+    (unbilled.transactions.length > 0 ||
+      isExplicitEmptyUnbilledText(unbilledText)),
   );
   if (unbilled && isUsefulBillParse(unbilled)) {
     if (unbilled.creditLimit !== undefined && creditLimit === undefined) {
@@ -442,6 +444,7 @@ function parseSingleBillHtml(
     : monthAnchorFromTimestamp(asOfAt);
 
   const transactions: Array<Omit<BankTransaction, "id" | "connectorId">> = [];
+  let skippedTransactionRows = 0;
   const rowRegex = /<tr[^>]*>([\s\S]*?<\/tr>)/gi;
   let rowMatch: RegExpExecArray | null;
   let currentCardLast4 = cardLast4;
@@ -464,8 +467,18 @@ function parseSingleBillHtml(
       continue;
     }
 
-    const parsedRow = parseCreditTxRow(extractCells(rowHtml));
-    if (!parsedRow) continue;
+    const cells = extractCells(rowHtml);
+    const parsedRow = parseCreditTxRow(cells);
+    if (!parsedRow) {
+      if (
+        cells[0]?.trim() !== "No." &&
+        cells[1]?.trim() !== "消費日" &&
+        cells.some((cell) => /^\d{2}[/.-]\d{2}$/.test(cell.trim()))
+      ) {
+        skippedTransactionRows += 1;
+      }
+      continue;
+    }
 
     if (parsedRow.extraCardLast4) {
       currentCardLast4 = parsedRow.extraCardLast4;
@@ -503,6 +516,7 @@ function parseSingleBillHtml(
     creditLimit,
     cardLast4,
     transactions,
+    skippedTransactionRows,
   };
 }
 
@@ -591,8 +605,8 @@ function parseCreditTxRow(cells: string[]) {
 }
 
 function findLastAmountIndex(cells: string[], dateIndexes: number[]) {
-  for (let index = cells.length - 1; index >= 0; index -= 1) {
-    if (dateIndexes.includes(index)) continue;
+  const lastDateIdx = dateIndexes.at(-1) ?? -1;
+  for (let index = cells.length - 1; index > lastDateIdx; index -= 1) {
     const cell = cells[index] ?? "";
     if (!cell || cell === "-") continue;
     const cleaned = cell.replace(/[$, ]/g, "");
