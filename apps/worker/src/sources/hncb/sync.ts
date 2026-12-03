@@ -233,6 +233,8 @@ export async function syncHncb(
     {
       sourcePattern: "hncb:card:tx:v2:%",
       cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+      // 未出帳頁抓取或解析未確認完整時，僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
+      mergeAcrossIds: result.cardUnbilledComplete === true,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {

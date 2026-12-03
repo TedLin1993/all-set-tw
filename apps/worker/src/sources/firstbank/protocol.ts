@@ -51,6 +51,7 @@ export type FirstbankData = {
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
   bankTransactions: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills: Array<Omit<CreditCardBill, "id" | "connectorId">>;
+  cardUnbilledComplete: boolean;
 };
 
 type JsonRecord = Record<string, unknown>;
@@ -216,6 +217,12 @@ export function parseFirstbankData(
       ...cards.transactions,
     ]),
     creditCardBills: dedupeBySourceId(cards.bills),
+    cardUnbilledComplete:
+      payloads.hasCreditCard !== false &&
+      payloads.cardUnbilled !== undefined &&
+      payloads.cardUnbilled !== null &&
+      (typeof payloads.cardUnbilled !== "string" ||
+        payloads.cardUnbilled.trim() !== ""),
   };
 }
 

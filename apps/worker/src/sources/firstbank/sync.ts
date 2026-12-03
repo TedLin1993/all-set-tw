@@ -230,6 +230,7 @@ export async function syncFirstbank(
         row.source_id.startsWith("firstbank:card:tx:")
           ? row.account_id.match(/:credit:firstbank:(\d{4})$/)?.[1]
           : undefined,
+      mergeAcrossIds: result.cardUnbilledComplete === true,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {

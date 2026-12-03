@@ -1666,6 +1666,55 @@ describe("同步資料完整性（隔離 D1）", () => {
       [b1.recordKey, b2.recordKey].sort(),
     );
     expect(hncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+
+    // 3. 華南未出帳頁抓取失敗（空字串）：cardUnbilledComplete 為 false，
+    //    僅寫入成功取得的帳單，不執行跨 ID 合併，避免把同日同額的既有未出帳列誤刪。
+    const billOnlyHtml = `<p>帳單年月：2026/11 信用額度：10000 ****1234</p><table><tr><td>11</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr></table>`;
+    const unbilledOneHtml = `<p>帳單年月：2026/11 信用額度：10000 ****1234</p><table><tr><td>1</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr></table>`;
+    const failedUnbilledParse = parseHncbData(
+      { unbilledHtml: "", billsHtml: [billOnlyHtml] },
+      new Date("2026-11-10T00:00:00Z"),
+    );
+    expect(failedUnbilledParse.cardUnbilledComplete).toBe(false);
+    const recoveredParse = parseHncbData(
+      { unbilledHtml: unbilledOneHtml, billsHtml: [billOnlyHtml] },
+      new Date("2026-11-10T00:00:00Z"),
+    );
+    expect(recoveredParse.cardUnbilledComplete).toBe(true);
+    // 先把未出帳 B 寫進 D1，再模擬未出帳頁抓取失敗只回傳帳單 A。
+    const writeHncbParsed = async (data: ReturnType<typeof parseHncbData>) => {
+      const records = [
+        ...data.bankAccounts.map((row) => bankAccountRecord("hncb", row, now)),
+        ...data.bankTransactions.map((row) =>
+          bankTransactionRecord("hncb", row, now),
+        ),
+      ];
+      const prepared = await prepareUnbilledCardWrite(db, "hncb", records, {
+        sourcePattern: "hncb:card:tx:v2:%",
+        cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+        mergeAcrossIds: data.cardUnbilledComplete,
+      });
+      await persistStagedSyncWrite(db, prepared);
+    };
+    const initialUnbilledB = parseHncbData(
+      { unbilledHtml: unbilledOneHtml },
+      new Date("2026-11-10T00:00:00Z"),
+    );
+    await writeHncbParsed(initialUnbilledB);
+    await writeHncbParsed(failedUnbilledParse);
+    // 未出帳抓取失敗後，A 與 B 都還在，總額為 -504。
+    let novHncbRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "hncb" && row.authorizedAt === "2026-11-05",
+    );
+    expect(novHncbRows).toHaveLength(2);
+    expect(novHncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+    // 未出帳頁恢復後，A 與 B 仍各自保留，不重複也不遺失。
+    await writeHncbParsed(recoveredParse);
+    novHncbRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "hncb" && row.authorizedAt === "2026-11-05",
+    );
+    expect(novHncbRows).toHaveLength(2);
+    expect(novHncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
     expect(
       (await db.prepare("PRAGMA foreign_key_check").all()).results,
     ).toEqual([]);

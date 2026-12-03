@@ -41,6 +41,7 @@ export type HncbData = {
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
   bankTransactions: Array<Omit<BankTransaction, "id" | "connectorId">>;
   creditCardBills: Array<Omit<CreditCardBill, "id" | "connectorId">>;
+  cardUnbilledComplete: boolean;
 };
 
 export function parseHncbData(
@@ -74,7 +75,13 @@ export function parseHncbData(
           payloads.billsHtml ?? [],
           asOfAt,
         )
-      : { accounts: [], snapshots: [], transactions: [], bills: [] };
+      : {
+          accounts: [],
+          snapshots: [],
+          transactions: [],
+          bills: [],
+          cardUnbilledComplete: false,
+        };
   bankAccounts.push(...cardData.accounts);
   bankBalanceSnapshots.push(...cardData.snapshots);
   bankTransactions.push(...cardData.transactions);
@@ -85,6 +92,7 @@ export function parseHncbData(
     bankBalanceSnapshots,
     bankTransactions,
     creditCardBills,
+    cardUnbilledComplete: cardData.cardUnbilledComplete,
   };
 }
 
@@ -226,6 +234,13 @@ function parseCreditCards(
   const unbilled = unbilledHtml
     ? parseSingleBillHtml(unbilledHtml, true, asOfAt)
     : undefined;
+  const unbilledText = unbilledHtml
+    ? stripTags(normalizeHncbHtml(unbilledHtml))
+    : "";
+  const cardUnbilledComplete = Boolean(
+    unbilled &&
+    (isUsefulBillParse(unbilled) || isExplicitEmptyUnbilledText(unbilledText)),
+  );
   if (unbilled && isUsefulBillParse(unbilled)) {
     if (unbilled.creditLimit !== undefined && creditLimit === undefined) {
       creditLimit = unbilled.creditLimit;
@@ -239,7 +254,13 @@ function parseCreditCards(
     limitedBills.length === 0 &&
     (!unbilled || !isUsefulBillParse(unbilled))
   ) {
-    return { accounts: [], snapshots: [], transactions: [], bills: [] };
+    return {
+      accounts: [],
+      snapshots: [],
+      transactions: [],
+      bills: [],
+      cardUnbilledComplete,
+    };
   }
 
   const mainAccountId = `credit:hncb:${primaryCardLast4}`;
@@ -315,7 +336,12 @@ function parseCreditCards(
     snapshots,
     transactions: dedupeTransactions(transactions),
     bills,
+    cardUnbilledComplete,
   };
+}
+
+function isExplicitEmptyUnbilledText(text: string) {
+  return /查無.{0,6}(?:資料|消費|明細)|無未出帳|目前無消費/u.test(text);
 }
 
 function isUsefulBillParse(parsed: {
