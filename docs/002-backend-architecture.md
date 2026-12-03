@@ -668,7 +668,7 @@ Connector 不直接寫入金融資料表。同步 service 依序執行：
 
 - **沒有信用卡**：銀行確認無卡時，connector 仍回傳正常的 `SyncResult`，支援存款者回傳存款，信用卡專用來源回傳空結果。空結果照常執行設定與 cursor 的 finalize，排程記為成功；不刪除既有的信用卡歷史，也不建立新的零餘額快照。無卡判斷留在 connector，共用 service 不得把未知的信用卡錯誤改成成功。各銀行的判斷依據見[連接器開發規範](004-connector-development.md#無信用卡情境)。
 - **帳戶改寫**：快照、交易、帳單與投資交易的 `id` 由寫入當下的帳戶與來源識別組成，conflict columns 包含 `account_id`。Lifecycle reconciliation（例如 `card-reconciliation.ts` 把單卡摘要帳戶併回實體卡）可以改寫既有列的 `account_id` 並保留 `id`，讓偏好、分類與發票引用不受影響。Promotion 前會把 staging 中同 `id` 的 payload 改用目前的 `account_id`，讓來源再次送出舊帳戶資料時更新同一列。改寫 `source_id` 等其他組成 `id` 的欄位不在此範圍，需另行處理重送衝突。
-- **待入帳授權**：已配對到入帳明細的授權保留在 `bank_transactions`，以 `matched_transaction_id` 記錄關係。活動、搜尋、發票配對候選與收支統計排除 `status = 'pending'` 且 `matched_transaction_id IS NOT NULL` 的列。來源不再回傳的未配對授權仍保留並顯示。各銀行的配對方式見[連接器開發規範](004-connector-development.md#信用卡交易階段與共用配對)。
+- **待入帳授權**：已配對到入帳明細的授權保留在 `bank_transactions`，以 `matched_transaction_id` 記錄關係。活動、搜尋、發票配對候選與收支統計排除 `status = 'pending'` 且 `matched_transaction_id IS NOT NULL` 的列。來源不再回傳的未配對授權仍保留並顯示；對具備獨立即時授權清單的信用卡來源（台新、玉山、永豐、中信、聯邦），`features/bank/stale-authorization.ts` 依各帳戶已同步到的台北日期（最新餘額快照 `as_of_at` 與最新已入帳交易日取較晚者）計算，超過 `STALE_CARD_AUTHORIZATION_MAX_DAYS`（14）天仍未配對的待入帳授權於查詢期標記 `stalePending` 並預設排除計算（不寫入 `bank_transaction_preferences`，使用者手動設為計入永遠優先）。把已請款未出帳明細記為 `pending` 的來源（第一、華南、兆豐、台北富邦）不套用此規則。各銀行的配對方式見[連接器開發規範](004-connector-development.md#信用卡交易階段與共用配對)。
 
 新增同步 entity 時，同時更新 `SyncEntityType`、promotion order、table／columns／conflict columns、record mapper 與 D1 migration；涉及四類核心風險時擴充既有測試。
 

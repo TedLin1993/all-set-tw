@@ -1124,7 +1124,7 @@ describe("同步資料完整性（隔離 D1）", () => {
   );
 
   it.each(["taishin", "esun", "sinopac", "ctbc", "firstbank"] as const)(
-    "%s 預授權數日後才請款時跨日配對並保留明細日期，多筆可能或明細早於授權時不配對",
+    "%s 預授權數日後才請款或明細早一天時跨日配對並保留明細日期，多筆可能或明細早兩天時不配對",
     async (connectorId) => {
       const accountSourceId =
         connectorId === "esun" || connectorId === "firstbank"
@@ -1169,17 +1169,20 @@ describe("同步資料完整性（隔離 D1）", () => {
           },
           now,
         );
-      // a 預授權後三天請款；b 兩筆授權都可能對應同一筆明細；c 的明細早於授權。
+      // a 預授權後三天請款；b 兩筆授權都可能對應同一筆明細；c 的明細早兩天；
+      // d 的明細依海外特店時區早一天。
       const authorizations = [
         make("realtime", "a", "2026-10-07", -21290),
         make("realtime", "b1", "2026-10-07", -60),
         make("realtime", "b2", "2026-10-08", -60),
         make("realtime", "c", "2026-10-12", -500),
+        make("realtime", "d", "2026-10-15", -777),
       ];
       const details = [
         make("history", "a-detail", "2026-10-10", -21290),
         make("history", "b-detail", "2026-10-09", -60),
         make("history", "c-detail", "2026-10-10", -500),
+        make("history", "d-detail", "2026-10-14", -777),
       ];
       const write = async (records: SyncWriteRecord[]) =>
         persistStagedSyncWrite(
@@ -1209,12 +1212,15 @@ describe("同步資料完整性（隔離 D1）", () => {
         );
       const expectVisible = async () => {
         const visible = await listBankTransactions(db, 20);
-        expect(visible).toHaveLength(6);
+        expect(visible).toHaveLength(7);
         expect(visible.reduce((total, row) => total + row.amount, 0)).toBe(
-          -22470,
+          -23247,
         );
         expect(visible.filter((row) => row.amount === -21290)).toMatchObject([
           { authorizedAt: "2026-10-10" },
+        ]);
+        expect(visible.filter((row) => row.amount === -777)).toMatchObject([
+          { authorizedAt: "2026-10-14" },
         ]);
       };
       await write([cardAccount, ...authorizations]);
@@ -2091,7 +2097,8 @@ describe("同步資料完整性（隔離 D1）", () => {
     if (scenario === "消費日不明")
       incoming.bankTransactions[0].authorizedAt = undefined;
     if (scenario === "不同消費日")
-      incoming.bankTransactions[0].authorizedAt = "2026-10-04";
+      // 授權日為 2026-10-05，明細早兩天超出跨日視窗（-1 ~ +7 天）。
+      incoming.bankTransactions[0].authorizedAt = "2026-10-03";
     if (scenario === "不同幣別") incoming.bankTransactions[0].currency = "USD";
     if (scenario === "不同金額") incoming.bankTransactions[0].amount = -253;
     if (scenario === "不同方向") incoming.bankTransactions[0].amount = 252;

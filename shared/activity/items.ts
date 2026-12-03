@@ -21,6 +21,7 @@ export interface ActivityTransaction extends MatchingTransaction {
   accountName?: string | null;
   accountLast4?: string | null;
   status: string;
+  stalePending?: boolean;
   excludedFromCalculation?: boolean;
   note?: string | null;
   classification?: {
@@ -147,6 +148,7 @@ export function buildActivityItems(
           trade ? "投資" : undefined,
           accountLast4,
           isCard ? "信用卡" : "銀行",
+          t.stalePending ? "逾期未入帳" : undefined,
           t.connectorId === MANUAL_CONNECTOR_ID ? "手動" : undefined,
         ]
           .filter(Boolean)
@@ -176,6 +178,7 @@ export function buildActivityItems(
         invoiceAmount: matchedInvoice?.amount,
         trade: trade || undefined,
         excludedFromCalculation: t.excludedFromCalculation,
+        ...(t.stalePending ? { stalePending: true } : {}),
         status: t.status,
       };
     }),

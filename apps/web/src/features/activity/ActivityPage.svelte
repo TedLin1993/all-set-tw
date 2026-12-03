@@ -1,5 +1,8 @@
 <script lang="ts">
-  import { buildActivityItems } from "@taiwan-fin-hub/shared";
+  import {
+    buildActivityItems,
+    STALE_CARD_AUTHORIZATION_MAX_DAYS,
+  } from "@taiwan-fin-hub/shared";
   import { onMount, tick } from "svelte";
   import {
     createMutation,
@@ -904,7 +907,7 @@
       return;
     }
     if (!item.transactionId) return;
-    if (!item.excludedFromCalculation) {
+    if (!item.excludedFromCalculation && !item.stalePending) {
       pendingCalculation = {
         item,
         categoryId: item.categoryId ?? "other",
@@ -916,7 +919,7 @@
     }
     calculationMutation.mutate({
       transactionId: item.transactionId,
-      excludedFromCalculation: false,
+      excludedFromCalculation: !item.excludedFromCalculation,
     });
   }
   function handleCalculationChange(item: ActivityItem, event: Event) {
@@ -1745,6 +1748,10 @@
                 ai={detailItem.classificationSource === "ai"}
                 class="mt-3"
               />
+              {#if detailItem.stalePending}<Badge
+                  variant="secondary"
+                  class="ml-2 mt-3">逾期未入帳</Badge
+                >{/if}
               {#if detailItem.excludedFromCalculation}<Badge
                   variant="secondary"
                   class="ml-2 mt-3">已排除計算</Badge
@@ -1936,7 +1943,9 @@
                       <span class="mt-1 block text-caption text-subtle"
                         >{detailItem.source === "invoice"
                           ? "現金消費已在提款時計入，可排除以免重複"
-                          : "保留活動，但不計入收支"}</span
+                          : detailItem.stalePending
+                            ? `授權超過 ${STALE_CARD_AUTHORIZATION_MAX_DAYS} 天仍未入帳，可能已以不同金額入帳（如加油預授權、分期）或取消，已自動不計入收支`
+                            : "保留活動，但不計入收支"}</span
                       >
                     </span>
                     <Checkbox
@@ -1954,7 +1963,7 @@
                     />
                   </label>{/if}
 
-                {#if detailItem.transactionId && detailItem.excludedFromCalculation && detailItem.classificationSource !== "user_rule" && detailItem.classificationSource !== "system_rule" && detailItem.classificationSource !== "auto_transfer" && detailItem.classificationSource !== "auto_offset"}<div
+                {#if detailItem.transactionId && detailItem.excludedFromCalculation && !detailItem.stalePending && detailItem.classificationSource !== "user_rule" && detailItem.classificationSource !== "system_rule" && detailItem.classificationSource !== "auto_transfer" && detailItem.classificationSource !== "auto_offset"}<div
                     class="flex items-center justify-between gap-4 py-4"
                   >
                     <div class="min-w-0">

@@ -64,10 +64,15 @@ function compatibleAuthorizationIds(
 /** 預授權後才請款（網購出貨、飯店等）時，明細消費日可晚於授權日的最多天數。 */
 export const CARD_AUTHORIZATION_CROSS_DAY_MAX_DAYS = 7;
 
+/** 明細消費日是實際消費日，可早於台灣時區授權日的最多天數（海外特店時區、離線後補授權）。 */
+export const CARD_AUTHORIZATION_EARLY_DETAIL_MAX_DAYS = 1;
+
 // Pre-authorized purchases are captured days later, so the detail's purchase
-// day follows the authorization. Callers run this after every same-day pass;
-// it only pairs an authorization and a later detail that are each other's
-// sole candidate. The authorization clock belongs to another day, so the link
+// day follows the authorization. The detail is dated on the actual purchase
+// day, which can precede the authorization's Taiwan day (overseas merchant time
+// zones, offline terminals). Callers run this after every same-day pass; it
+// only pairs an authorization and a detail that are each other's sole
+// candidate. The authorization clock belongs to another day, so the link
 // carries none and the detail keeps its own date.
 export function matchCrossDayCardAuthorizations<
   T extends CardAuthorizationCandidate,
@@ -88,7 +93,8 @@ export function matchCrossDayCardAuthorizations<
   const pairable = (authorization: T, detail: T) => {
     const gap = dayNumber(detail) - dayNumber(authorization);
     return (
-      gap >= 1 &&
+      gap !== 0 &&
+      gap >= -CARD_AUTHORIZATION_EARLY_DETAIL_MAX_DAYS &&
       gap <= CARD_AUTHORIZATION_CROSS_DAY_MAX_DAYS &&
       authorization.accountId === detail.accountId &&
       authorization.cardId === detail.cardId &&

@@ -30,6 +30,8 @@ export interface ActivityItem {
   /** 使用者為銀行／信用卡交易寫的備註。 */
   note?: string;
   excludedFromCalculation?: boolean;
+  /** 即時授權已超過等待天數仍未入帳，預設不計入收支。 */
+  stalePending?: boolean;
   /** A merchant refund that reduces its category's expense. */
   refund?: boolean;
   invoiceId?: string;
