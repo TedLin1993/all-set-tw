@@ -11,7 +11,7 @@
 - Tables：35
 - Explicit indexes：48
 - Other objects：0
-- Migrations：77
+- Migrations：79
 
 ## Tables
 
@@ -1952,6 +1952,8 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0077_card_payment_exclusion.sql`](../apps/worker/migrations/0077_card_payment_exclusion.sql)
 - [`0078_card_payment_received_rule.sql`](../apps/worker/migrations/0078_card_payment_received_rule.sql)
 - [`0079_bank_account_transactions_unavailable.sql`](../apps/worker/migrations/0079_bank_account_transactions_unavailable.sql)
+- [`0080_investment_keyword_etf_boundary.sql`](../apps/worker/migrations/0080_investment_keyword_etf_boundary.sql)
+- [`0081_unify_unbilled_card_posted.sql`](../apps/worker/migrations/0081_unify_unbilled_card_posted.sql)
 
 ## 程式碼導覽
 

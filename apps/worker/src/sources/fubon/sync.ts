@@ -285,6 +285,9 @@ export async function syncFubon(
       sourcePattern: "fubon:card:tx:v1:%",
       encryptedConfig: settings.encrypted_config,
       cardId: (row) => row.source_id.match(/^fubon:card:tx:v1:(\d{4}):/)?.[1],
+      // 富邦的 sourceId 不含店名且帳單／未出帳共用序號，同筆消費天生同 ID；
+      // 不同序號代表同日多筆不同消費，不做跨 ID 合併。
+      mergeAcrossIds: false,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {

@@ -1569,6 +1569,108 @@ describe("同步資料完整性（隔離 D1）", () => {
     ).toEqual([]);
   });
 
+  it("富邦同卡同日同額的已出帳與未出帳各自保留不誤合併，華南不合併仍在未出帳清單的另一筆消費", async () => {
+    // 1. 台北富邦（mergeAcrossIds: false）：同卡同日兩筆 252 元，A 已出帳（:1）、B 仍在未出帳（:2）。
+    const fubonAccount = bankAccountRecord(
+      "fubon",
+      { sourceId: "credit:fubon:TWD", accountType: "credit", currency: "TWD" },
+      now,
+    );
+    const fubonTx = (seq: 1 | 2, unbilled: boolean) =>
+      bankTransactionRecord(
+        "fubon",
+        {
+          accountId: "credit:fubon:TWD",
+          sourceId: `fubon:card:tx:v1:9876:2026-10-05:-252:${seq}`,
+          authorizedAt: "2026-10-05",
+          postedDate: "2026-10-06",
+          amount: -252,
+          currency: "TWD",
+          description: `富邦消費${seq}`,
+          status: "posted",
+          raw: { cardLast4: "9876", ...(unbilled ? { unbilled: true } : {}) },
+        },
+        now,
+      );
+    const writeFubon = async (records: SyncWriteRecord[]) => {
+      const prepared = await prepareUnbilledCardWrite(db, "fubon", records, {
+        sourcePattern: "fubon:card:tx:v1:%",
+        cardId: (row) => row.source_id.match(/^fubon:card:tx:v1:(\d{4}):/)?.[1],
+        mergeAcrossIds: false,
+      });
+      await persistStagedSyncWrite(db, prepared);
+    };
+    await writeFubon([fubonAccount, fubonTx(1, false), fubonTx(2, true)]);
+    let fubonRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "fubon",
+    );
+    expect(fubonRows).toHaveLength(2);
+    expect(fubonRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+    // 下一期 B 也進入帳單，兩筆各自沿用 :1 與 :2，不遺失也不重複。
+    await writeFubon([fubonTx(1, false), fubonTx(2, false)]);
+    fubonRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "fubon",
+    );
+    expect(fubonRows).toHaveLength(2);
+    expect(fubonRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+
+    // 2. 華南（mergeAcrossIds: true）：同卡同日兩筆 252 元，先都在未出帳（u1, u2）；
+    //    結帳後 A 進帳單（b1）、B 仍留在未出帳清單（u2）時，只合併離開未出帳的 u1，保留 u2。
+    const hncbAccount = bankAccountRecord(
+      "hncb",
+      { sourceId: "credit:hncb:1234", accountType: "credit", currency: "TWD" },
+      now,
+    );
+    const hncbTx = (no: number, unbilled: boolean) =>
+      bankTransactionRecord(
+        "hncb",
+        {
+          accountId: "credit:hncb:1234",
+          sourceId: `hncb:card:tx:v2:1234:2026-10-05:252:${no}`,
+          authorizedAt: "2026-10-05",
+          postedDate: unbilled ? undefined : "2026-10-06",
+          amount: -252,
+          currency: "TWD",
+          description: "合成商店",
+          status: "posted",
+          raw: unbilled ? { unbilled: true } : {},
+        },
+        now,
+      );
+    const writeHncb = async (records: SyncWriteRecord[]) => {
+      const prepared = await prepareUnbilledCardWrite(db, "hncb", records, {
+        sourcePattern: "hncb:card:tx:v2:%",
+        cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+      });
+      await persistStagedSyncWrite(db, prepared);
+    };
+    const u1 = hncbTx(1, true);
+    const u2 = hncbTx(2, true);
+    const b1 = hncbTx(11, false);
+    const b2 = hncbTx(12, false);
+    await writeHncb([hncbAccount, u1, u2]);
+    // A 進帳單 b1，B 仍在未出帳 u2：只合併 u1 -> b1，u2 保留不誤合併。
+    await writeHncb([b1, u2]);
+    let hncbRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "hncb",
+    );
+    expect(hncbRows.map((row) => row.id).sort()).toEqual(
+      [b1.recordKey, u2.recordKey].sort(),
+    );
+    // B 也結帳進帳單 b2：u2 合併進 b2，不撞已佔用的 b1。
+    await writeHncb([b1, b2]);
+    hncbRows = (await listBankTransactions(db, 20)).filter(
+      (row) => row.connectorId === "hncb",
+    );
+    expect(hncbRows.map((row) => row.id).sort()).toEqual(
+      [b1.recordKey, b2.recordKey].sort(),
+    );
+    expect(hncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+    expect(
+      (await db.prepare("PRAGMA foreign_key_check").all()).results,
+    ).toEqual([]);
+  });
+
   it("摘要卡帳戶併回實體卡後，來源再次退回摘要卡仍更新同一筆快照、帳單與交易", async () => {
     const write = (
       cardLast4: "main" | "1234",

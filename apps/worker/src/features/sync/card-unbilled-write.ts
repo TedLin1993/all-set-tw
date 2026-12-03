@@ -24,7 +24,7 @@ function isUnbilledCardRow(
     "status" | "raw_payload" | "matched_transaction_id"
   >,
 ) {
-  // 升級前寫入 D1 的舊未出帳列仍為 status = 'pending'，一併視為未出帳以平滑收斂。
+  // 相容升級前寫入 D1 的舊未出帳 pending 列，一併視為未出帳以平滑收斂。
   if (row.status === "pending" && !row.matched_transaction_id) return true;
   return parseRawObject(row.raw_payload).unbilled === true;
 }
@@ -56,8 +56,8 @@ type UnbilledMerge = {
 };
 
 /**
- * 將已存在 D1 的未出帳列原子合併進對應的已出帳帳單列：移轉計算偏好、備註、分類覆寫、
- * 發票連結與關聯交易引用，記錄原未出帳 source_id 後刪除舊列。
+ * 將已存在 D1 且已離開未出帳清單的未出帳列原子合併進對應的已出帳帳單列：移轉計算偏好、
+ * 備註、分類覆寫、發票連結與關聯交易引用，記錄原未出帳 source_id 後刪除舊列。
  * 兩端皆已連結發票時略過該對合併，保留雙方紀錄以避免遺失使用者決定或觸發 FK 衝突。
  */
 function mergeUnbilledCardStatements(
@@ -142,9 +142,13 @@ function mergeUnbilledCardStatements(
 
 /**
  * 銜接「未出帳已請款明細（posted + raw.unbilled）」與「已出帳帳單明細（posted）」，
- * 同時平滑收斂舊版本寫入 D1 的 pending 未出帳列。
- * 兩者均為銀行已請款消費，不需跨日配對，以同帳戶、同卡、同消費日、同幣別同金額一對一合併，
- * 並在帳單列 `raw.unbilledSourceIds` 記住已合併的原未出帳識別，避免重送復活或誤吞同日新消費。
+ * 同時保護舊版曾隱藏的列不復活、已出帳列不被晚到未出帳降級。
+ *
+ * - `mergeAcrossIds = true`（預設，用於未出帳與帳單識別不同的來源如一銀、華南、兆豐）：
+ *   只合併「已存在 D1 且本次未出帳清單已不再回傳（已結帳離開未出帳）」的舊未出帳列至
+ *   未佔用的帳單列，避免把同日同額、仍在未出帳清單中的另一筆新消費誤合併。
+ * - `mergeAcrossIds = false`（用於未出帳與帳單天生共用 ID 的來源如台北富邦）：
+ *   不做跨 ID 合併，保留同日同額不同序號的各自更新。
  */
 export async function prepareUnbilledCardWrite(
   db: D1Database,
@@ -154,8 +158,10 @@ export async function prepareUnbilledCardWrite(
     sourcePattern: string;
     cardId: (row: CardTransactionRow) => string | undefined;
     encryptedConfig?: string;
+    mergeAcrossIds?: boolean;
   },
 ) {
+  const mergeAcrossIds = options.mergeAcrossIds ?? true;
   const stored = (
     await db
       .prepare(
@@ -197,6 +203,7 @@ export async function prepareUnbilledCardWrite(
   }
 
   const preparedMap = new Map<string, SyncWriteRecord>();
+  const incomingUnbilledIds = new Set<string>();
   for (const record of records) {
     if (
       record.entityType !== "bank_transaction" ||
@@ -283,9 +290,15 @@ export async function prepareUnbilledCardWrite(
       continue;
     }
     preparedMap.set(key, preserved);
+    if (unbilled) incomingUnbilledIds.add(preserved.recordKey);
+    else incomingUnbilledIds.delete(preserved.recordKey);
   }
 
   const preparedRecords = [...preparedMap.values()];
+  if (!mergeAcrossIds) {
+    return { records: preparedRecords, afterPromoteStatements: [] };
+  }
+
   const incomingCardRecords = preparedRecords.filter(
     (record) =>
       record.entityType === "bank_transaction" &&
@@ -305,8 +318,16 @@ export async function prepareUnbilledCardWrite(
     currency: row.currency,
   });
 
+  // 只合併「已存在 D1 且本次未出帳清單已不再回傳」的未出帳列；
+  // 仍在本次未出帳清單中的列是尚未結帳的獨立消費，不與同日同額帳單合併。
   const unbilledCandidates = rows
-    .filter((row) => isUnbilledCardRow(row) && Boolean(options.cardId(row)))
+    .filter(
+      (row) =>
+        storedById.has(row.id) &&
+        !incomingUnbilledIds.has(row.id) &&
+        isUnbilledCardRow(row) &&
+        Boolean(options.cardId(row)),
+    )
     .map(candidate);
   const billedCandidates = rows
     .filter(
@@ -324,104 +345,27 @@ export async function prepareUnbilledCardWrite(
     return { records: preparedRecords, afterPromoteStatements: [] };
   }
 
-  const dropUnbilledIds = new Set<string>();
-  const extraSourcesByBilledId = new Map<string, string[]>();
   const dbMerges: UnbilledMerge[] = [];
-
   for (const link of links) {
     const oldRow = rowById.get(link.id);
     const newRow = rowById.get(link.posted);
     if (!oldRow || !newRow || oldRow.id === newRow.id) continue;
-    dropUnbilledIds.add(oldRow.id);
-    if (storedById.has(oldRow.id)) {
-      dbMerges.push({
-        oldId: oldRow.id,
-        newId: newRow.id,
-        newRawPayload: withUnbilledSourceIds(newRow.raw_payload, [
-          oldRow.source_id,
-        ]),
-      });
-    } else {
-      // 未出帳列是本次同批才出現的重複列，直接濾除並把原 source_id 寫入帳單列即可。
-      const list = extraSourcesByBilledId.get(newRow.id) ?? [];
-      list.push(oldRow.source_id);
-      extraSourcesByBilledId.set(newRow.id, list);
-    }
-  }
-
-  const finalRecords: SyncWriteRecord[] = [];
-  const rawUpdatesForExistingBilled: Array<{
-    id: string;
-    rawPayload: string;
-  }> = [];
-
-  for (const record of preparedRecords) {
-    if (
-      record.entityType === "bank_transaction" &&
-      dropUnbilledIds.has(record.recordKey)
-    ) {
-      continue;
-    }
-    const extraSources =
-      record.entityType === "bank_transaction"
-        ? extraSourcesByBilledId.get(record.recordKey)
-        : undefined;
-    if (extraSources) {
-      extraSourcesByBilledId.delete(record.recordKey);
-      finalRecords.push({
-        ...record,
-        payload: {
-          ...record.payload,
-          raw_payload: withUnbilledSourceIds(
-            String(record.payload.raw_payload ?? "{}"),
-            extraSources,
-          ),
-        },
-      });
-      continue;
-    }
-    finalRecords.push(record);
-  }
-
-  // 若目標帳單列原本就在 D1 且本次未重送，但配掉了本次新來的未出帳列，補更新其 unbilledSourceIds。
-  for (const [billedId, extraSources] of extraSourcesByBilledId) {
-    const existing = storedById.get(billedId);
-    if (!existing) continue;
-    rawUpdatesForExistingBilled.push({
-      id: billedId,
-      rawPayload: withUnbilledSourceIds(existing.raw_payload, extraSources),
+    dbMerges.push({
+      oldId: oldRow.id,
+      newId: newRow.id,
+      newRawPayload: withUnbilledSourceIds(newRow.raw_payload, [
+        oldRow.source_id,
+      ]),
     });
   }
 
-  const guard =
-    options.encryptedConfig == null
-      ? ""
-      : " AND EXISTS (SELECT 1 FROM connector_settings WHERE connector_id = ? AND encrypted_config = ?)";
-  const afterPromoteStatements: D1PreparedStatement[] = [
-    ...mergeUnbilledCardStatements(
+  return {
+    records: preparedRecords,
+    afterPromoteStatements: mergeUnbilledCardStatements(
       db,
       connectorId,
       dbMerges,
       options.encryptedConfig,
     ),
-    ...rawUpdatesForExistingBilled.map(({ id, rawPayload }) =>
-      db
-        .prepare(
-          `UPDATE bank_transactions SET raw_payload = ? WHERE id = ? AND connector_id = ?${guard}`,
-        )
-        .bind(
-          rawPayload,
-          id,
-          connectorId,
-          ...(options.encryptedConfig == null
-            ? []
-            : [connectorId, options.encryptedConfig]),
-        ),
-    ),
-  ];
-
-  return {
-    records: finalRecords,
-    afterPromoteStatements,
   };
 }
