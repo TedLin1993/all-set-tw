@@ -75,12 +75,14 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
         ["bistro", "2026-10-05", -500, "範例小館"],
         ["wallet", "2026-10-06", -120, "LINEPAY*範例商行"],
         ["unknown", "2026-08-10", -300, "XQZ-0001"],
-        // Spending keyword system rules are sent to AI; an AI answer replaces
-        // the rule, an undetermined one keeps it.
+        // System rules that keep the money in calculation are sent to AI; an
+        // AI answer replaces the rule, an undetermined one keeps it.
         ["store", "2026-10-07", -60, "範例超市"],
         ["parking", "2026-10-07", -40, "城市車旅範例超市"],
-        // Other system rules stay and are never sent.
         ["fee", "2026-10-09", -30, "國外交易手續費"],
+        // A system rule that excludes the money from calculation stays and is
+        // never sent.
+        ["settlement", "2026-10-09", -1000, "股票交割款 範例證券"],
         ["manual", "2026-10-08", -800, "範例工作室"],
       ].map(([id, day, amount, description]) =>
         db
@@ -149,7 +151,7 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
     requests.length = 0;
   });
 
-  it("回補送出規則無法判斷與消費類系統規則的活動，附上配對發票品項，低機率維持原分類", async () => {
+  it("回補送出規則無法判斷與不排除計算的系統規則活動，附上配對發票品項，低機率維持原分類", async () => {
     const uncertain = clefAnswer({
       shopping: 0.3,
       food: 0.25,
@@ -157,8 +159,9 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
       transport: 0.2,
     });
     answer = (request) =>
-      request.state.交易摘要 === "XQZ-0001" ||
-      request.state.交易摘要 === "範例超市"
+      ["XQZ-0001", "範例超市", "國外交易手續費"].includes(
+        request.state.交易摘要 ?? "",
+      )
         ? uncertain
         : request.state.交易摘要 === "城市車旅範例超市"
           ? clefAnswer({ transport: 0.9, shopping: 0.1 })
@@ -171,6 +174,7 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
     ).toEqual([
       "LINEPAY*範例商行",
       "XQZ-0001",
+      "國外交易手續費",
       "城市車旅範例超市",
       "範例小館",
       "範例超市",
@@ -204,6 +208,7 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
       store: ["shopping", "system_rule"],
       parking: ["transport", "ai"],
       fee: ["fee", "system_rule"],
+      settlement: ["investment", "system_rule"],
       manual: ["education", "override"],
       "new-bakery": ["food", "ai"],
       "pending-donut": ["food", "ai"],
@@ -211,7 +216,7 @@ describe("AI 自動分類（隔離 D1、假 Workers AI）", () => {
     expect((await getAiClassificationStatus(db)).backfill).toMatchObject({
       status: "completed",
       classifiedCount: 3,
-      undeterminedCount: 2,
+      undeterminedCount: 3,
     });
 
     // Unchanged input is not sent again.

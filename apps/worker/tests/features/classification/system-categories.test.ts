@@ -125,6 +125,29 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
     expect(result.get("payment")?.excludedFromCalculation).toBe(true);
   });
 
+  it("投資關鍵字的 ETF 不誤中英文商店名，關鍵字規則不比對來源 ID 中的雜湊", async () => {
+    const cases: Array<[id: string, description: string, sourceId: string]> = [
+      ["etf", "元大台灣50ETF", "bank:tx:1"],
+      ["streaming", "NETFLIX.COM", "card:tx:2"],
+      // "fee" inside a hashed source ID is not a fee.
+      ["hashedId", "範例商行", "bank:deposit:tx:90fee3a1:1"],
+    ];
+    const result = await resolveClassifications(
+      db,
+      cases.map(([id, description, sourceId]) => ({
+        id,
+        description,
+        counterparty: description,
+        sourceId,
+        amount: -100,
+      })),
+    );
+
+    expect(
+      Object.fromEntries(cases.map(([id]) => [id, result.get(id)?.categoryId])),
+    ).toEqual({ etf: "investment", streaming: "other", hashedId: "other" });
+  });
+
   it("證券交割、定期定額買股與申購款項預設歸為投資並排除計算，股利、捐款與處理費維持計入", async () => {
     const cases: Array<[id: string, description: string, amount: number]> = [
       ["stockPay", "股票款 · 9A95-範例證券", -42_000],

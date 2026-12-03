@@ -272,7 +272,8 @@ async function presentBankTransactions(
     classificationsReady = false;
   }
   // AI results fill in what overrides and rules left unclassified, and replace
-  // spending keyword system rules; an undetermined answer keeps the rule.
+  // system rules that keep the money in calculation; an undetermined answer
+  // keeps the rule.
   if (classificationsReady && aiClassificationsResult.ok) {
     for (const row of aiClassificationsResult.value) {
       if (!row.categoryId || !row.label) continue;
