@@ -360,24 +360,65 @@ function storedFinancialDay(value?: string | null) {
   return parsed.toISOString().slice(0, 10);
 }
 
+/**
+ * 同額候選先依摘要遮罩帳號證據與時間差貪婪配對，再以增廣路徑補足最大配對數，
+ * 避免同日同額多筆時由 id 順序決定、讓換匯扣款搶走真正互轉的那筆。
+ */
 function pairCrossAccountCandidates(
   positive: TransferMatchTransaction[],
   negative: TransferMatchTransaction[],
 ): Array<readonly [string, string]> {
   const orderedPositive = [...positive].sort(compareTransferCandidates);
   const orderedNegative = [...negative].sort(compareTransferCandidates);
-  const matchedNegative = new Map<number, number>();
+  const edges = orderedPositive
+    .flatMap((pos, positiveIndex) =>
+      orderedNegative.flatMap((neg, negativeIndex) =>
+        pos.accountId === neg.accountId
+          ? []
+          : [
+              {
+                positiveIndex,
+                negativeIndex,
+                evidenceRank: exactPairEvidenceRank(pos, neg),
+                timeDiffMs: transactionTimeDiffMs(pos, neg),
+              },
+            ],
+      ),
+    )
+    .sort(
+      (left, right) =>
+        left.evidenceRank - right.evidenceRank ||
+        (left.timeDiffMs !== right.timeDiffMs
+          ? left.timeDiffMs - right.timeDiffMs
+          : 0) ||
+        left.positiveIndex - right.positiveIndex ||
+        left.negativeIndex - right.negativeIndex,
+    );
+  const candidates = orderedPositive.map((): number[] => []);
+  for (const edge of edges)
+    candidates[edge.positiveIndex].push(edge.negativeIndex);
 
+  const matchedNegative = new Map<number, number>();
+  const matchedPositive = new Set<number>();
+  for (const { positiveIndex, negativeIndex } of edges) {
+    if (
+      matchedPositive.has(positiveIndex) ||
+      matchedNegative.has(negativeIndex)
+    )
+      continue;
+    matchedNegative.set(negativeIndex, positiveIndex);
+    matchedPositive.add(positiveIndex);
+  }
   for (
     let positiveIndex = 0;
     positiveIndex < orderedPositive.length;
     positiveIndex++
   ) {
+    if (matchedPositive.has(positiveIndex)) continue;
     matchPositive(
       positiveIndex,
       new Set<number>(),
-      orderedPositive,
-      orderedNegative,
+      candidates,
       matchedNegative,
     );
   }
@@ -407,21 +448,11 @@ function pairStableCandidates(
 function matchPositive(
   positiveIndex: number,
   visitedNegative: Set<number>,
-  positive: TransferMatchTransaction[],
-  negative: TransferMatchTransaction[],
+  candidates: number[][],
   matchedNegative: Map<number, number>,
 ): boolean {
-  for (
-    let negativeIndex = 0;
-    negativeIndex < negative.length;
-    negativeIndex++
-  ) {
-    const candidate = negative[negativeIndex];
-    if (
-      visitedNegative.has(negativeIndex) ||
-      positive[positiveIndex].accountId === candidate.accountId
-    )
-      continue;
+  for (const negativeIndex of candidates[positiveIndex]) {
+    if (visitedNegative.has(negativeIndex)) continue;
 
     visitedNegative.add(negativeIndex);
     const previousPositive = matchedNegative.get(negativeIndex);
@@ -430,8 +461,7 @@ function matchPositive(
       matchPositive(
         previousPositive,
         visitedNegative,
-        positive,
-        negative,
+        candidates,
         matchedNegative,
       )
     ) {
@@ -512,6 +542,42 @@ function counterpartyEvidence(
   return refs.some((ref) => refersToAccount(ref, target))
     ? "matched"
     : "conflict";
+}
+
+function hasCounterpartyConflict(
+  left: TransferMatchTransaction,
+  right: TransferMatchTransaction,
+) {
+  return (
+    counterpartyEvidence(left, right) === "conflict" ||
+    counterpartyEvidence(right, left) === "conflict"
+  );
+}
+
+/** 0：雙邊摘要都指向對方；1：一邊指向；2：無遮罩帳號證據；3：任一邊指向別的帳戶。 */
+function exactPairEvidenceRank(
+  positive: TransferMatchTransaction,
+  negative: TransferMatchTransaction,
+) {
+  if (hasCounterpartyConflict(positive, negative)) return 3;
+  return (
+    2 -
+    [
+      counterpartyEvidence(positive, negative),
+      counterpartyEvidence(negative, positive),
+    ].filter((evidence) => evidence === "matched").length
+  );
+}
+
+function transactionTimeDiffMs(
+  left: TransferMatchTransaction,
+  right: TransferMatchTransaction,
+) {
+  const leftTime = parsePreciseTimestampMs(left.authorizedAt);
+  const rightTime = parsePreciseTimestampMs(right.authorizedAt);
+  return leftTime !== undefined && rightTime !== undefined
+    ? Math.abs(leftTime - rightTime)
+    : Number.POSITIVE_INFINITY;
 }
 
 function isFeeOnlyText(text: string) {
@@ -671,6 +737,8 @@ function pairFxExchangeCandidates(
       if (posCurrency === neg.currency.trim().toUpperCase()) continue;
       const negText = negativeTexts.get(neg.id) ?? "";
       if (FX_EXCLUDE_TEXT_PATTERN.test(negText)) continue;
+      // 摘要的遮罩帳號指向對方以外的帳戶（例如轉給他人），不是這筆換匯的另一端。
+      if (hasCounterpartyConflict(pos, neg)) continue;
 
       const negFx = FX_EXCHANGE_TEXT_PATTERN.test(negText);
       const negTime = negativeTimes.get(neg.id);
