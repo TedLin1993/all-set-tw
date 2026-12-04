@@ -24,6 +24,8 @@ describe("自動互轉配對（隔離 D1）", () => {
         ["account-loan", "sinopac", "loan", "TWD", "7777", null],
         // 第三個台幣帳戶，供同日多筆入帳競爭同一筆扣款的分頁測試。
         ["account-d", "taishin", "savings", "TWD", "5555", null],
+        // 同銀行另一個帳號的外幣帳戶，供同日同額多筆候選與換匯衝突測試。
+        ["account-e-usd", "sinopac", "savings", "USD", "6666", null],
       ].map(([id, connectorId, accountType, currency, last4, bankCode]) =>
         db
           .prepare(
@@ -490,6 +492,79 @@ describe("自動互轉配對（隔離 D1）", () => {
           "TWD",
           "手機轉帳 · 822-****8899",
         ],
+        // 同日同額兩筆扣款：id 較小的換匯台幣端不可搶走摘要互指的互轉，
+        // 同分鐘轉給他人的款項也不可被當成換匯另一端。
+        [
+          "pick-fx-twd",
+          "sinopac",
+          "account-a",
+          "2026-10-28",
+          "2026-10-28T13:32:10+08:00",
+          -5_000,
+          "TWD",
+          "手機換匯 · ****6666(USD)",
+        ],
+        [
+          "pick-fx-usd",
+          "sinopac",
+          "account-e-usd",
+          "2026-10-28",
+          "2026-10-28T13:32:10+08:00",
+          157.21,
+          "USD",
+          "手機換匯 · ****1111(TWD)",
+        ],
+        [
+          "pick-family-out",
+          "sinopac",
+          "account-a",
+          "2026-10-28",
+          "2026-10-28T13:32:40+08:00",
+          -3_000,
+          "TWD",
+          "手機轉帳 · ****9090",
+        ],
+        [
+          "pick-transfer-out",
+          "sinopac",
+          "account-a",
+          "2026-10-28",
+          "2026-10-28T13:51:00+08:00",
+          -5_000,
+          "TWD",
+          "手機轉帳 · ****5555",
+        ],
+        [
+          "pick-transfer-in",
+          "taishin",
+          "account-d",
+          "2026-10-28",
+          "2026-10-28T13:51:00+08:00",
+          5_000,
+          "TWD",
+          "手機轉帳 · ****1111",
+        ],
+        // 換匯另一端已不在候選時，同分鐘轉給他人的款項不得遞補成換匯。
+        [
+          "orphan-fx-usd",
+          "sinopac",
+          "account-e-usd",
+          "2026-10-29",
+          "2026-10-29T10:00:05+08:00",
+          100,
+          "USD",
+          "手機換匯 · ****1111(TWD)",
+        ],
+        [
+          "orphan-family-out",
+          "sinopac",
+          "account-a",
+          "2026-10-29",
+          "2026-10-29T10:00:00+08:00",
+          -3_000,
+          "TWD",
+          "手機轉帳 · ****9090",
+        ],
       ].map(
         ([
           id,
@@ -753,6 +828,23 @@ describe("自動互轉配對（隔離 D1）", () => {
     expect(byId.get("fx-interest-usd")?.excludedFromCalculation).toBe(false);
     expect(byId.get("fx-time-only-twd")?.excludedFromCalculation).toBe(false);
     expect(byId.get("fx-time-only-usd")?.excludedFromCalculation).toBe(false);
+  });
+
+  it("同日同額多筆扣款優先配給摘要互指的互轉，換匯不改抓轉給他人的款項", async () => {
+    const byId = await loadById();
+
+    for (const id of [
+      "pick-transfer-out",
+      "pick-transfer-in",
+      "pick-fx-twd",
+      "pick-fx-usd",
+    ])
+      expect(byId.get(id)).toMatchObject({
+        excludedFromCalculation: true,
+        classification: { source: "auto_transfer" },
+      });
+    for (const id of ["pick-family-out", "orphan-fx-usd", "orphan-family-out"])
+      expect(byId.get(id)?.excludedFromCalculation).toBe(false);
   });
 
   it("同日多筆入帳競爭同一筆扣款時，逐頁讀取與整月的配對結果一致", async () => {
