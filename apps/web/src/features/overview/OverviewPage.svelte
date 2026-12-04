@@ -39,6 +39,7 @@
   import { investmentsQuery } from "@/data/investments/queries";
   import {
     invoiceTransactionMappingsQuery,
+    invoiceMatchingRulesQuery,
     invoicesRangeQuery,
   } from "@/data/invoices/queries";
   import { calculateMonthlyActivityTotals } from "@/data/activity/monthly-totals";
@@ -115,6 +116,7 @@
   const invoiceMappings = createQuery(() =>
     invoiceTransactionMappingsQuery(() => api, currentMonthRange),
   );
+  const invoiceRules = createQuery(() => invoiceMatchingRulesQuery(() => api));
   // 本月發票連結到上個月的刷卡時，補讀那筆交易配對，避免發票重複計入本月支出。
   const linkedTransactions = createQuery(() =>
     bankTransactionsByIdsQuery(
@@ -233,6 +235,7 @@
       invoiceMappings.data ?? [],
       rateValues,
       linkedTransactions.data,
+      invoiceRules.data,
     ),
   );
   const monthlyIncome = $derived(monthlyTotals.income);
@@ -545,6 +548,7 @@
     monthlyBank.isPending ||
       monthlyInvoices.isPending ||
       invoiceMappings.isPending ||
+      invoiceRules.isPending ||
       linkedTransactions.isLoading ||
       investments.isPending ||
       manualAssets.isPending,
@@ -553,6 +557,7 @@
     monthlyBank.isError ||
       monthlyInvoices.isError ||
       invoiceMappings.isError ||
+      invoiceRules.isError ||
       linkedTransactions.isError ||
       investments.isError ||
       manualAssets.isError,

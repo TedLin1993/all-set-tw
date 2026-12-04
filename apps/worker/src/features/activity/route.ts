@@ -1,5 +1,8 @@
 import type { Hono } from "hono";
-import type { InvoiceTransactionPreference } from "@taiwan-fin-hub/shared";
+import type {
+  InvoiceMatchingRule,
+  InvoiceTransactionPreference,
+} from "@taiwan-fin-hub/shared";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
 import type { AppBindings } from "../../platform/env";
@@ -11,9 +14,14 @@ import {
 } from "../../platform/month-range";
 import { validationHook } from "../../platform/validation";
 import { activitySearchCursorSchema, searchActivity } from "./search-service";
-import { listInvoiceTransactionPreferences } from "./repository";
+import {
+  deleteInvoiceMatchingRule,
+  listInvoiceMatchingRules,
+  listInvoiceTransactionPreferences,
+} from "./repository";
 import {
   keepInvoiceSeparate,
+  InvalidMappingRuleError,
   linkInvoiceToTransaction,
   MappingDateMismatchError,
   MappingInvoiceNotFoundError,
@@ -24,6 +32,7 @@ import {
 
 const mappingSchema = z.object({
   transactionId: z.string().trim().min(1),
+  summaryPrefix: z.string().trim().min(1).max(200).optional(),
 });
 
 export const activityRoutes = honoFactory.createApp();
@@ -31,6 +40,17 @@ registerActivityRoutes(activityRoutes);
 activityRoutes.onError((error) => mappingError(error));
 
 function registerActivityRoutes(api: Hono<AppBindings>) {
+  api.get("/activity/invoice-matching-rules", async (c) =>
+    c.json(
+      (await listInvoiceMatchingRules(
+        c.env.DB,
+      )) satisfies InvoiceMatchingRule[],
+    ),
+  );
+  api.delete("/activity/invoice-matching-rules/:id", async (c) => {
+    await deleteInvoiceMatchingRule(c.env.DB, c.req.param("id"));
+    return c.json({ ok: true });
+  });
   api.get(
     "/activity/search",
     zValidator(
@@ -93,6 +113,7 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
           c.env.DB,
           c.req.param("invoiceId"),
           c.req.valid("json").transactionId,
+          c.req.valid("json").summaryPrefix,
         )) satisfies InvoiceTransactionPreference,
       ),
   );
@@ -108,6 +129,12 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
 }
 
 function mappingError(error: unknown) {
+  if (error instanceof InvalidMappingRuleError)
+    return jsonError(
+      "INVALID_REQUEST",
+      "Invalid invoice matching rule for this pair.",
+      400,
+    );
   if (error instanceof MappingInvoiceNotFoundError)
     return jsonError("INVOICE_NOT_FOUND", "Invoice was not found.", 404);
   if (error instanceof MappingTransactionNotFoundError)

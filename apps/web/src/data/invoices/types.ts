@@ -1,6 +1,9 @@
 import type { ConnectorId } from "@taiwan-fin-hub/shared";
 
-export type { InvoiceTransactionPreference } from "@taiwan-fin-hub/shared";
+export type {
+  InvoiceMatchingRule,
+  InvoiceTransactionPreference,
+} from "@taiwan-fin-hub/shared";
 
 export interface InvoiceLineItemRow {
   id: string;

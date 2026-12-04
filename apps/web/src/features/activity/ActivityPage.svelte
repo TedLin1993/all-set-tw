@@ -1,6 +1,7 @@
 <script lang="ts">
   import {
     buildActivityItems,
+    invoiceRuleSummary,
     STALE_CARD_AUTHORIZATION_MAX_DAYS,
   } from "@taiwan-fin-hub/shared";
   import { onMount, tick } from "svelte";
@@ -55,6 +56,7 @@
   import { investmentTransactionsRangeQuery } from "@/data/investments/queries";
   import {
     invoiceDetailQuery,
+    invoiceMatchingRulesQuery,
     invoiceTransactionMappingsQuery,
     invoicesRangeQuery,
   } from "@/data/invoices/queries";
@@ -124,6 +126,7 @@
   const invoiceMappings = createQuery(() =>
     invoiceTransactionMappingsQuery(() => api, activityRange),
   );
+  const invoiceRules = createQuery(() => invoiceMatchingRulesQuery(() => api));
   const trades = createQuery(() =>
     investmentTransactionsRangeQuery(() => api, activityRange),
   );
@@ -370,6 +373,7 @@
     invoice: InvoiceSummaryRow;
     step: "candidates" | "confirm" | "actions";
     transactionId?: string;
+    summaryPrefix?: string;
   } | null>(null);
   let mappingNotice = $state("");
   let detailKey = $state<string | null>(null);
@@ -402,7 +406,10 @@
       searching
         ? [
             { label: "搜尋結果", isError: searchResults.isError },
-            { label: "發票配對", isError: invoiceMappings.isError },
+            {
+              label: "發票配對",
+              isError: invoiceMappings.isError || invoiceRules.isError,
+            },
           ]
         : [
             {
@@ -415,7 +422,10 @@
             },
             {
               label: "發票配對",
-              isError: invoiceMappings.isError || linkedTransactions.isError,
+              isError:
+                invoiceMappings.isError ||
+                invoiceRules.isError ||
+                linkedTransactions.isError,
             },
             {
               label: "投資活動",
@@ -430,6 +440,7 @@
       bank.isFetching ||
       invoices.isFetching ||
       invoiceMappings.isFetching ||
+      invoiceRules.isFetching ||
       linkedTransactions.isFetching ||
       trades.isFetching,
   );
@@ -471,6 +482,7 @@
       matchingBankTransactions,
       invoiceData ?? [],
       invoiceMappings.data ?? [],
+      invoiceRules.data ?? [],
     ),
   );
   const rawItems = $derived(
@@ -781,16 +793,29 @@
     },
   }));
   const mappingMutation = createMutation(() => ({
-    mutationFn: (payload: { invoiceId: string; transactionId: string }) =>
+    mutationFn: (payload: {
+      invoiceId: string;
+      transactionId: string;
+      summaryPrefix?: string;
+    }) =>
       api.put<InvoiceTransactionPreference>(
         `/api/activity/invoice-mappings/${encodeURIComponent(payload.invoiceId)}`,
-        { transactionId: payload.transactionId },
+        {
+          transactionId: payload.transactionId,
+          summaryPrefix: payload.summaryPrefix,
+        },
       ),
-    onSuccess: (preference) => {
+    onSuccess: (preference, payload) => {
       updateMappingPreference(preference);
+      if (payload.summaryPrefix)
+        qc.invalidateQueries({ queryKey: queryKeys.invoiceMatchingRules });
       mappingDialog = null;
       closeDetail();
-      showMappingNotice("已完成配對，活動只顯示一筆");
+      showMappingNotice(
+        payload.summaryPrefix
+          ? "已完成配對並儲存配對規則"
+          : "已完成配對，活動只顯示一筆",
+      );
     },
   }));
   const separationMutation = createMutation(() => ({
@@ -854,6 +879,7 @@
     if (bank.isError) void bank.refetch();
     if (invoices.isError) void invoices.refetch();
     if (invoiceMappings.isError) void invoiceMappings.refetch();
+    if (invoiceRules.isError) void invoiceRules.refetch();
     if (linkedTransactions.isError) void linkedTransactions.refetch();
     if (trades.isError) void trades.refetch();
   }
@@ -977,6 +1003,7 @@
   function chooseMappingTransaction(transactionId: string) {
     if (!mappingDialog) return;
     mappingDialog.transactionId = transactionId;
+    mappingDialog.summaryPrefix = undefined;
   }
   function selectedMappingTransaction(): BankTransactionRow | undefined {
     if (!mappingDialog?.transactionId) return undefined;
@@ -1046,7 +1073,7 @@
   </div>
 {/snippet}
 
-{#if !searching && (bank.isPending || invoices.isPending || invoiceMappings.isPending || linkedTransactions.isLoading || trades.isPending)}
+{#if !searching && (bank.isPending || invoices.isPending || invoiceMappings.isPending || invoiceRules.isPending || linkedTransactions.isLoading || trades.isPending)}
   <EmptyState title="載入活動中" body="正在整理銀行、投資與發票資料。" />
 {:else}
   <div class="grid min-w-0 max-w-full gap-6 overflow-x-clip pt-3 md:pt-2">
@@ -1596,7 +1623,7 @@
                         {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
                             variant="secondary"
                             class="mt-1 bg-amber-50 text-amber-800"
-                            >點數折抵 {formatCurrency(
+                            >差額 {formatCurrency(
                               itemMappingDifference(item),
                             )}</Badge
                           >{/if}</td
@@ -1759,7 +1786,7 @@
               {#if transaction && invoice && itemMappingDifference(detailItem) > 0}<Badge
                   variant="secondary"
                   class="ml-2 mt-3 bg-amber-50 text-amber-800"
-                  >點數折抵 {formatCurrency(
+                  >差額 {formatCurrency(
                     itemMappingDifference(detailItem),
                   )}</Badge
                 >{/if}
@@ -2116,7 +2143,7 @@
                 {#if mappingDifference(mappingDialog.invoice, transaction) > 0}<Badge
                     variant="secondary"
                     class="mt-3 bg-amber-50 text-amber-800"
-                    >點數折抵 {formatCurrency(
+                    >差額 {formatCurrency(
                       mappingDifference(mappingDialog.invoice, transaction),
                     )}</Badge
                   >{/if}
@@ -2215,6 +2242,11 @@
                 mappingDialog.invoice,
                 transaction,
               )}
+              {@const summary = invoiceRuleSummary(
+                mappingDialog.invoice,
+                transaction,
+              )}
+              {@const prefix = mappingDialog.summaryPrefix?.trim()}
               <div class="mt-5 grid gap-3">
                 <div class="rounded-xl bg-coral/10 p-4">
                   <p class="text-caption font-semibold text-coral">發票</p>
@@ -2248,7 +2280,10 @@
                       差額 {formatCurrency(difference)}
                     </p>
                     <p class="mt-1 text-caption text-subtle">
-                      可能來自 LINE Pay 點數或其他折抵
+                      {mappingDialog.invoice.amount >
+                      Math.abs(transaction.amount)
+                        ? "可能來自 LINE Pay 點數或其他折抵"
+                        : "發票可能只含部分金額，其餘另有發票或未開立"}
                     </p>
                   </div>{/if}
                 <p class="text-caption text-subtle">
@@ -2256,6 +2291,49 @@
                     Math.abs(transaction.amount),
                   )}，發票資料保留在合併紀錄中。
                 </p>
+                {#if summary}
+                  <div class="grid gap-2 rounded-xl border border-ink/10 p-4">
+                    <label
+                      class="flex items-center gap-2 text-sm font-semibold"
+                    >
+                      <Checkbox
+                        checked={prefix !== undefined}
+                        onchange={(event: Event) => {
+                          mappingDialog!.summaryPrefix = (
+                            event.currentTarget as HTMLInputElement
+                          ).checked
+                            ? (
+                                (summary.match(/^.+?－/u) ??
+                                  summary.match(/^.+?-/u))?.[0] ?? summary
+                              ).slice(0, 200)
+                            : undefined;
+                        }}
+                      />
+                      以後自動配對相同賣方與刷卡摘要
+                    </label>
+                    {#if prefix !== undefined}
+                      <p class="text-caption text-subtle">
+                        發票賣方須為「{mappingDialog.invoice
+                          .sellerName}」。同日刷卡實付較多且雙方都只有一個候選時才會配對，也適用於既有紀錄。
+                      </p>
+                      <label class="grid gap-1 text-sm"
+                        >刷卡摘要開頭
+                        <Input
+                          bind:value={mappingDialog.summaryPrefix}
+                          maxlength={200}
+                        />
+                      </label>
+                      <p class="break-words text-caption text-subtle">
+                        本次摘要為「{summary}」，可移除每筆會變動的店名或訂單編號。
+                      </p>
+                      {#if !prefix || !summary.startsWith(prefix)}
+                        <p class="text-caption text-coral">
+                          請輸入本次刷卡摘要的開頭文字。
+                        </p>
+                      {/if}
+                    {/if}
+                  </div>
+                {/if}
               </div>
               <div class="mt-5 grid grid-cols-[7rem_1fr] gap-3">
                 <Button
@@ -2265,11 +2343,14 @@
                   >返回</Button
                 ><Button
                   class="h-12"
-                  disabled={mappingMutation.isPending}
+                  disabled={mappingMutation.isPending ||
+                    (prefix !== undefined &&
+                      (!prefix || !summary.startsWith(prefix)))}
                   onclick={() =>
                     mappingMutation.mutate({
                       invoiceId: mappingDialog!.invoice.id,
                       transactionId: transaction.id,
+                      summaryPrefix: prefix,
                     })}
                   >{mappingMutation.isPending ? "配對中…" : "確認配對"}</Button
                 >

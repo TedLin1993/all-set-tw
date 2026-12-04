@@ -89,7 +89,11 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "搜尋活動。query：q（必填）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",
   "GET /activity/invoice-mappings": `發票與交易的手動配對。${MONTH_RANGE}`,
   "PUT /activity/invoice-mappings/:invoiceId":
-    "手動配對發票與交易。body：transactionId。",
+    "手動配對發票與交易。body 含 transactionId。選填 summaryPrefix 可為本次配對的賣方建立刷卡摘要前綴規則，限同日台幣刷卡支出高於發票金額。",
+  "GET /activity/invoice-matching-rules":
+    "列出發票賣方與刷卡摘要前綴的配對規則。",
+  "DELETE /activity/invoice-matching-rules/:id":
+    "刪除發票配對規則。已手動配對的紀錄會保留。",
   "DELETE /activity/invoice-mappings/:invoiceId": "取消發票的手動配對。",
   "GET /bank/accounts": "存款、信用卡與貸款帳戶及最新餘額。",
   "PUT /bank/accounts/:id/payment-account":

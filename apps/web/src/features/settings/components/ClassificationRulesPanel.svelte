@@ -17,6 +17,7 @@
   import type { ApiClient } from "@/shared/api/client";
   import { messageFromError } from "@/shared/api/client";
   import { queryKeys } from "@/shared/api/query-keys";
+  import { invoiceMatchingRulesQuery } from "@/data/invoices/queries";
   import {
     classificationCategoriesQuery,
     classificationRulesQuery,
@@ -67,6 +68,7 @@
     },
   ] as const;
   const rules = createQuery(() => classificationRulesQuery(() => api));
+  const invoiceRules = createQuery(() => invoiceMatchingRulesQuery(() => api));
   const categories = createQuery(() =>
     classificationCategoriesQuery(() => api),
   );
@@ -161,6 +163,16 @@
     mutationFn: (id: string) => api.delete(`/api/classification/rules/${id}`),
     onSuccess: invalidateRuleResults,
   }));
+  const removeInvoiceRule = createMutation(() => ({
+    mutationFn: (id: string) =>
+      api.delete(
+        `/api/activity/invoice-matching-rules/${encodeURIComponent(id)}`,
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: queryKeys.invoiceMatchingRules });
+      qc.invalidateQueries({ queryKey: ["bank", "activity-search"] });
+    },
+  }));
   const reorder = createMutation(() => ({
     mutationFn: (ruleIds: string[]) =>
       api.put("/api/classification/rules/order", { ruleIds }),
@@ -230,6 +242,46 @@
         已手動分類或自行設定計算方式的交易，以你的設定為準；發票配對可在活動明細中管理或解除。
       </p>
     </details>
+
+    {#if invoiceRules.data?.length || invoiceRules.isError}
+      <section class="mb-5 grid gap-2" aria-label="發票配對規則">
+        <h3 class="text-base font-semibold">發票配對規則</h3>
+        <p class="text-sm text-muted-foreground">
+          移除後會重新計算自動配對，手動配對仍會保留。
+        </p>
+        {#each invoiceRules.data ?? [] as rule (rule.id)}
+          <div
+            class="flex items-center justify-between gap-3 rounded-lg border border-border p-3"
+          >
+            <div class="min-w-0 break-words">
+              <p class="font-semibold">{rule.sellerName}</p>
+              <p class="text-sm text-muted-foreground">
+                刷卡摘要開頭為「{rule.summaryPrefix}」
+              </p>
+            </div>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={removeInvoiceRule.isPending}
+              onclick={() => removeInvoiceRule.mutate(rule.id)}>移除</Button
+            >
+          </div>
+        {/each}
+        {#if invoiceRules.isError}
+          <button
+            class="text-left text-sm text-coral"
+            onclick={() => invoiceRules.refetch()}
+            >配對規則載入失敗，點此重試</button
+          >
+        {/if}
+        {#if removeInvoiceRule.isError}<p
+            role="alert"
+            class="text-sm text-coral"
+          >
+            無法移除配對規則，請再試一次。
+          </p>{/if}
+      </section>
+    {/if}
 
     <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
       <div>

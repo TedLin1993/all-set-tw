@@ -18,6 +18,12 @@ export interface MatchingInvoice {
   id: string;
   invoiceDate: string;
   amount: number;
+  sellerName?: string | null;
+}
+export interface InvoiceMatchingRule {
+  id: string;
+  sellerName: string;
+  summaryPrefix: string;
 }
 export interface InvoiceTransactionPreference {
   updatedAt: string;
@@ -80,6 +86,7 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
   transactions: MatchingTransaction[],
   invoices: I[],
   preferences: InvoiceTransactionPreference[] = [],
+  rules: InvoiceMatchingRule[] = [],
 ): InvoiceTransactionMatches<I> {
   const invoiceById = new Map(invoices.map((invoice) => [invoice.id, invoice]));
   const transactionById = new Map(
@@ -87,10 +94,13 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
   );
   const invoiceToTransactionId = new Map<string, string>();
   const transactionToInvoice = new Map<string, I>();
-  const separateInvoiceIds = new Set(
+  const decidedInvoiceIds = new Set(
+    preferences.map(({ invoiceId }) => invoiceId),
+  );
+  const linkedTransactionIds = new Set(
     preferences
-      .filter(({ decision }) => decision === "separate")
-      .map(({ invoiceId }) => invoiceId),
+      .filter(({ decision }) => decision === "linked")
+      .map(({ transactionId }) => transactionId),
   );
 
   for (const preference of preferences) {
@@ -104,14 +114,12 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
   }
 
   const autoInvoices = invoices.filter(
-    (invoice) =>
-      !separateInvoiceIds.has(invoice.id) &&
-      !invoiceToTransactionId.has(invoice.id),
+    (invoice) => !decidedInvoiceIds.has(invoice.id),
   );
   // 手動記錄的現金移動與餘額調整不是消費；自動配到發票會讓那筆發票跟著排除統計。
   const autoTransactions = transactions.filter(
     (transaction) =>
-      !transactionToInvoice.has(transaction.id) &&
+      !linkedTransactionIds.has(transaction.id) &&
       !(
         transaction.connectorId === MANUAL_CONNECTOR_ID &&
         transaction.excludedFromCalculation
@@ -123,8 +131,82 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
     invoiceToTransactionId,
     transactionToInvoice,
   );
+  if (rules.length) {
+    addRuleMatches(
+      autoInvoices.filter((invoice) => !invoiceToTransactionId.has(invoice.id)),
+      autoTransactions.filter(
+        (transaction) => !transactionToInvoice.has(transaction.id),
+      ),
+      rules,
+      invoiceToTransactionId,
+      transactionToInvoice,
+    );
+  }
 
   return { invoiceToTransactionId, transactionToInvoice };
+}
+
+/** 可建立部分金額配對規則的刷卡摘要。信用卡扣款在來源正規化後為負數。 */
+export function invoiceRuleSummary(
+  invoice: MatchingInvoice,
+  transaction: ExpenseDayTransaction &
+    Pick<MatchingTransaction, "description" | "counterparty">,
+) {
+  if (
+    !invoice.sellerName?.trim() ||
+    invoice.amount <= 0 ||
+    transaction.accountType !== "credit" ||
+    -transaction.amount <= invoice.amount ||
+    invoiceTransactionDayGap(transaction, invoice) !== 0
+  )
+    return "";
+  return (
+    transaction.description?.trim() || transaction.counterparty?.trim() || ""
+  );
+}
+
+function addRuleMatches<I extends MatchingInvoice>(
+  invoices: I[],
+  transactions: MatchingTransaction[],
+  rules: InvoiceMatchingRule[],
+  invoiceToTransactionId: Map<string, string>,
+  transactionToInvoice: Map<string, I>,
+) {
+  const rulesBySeller = groupByMatchKey(rules, (rule) => rule.sellerName);
+  const cardsByDay = groupByMatchKey(
+    transactions.filter(
+      (transaction) =>
+        transaction.accountType === "credit" && transaction.amount < 0,
+    ),
+    expenseDay,
+  );
+  const pairs: { invoice: I; transactionId: string }[] = [];
+  for (const invoice of invoices) {
+    const sellerRules = rulesBySeller.get(invoice.sellerName?.trim() ?? "");
+    const day = dayNumber(invoice.invoiceDate);
+    if (!sellerRules || day == null) continue;
+    for (const transaction of cardsByDay.get(day) ?? []) {
+      const summary = invoiceRuleSummary(invoice, transaction);
+      if (
+        summary &&
+        sellerRules.some((rule) => summary.startsWith(rule.summaryPrefix))
+      ) {
+        pairs.push({ invoice, transactionId: transaction.id });
+      }
+    }
+  }
+  // 先彙整所有規則命中的候選再判斷唯一性，避免重疊前綴或不同賣方搶到同一筆刷卡。
+  const byInvoice = groupByMatchKey(pairs, (pair) => pair.invoice.id);
+  const byTransaction = groupByMatchKey(pairs, (pair) => pair.transactionId);
+  for (const { invoice, transactionId } of pairs) {
+    if (
+      byInvoice.get(invoice.id)?.length === 1 &&
+      byTransaction.get(transactionId)?.length === 1
+    ) {
+      invoiceToTransactionId.set(invoice.id, transactionId);
+      transactionToInvoice.set(transactionId, invoice);
+    }
+  }
 }
 
 export function invoiceTransactionCandidates<T extends MatchingTransaction>(
@@ -341,11 +423,11 @@ function dateOnlyNumber(value?: string | null) {
   );
 }
 
-function groupByMatchKey<T>(
+function groupByMatchKey<T, K extends string | number>(
   items: T[],
-  keyFor: (item: T) => string | undefined,
+  keyFor: (item: T) => K | undefined,
 ) {
-  const groups = new Map<string, T[]>();
+  const groups = new Map<K, T[]>();
   for (const item of items) {
     const key = keyFor(item);
     if (key == null) continue;

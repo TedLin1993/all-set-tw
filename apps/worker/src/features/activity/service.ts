@@ -2,6 +2,7 @@ import {
   buildActivityItems,
   deduplicateBankTransactions,
   isManualInvoiceMatchCandidate,
+  invoiceRuleSummary,
   matchInvoicesToTransactions,
 } from "@taiwan-fin-hub/shared";
 import { getBankRange, getBankTransactionsByIds } from "../bank/service";
@@ -12,6 +13,7 @@ import {
   findLinkedInvoiceId,
   findMappingInvoice,
   findMappingTransaction,
+  listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
   upsertInvoiceTransactionPreference,
 } from "./repository";
@@ -20,6 +22,7 @@ export class MappingInvoiceNotFoundError extends Error {}
 export class MappingTransactionNotFoundError extends Error {}
 export class MappingTransactionUnavailableError extends Error {}
 export class MappingDateMismatchError extends Error {}
+export class InvalidMappingRuleError extends Error {}
 export class MappingTransactionNotExpenseError extends Error {}
 
 type LinkPreference = {
@@ -66,11 +69,12 @@ export async function getActivityItemsInRange(
   db: D1Database,
   range: MonthDateRange,
 ) {
-  const [bank, invoiceRows, trades, preferences] = await Promise.all([
+  const [bank, invoiceRows, trades, preferences, rules] = await Promise.all([
     getBankRange(db, range),
     getInvoicesRange(db, range),
     getInvestmentTransactionsRange(db, range),
     listInvoiceTransactionPreferences(db),
+    listInvoiceMatchingRules(db),
   ]);
   const linked = await loadLinkedCounterparts(
     db,
@@ -97,6 +101,7 @@ export async function getActivityItemsInRange(
     transactions,
     invoices,
     preferences,
+    rules,
   );
   return buildActivityItems(transactions, invoices, trades, accounts, matches);
 }
@@ -105,6 +110,7 @@ export async function linkInvoiceToTransaction(
   db: D1Database,
   invoiceId: string,
   transactionId: string,
+  summaryPrefix?: string,
 ) {
   const [invoice, transaction] = await Promise.all([
     findMappingInvoice(db, invoiceId),
@@ -122,17 +128,34 @@ export async function linkInvoiceToTransaction(
   if (!isManualInvoiceMatchCandidate(transaction, invoice))
     throw new MappingDateMismatchError();
 
+  let rule;
+  if (summaryPrefix !== undefined) {
+    const prefix = summaryPrefix.trim();
+    const sellerName = invoice.sellerName?.trim();
+    if (
+      !sellerName ||
+      !prefix ||
+      !invoiceRuleSummary(invoice, transaction).startsWith(prefix)
+    )
+      throw new InvalidMappingRuleError();
+    rule = { sellerName, summaryPrefix: prefix };
+  }
+
   const linkedInvoiceId = await findLinkedInvoiceId(db, transactionId);
   if (linkedInvoiceId && linkedInvoiceId !== invoiceId)
     throw new MappingTransactionUnavailableError();
 
   const now = new Date().toISOString();
-  await upsertInvoiceTransactionPreference(db, {
-    invoiceId,
-    transactionId,
-    decision: "linked",
-    now,
-  });
+  await upsertInvoiceTransactionPreference(
+    db,
+    {
+      invoiceId,
+      transactionId,
+      decision: "linked",
+      now,
+    },
+    rule,
+  );
   return {
     invoiceId,
     transactionId,

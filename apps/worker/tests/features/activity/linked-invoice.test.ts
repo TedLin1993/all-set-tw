@@ -1,6 +1,7 @@
 import { activityDateKey } from "@taiwan-fin-hub/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
+import { activityRoutes } from "../../../src/features/activity/route";
 import {
   linkInvoiceToTransaction,
   MappingDateMismatchError,
@@ -79,6 +80,77 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
 
   afterAll(async () => {
     await harness?.mf.dispose();
+  });
+
+  it("儲存規則後其他日期只計刷卡實付，移除規則保留手動配對", async () => {
+    const stamp = "2026-11-03";
+    await db
+      .prepare(
+        "INSERT INTO bank_accounts (id, connector_id, source_id, account_type, currency, created_at, updated_at) VALUES ('card', 'esun', 'card', 'credit', 'TWD', ?, ?)",
+      )
+      .bind(stamp, stamp)
+      .run();
+    for (const day of ["2026-11-01", "2026-11-02"]) {
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO invoices (id, connector_id, source_id, invoice_date, seller_name, amount, created_at, updated_at) VALUES (?, 'einvoice', ?, ?, '虛構服務商', 30, ?, ?)",
+          )
+          .bind(day, day, day, stamp, stamp),
+        db
+          .prepare(
+            "INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date, amount, currency, description, created_at, updated_at) VALUES (?, 'esun', 'card', ?, ?, -200, 'TWD', ?, ?, ?)",
+          )
+          .bind(day, day, day, `測試平台－${day}`, stamp, stamp),
+      ]);
+    }
+    const request = (path: string, init?: RequestInit) =>
+      activityRoutes.request(`/activity/${path}`, init, { DB: db });
+    const save = (summaryPrefix: string) =>
+      request("invoice-mappings/2026-11-01", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ transactionId: "2026-11-01", summaryPrefix }),
+      });
+    const expense = async () =>
+      (await getMonthlyCashFlow(db, "2026-11")).expense;
+    expect((await save("無關摘要")).status).toBe(400);
+    expect(await expense()).toBe(460);
+    expect((await save("測試平台－")).status).toBe(200);
+    expect((await save("測試平台－")).status).toBe(200);
+    const rules = (await (await request("invoice-matching-rules")).json()) as {
+      id: string;
+    }[];
+    expect(rules).toHaveLength(1);
+    expect(await expense()).toBe(400);
+    expect(
+      (await searchActivity(db, { q: "虛構服務商" })).items.map(
+        (item) => item.source,
+      ),
+    ).toEqual(["card", "card"]);
+    expect(
+      (
+        await request(`invoice-matching-rules/${rules[0]!.id}`, {
+          method: "DELETE",
+        })
+      ).status,
+    ).toBe(200);
+    expect(await expense()).toBe(430);
+  });
+
+  it("扣款月份的配對決定包含較早發票的手動配對，避免交易被再配給其他發票", async () => {
+    const response = await activityRoutes.request(
+      "/activity/invoice-mappings?month=2026-10",
+      undefined,
+      { DB: db },
+    );
+    expect(await response.json()).toContainEqual(
+      expect.objectContaining({
+        invoiceId: "invoice-1",
+        transactionId: "delayed-debit",
+        decision: "linked",
+      }),
+    );
   });
 
   it("月收支只在扣款月份計入一次", async () => {
