@@ -80,6 +80,9 @@ const MASKED_ACCOUNT_PATTERN =
  * their signed entries commonly represent card payments or refunds rather than
  * account-to-account transfers.
  *
+ * No stage pairs two transactions when either description's masked account
+ * points to an account other than the counterpart.
+ *
  * Exact-amount pairs are matched first. Remaining TWD transactions can still
  * pair when the outgoing leg exceeds the incoming leg by a transfer fee
  * (either when one side carries the counterparty's masked last-4 digits or when
@@ -363,6 +366,7 @@ function storedFinancialDay(value?: string | null) {
 /**
  * 同額候選先依摘要遮罩帳號證據與時間差貪婪配對，再以增廣路徑補足最大配對數，
  * 避免同日同額多筆時由 id 順序決定、讓換匯扣款搶走真正互轉的那筆。
+ * 任一邊摘要的遮罩帳號指向對方以外的帳戶時，代表錢轉往別處，不列為候選。
  */
 function pairCrossAccountCandidates(
   positive: TransferMatchTransaction[],
@@ -373,7 +377,7 @@ function pairCrossAccountCandidates(
   const edges = orderedPositive
     .flatMap((pos, positiveIndex) =>
       orderedNegative.flatMap((neg, negativeIndex) =>
-        pos.accountId === neg.accountId
+        pos.accountId === neg.accountId || hasCounterpartyConflict(pos, neg)
           ? []
           : [
               {
@@ -554,12 +558,11 @@ function hasCounterpartyConflict(
   );
 }
 
-/** 0：雙邊摘要都指向對方；1：一邊指向；2：無遮罩帳號證據；3：任一邊指向別的帳戶。 */
+/** 0：雙邊摘要都指向對方；1：一邊指向；2：無遮罩帳號證據。衝突組合由呼叫端先排除。 */
 function exactPairEvidenceRank(
   positive: TransferMatchTransaction,
   negative: TransferMatchTransaction,
 ) {
-  if (hasCounterpartyConflict(positive, negative)) return 3;
   return (
     2 -
     [

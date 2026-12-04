@@ -450,6 +450,27 @@ describe("自動互轉配對（隔離 D1）", () => {
           "TWD",
           "跨行轉入 ****4444",
         ],
+        // 防誤配：同額但兩邊摘要的遮罩帳號都不是對方帳戶（轉給他人、從未串接帳戶轉入）
+        [
+          "conflict-exact-out",
+          "sinopac",
+          "account-a",
+          "2026-10-30",
+          "2026-10-30T13:46:00+08:00",
+          -10_000,
+          "TWD",
+          "手機轉帳 · ****1212",
+        ],
+        [
+          "conflict-exact-in",
+          "taishin",
+          "account-b",
+          "2026-10-30",
+          "2026-10-30T14:40:00+08:00",
+          10_000,
+          "TWD",
+          "CD轉入 · ATM ****3434",
+        ],
         // 防誤配：獨立列帳的匯費不與小額轉入配對
         [
           "remit-fee-only",
@@ -861,11 +882,13 @@ describe("自動互轉配對（隔離 D1）", () => {
       );
   });
 
-  it("遮罩帳號指向別的帳戶或為獨立匯費時，不以手續費差額配對", async () => {
+  it("遮罩帳號指向別的帳戶時即使同額也不配對，獨立匯費不以手續費差額配對", async () => {
     const byId = await loadById();
     for (const id of [
       "conflict-out",
       "conflict-in",
+      "conflict-exact-out",
+      "conflict-exact-in",
       "remit-fee-only",
       "small-in",
     ])
