@@ -256,10 +256,11 @@ export async function searchActivities(
  * 近期要付的款項：需要處理的提醒在前，扣款帳戶餘額足夠、預計自動扣款的款項
  * 以 `covered` 排在最後。已繳清的帳單不是即將要付的款項，不列入。
  * `balanceCheck` 與資料來源 ID 讓 AI 助理分辨「未設定扣款帳戶」與「餘額過舊未比對」，
- * 並可同步對應來源後重查。
+ * 並可同步對應來源後重查。找不到繳款期限的信用卡另列在 `missingDueDate`，
+ * 避免 `payments` 為空時被解讀成沒有款項。
  */
 export async function getUpcomingPayments(db: D1Database) {
-  const { reminders, covered } = await loadPaymentReminders(db);
+  const { reminders, covered, missingDueDate } = await loadPaymentReminders(db);
   const toPayment = (
     reminder: PaymentReminder,
     state: PaymentReminder["state"] | "covered",
@@ -289,6 +290,13 @@ export async function getUpcomingPayments(db: D1Database) {
       ...reminders.map((reminder) => toPayment(reminder, reminder.state)),
       ...covered.map((reminder) => toPayment(reminder, "covered")),
     ],
+    missingDueDate: missingDueDate.map((card) => ({
+      name: card.name,
+      connectorId: card.connectorId,
+      currency: card.currency,
+      asOf: card.asOfAt ?? null,
+      stale: card.stale,
+    })),
   };
 }
 

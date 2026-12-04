@@ -69,11 +69,26 @@ export interface PaymentReminder {
   shortfall?: number;
 }
 
+/** 可能有欠款，但帳戶與近期帳單都沒有繳款期限的信用卡，通常是帳單資料缺漏。 */
+export interface MissingDueDateCard {
+  accountId: string;
+  connectorId: string;
+  name: string;
+  currency: string;
+  asOfAt?: string;
+  stale: boolean;
+}
+
 export interface PaymentReminderSummary {
   /** 需要顯示的提醒，依緊急程度排序。 */
   reminders: PaymentReminder[];
   /** 扣款帳戶可用餘額足夠而隱藏的提醒。 */
   covered: PaymentReminder[];
+  /**
+   * 無法判斷繳款期限的信用卡。不屬於提醒，網頁與推播不顯示，
+   * 只讓 AI 助理避免把沒有提醒解讀成沒有款項。
+   */
+  missingDueDate: MissingDueDateCard[];
 }
 
 export function taipeiDateKey(now: Date) {
@@ -110,12 +125,13 @@ function loanLabel(account: BankAccountRow) {
   return "貸款";
 }
 
+/** 欠款不是 0 或未知，卻找不到繳款期限時回傳 `missing_due_date`。 */
 function cardReminder(
   account: BankAccountRow,
   bills: CreditCardBillRow[],
   today: string,
   now: Date,
-): PaymentReminder | null {
+): PaymentReminder | "missing_due_date" | null {
   // 正餘額是溢繳、0 是沒有欠款；兩者都無需繳款。
   if (account.balance != null && account.balance >= 0) return null;
   const accountBills = bills
@@ -123,7 +139,7 @@ function cardReminder(
     .sort((a, b) => b.billingPeriod.localeCompare(a.billingPeriod));
   const dueDate =
     dateKey(account.paymentDueDate) ?? dateKey(accountBills[0]?.paymentDueDate);
-  if (!dueDate) return null;
+  if (!dueDate) return "missing_due_date";
   // 只採用同一個繳款期限的帳單狀態，避免拿上一期「已繳」蓋掉本期。
   const bill = accountBills.find(
     (item) => dateKey(item.paymentDueDate) === dueDate,
@@ -303,6 +319,7 @@ function applyPaymentAccounts(
 /**
  * 依帳戶快照與帳單整理近期應繳款。缺少繳款狀態時不視為已繳，
  * 也不直接判定為待繳或逾期。設定扣款帳戶時再依可用餘額隱藏或升級提醒。
+ * 找不到繳款期限的信用卡另外列在 `missingDueDate`，不產生提醒。
  * `ratesToTwd` 為各幣別對台幣匯率，用於外幣款項由台幣帳戶扣繳時的換算。
  */
 export function collectPaymentReminders(
@@ -313,6 +330,7 @@ export function collectPaymentReminders(
 ): PaymentReminderSummary {
   const today = taipeiDateKey(now);
   const reminders: PaymentReminder[] = [];
+  const missingDueDate: MissingDueDateCard[] = [];
   for (const account of accounts) {
     const reminder =
       account.accountType === "credit"
@@ -320,7 +338,16 @@ export function collectPaymentReminders(
         : account.accountType === "loan"
           ? loanReminder(account, today, now)
           : null;
-    if (reminder) reminders.push(reminder);
+    if (reminder === "missing_due_date") {
+      missingDueDate.push({
+        accountId: account.id,
+        connectorId: account.connectorId,
+        name: `${account.institutionName ?? ""}信用卡`,
+        currency: account.currency,
+        asOfAt: account.asOfAt ?? undefined,
+        stale: isStale(account.asOfAt, now),
+      });
+    } else if (reminder) reminders.push(reminder);
   }
   const summary = applyPaymentAccounts(reminders, accounts, now, ratesToTwd);
   const byPriority = (a: PaymentReminder, b: PaymentReminder) =>
@@ -329,6 +356,7 @@ export function collectPaymentReminders(
   return {
     reminders: summary.reminders.sort(byPriority),
     covered: summary.covered.sort(byPriority),
+    missingDueDate,
   };
 }
 

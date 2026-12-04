@@ -51,7 +51,7 @@ const ENDPOINT_NOTES: Record<string, string> = {
   "POST /exchange-rates/refresh": "立即更新匯率。",
   "GET /manual-assets": "手動記錄的其他資產。",
   "POST /manual-assets":
-    "新增手動資產。body：name、category、note?、currency（TWD、USD、JPY、EUR，預設 TWD）、value、date（YYYY-MM-DD）。",
+    "新增手動資產。body：name、category（請使用 real_estate 不動產、insurance 保險、vehicle 交通工具、other 其他，網頁版依此顯示類別名稱）、note?、currency（TWD、USD、JPY、EUR，預設 TWD）、value、date（YYYY-MM-DD）。",
   "PUT /manual-assets/:id":
     "修改手動資產。body 為 POST 欄位的任意子集；value 與 date 須同時提供，note 可為 null。",
   "DELETE /manual-assets/:id": "刪除手動資產。",
