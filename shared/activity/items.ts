@@ -33,7 +33,6 @@ export interface ActivityTransaction extends MatchingTransaction {
   };
 }
 export interface ActivityInvoice extends MatchingInvoice {
-  sellerName?: string | null;
   invoiceNumber?: string | null;
   /** 只在發票未配對交易時生效；配對後以交易的計算偏好為準。 */
   excludedFromCalculation?: boolean;

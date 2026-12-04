@@ -188,7 +188,8 @@ export async function readAiClassificationWatermark(db: D1Database) {
       `SELECT
          COALESCE((SELECT MAX(updated_at) FROM bank_transactions), '') || '|' ||
          COALESCE((SELECT MAX(updated_at) FROM invoices), '') || '|' ||
-         COALESCE((SELECT MAX(updated_at) FROM invoice_transaction_preferences), '')
+         COALESCE((SELECT MAX(updated_at) FROM invoice_transaction_preferences), '') || '|' ||
+         (SELECT COUNT(*) FROM invoice_matching_rules)
          AS watermark`,
     )
     .first<{ watermark: string }>();

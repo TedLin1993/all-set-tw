@@ -17,7 +17,10 @@ import { listInvoiceItems } from "../invoices/repository";
 import { getInvoicesRange } from "../invoices/service";
 import { getInvestmentTransactionsRange } from "../investments/service";
 import { encodePageCursor } from "../../platform/http";
-import { listInvoiceTransactionPreferences } from "./repository";
+import {
+  listInvoiceMatchingRules,
+  listInvoiceTransactionPreferences,
+} from "./repository";
 import { loadLinkedCounterparts } from "./service";
 import {
   findActivitySearchDays,
@@ -40,9 +43,10 @@ export async function searchActivity(
   input: ActivitySearchInput,
   cursor?: ActivityOrderKey,
 ) {
-  const [accountRows, preferences] = await Promise.all([
+  const [accountRows, preferences, rules] = await Promise.all([
     listBankAccounts(db),
     listInvoiceTransactionPreferences(db),
+    listInvoiceMatchingRules(db),
   ]);
   const accounts = accountRows.map(normalizeBankAccountDisplay);
   const accountMap = new Map(
@@ -104,6 +108,7 @@ export async function searchActivity(
       transactions,
       batchInvoices,
       preferences,
+      rules,
     );
     const items = buildActivityItems(
       transactions,

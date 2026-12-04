@@ -1,6 +1,7 @@
 import type { BankData, BankTransactionRow } from "@/data/bank/types";
 import type {
   InvoiceSummaryRow,
+  InvoiceMatchingRule,
   InvoiceTransactionPreference,
 } from "@/data/invoices/types";
 import { transactionValueTwd } from "@/shared/format/financial";
@@ -24,6 +25,7 @@ export function calculateMonthlyActivityTotals(
   mappings: InvoiceTransactionPreference[],
   rates: Record<string, number>,
   linkedTransactions: BankTransactionRow[] = [],
+  rules: InvoiceMatchingRule[] = [],
 ): MonthlyActivityTotals {
   const accounts = new Map(
     bank.accounts.map((account) => [account.id, account]),
@@ -41,6 +43,7 @@ export function calculateMonthlyActivityTotals(
     [...transactions, ...linkedTransactions.map(withAccountType)],
     invoices,
     mappings,
+    rules,
   );
 
   const totals = transactions.reduce(

@@ -8,7 +8,10 @@ import { sanitizeDatabaseError } from "../../db/errors";
 import { getBankRange } from "../bank/service";
 import { getInvoicesRange } from "../invoices/service";
 import { listInvoiceItems } from "../invoices/repository";
-import { listInvoiceTransactionPreferences } from "../activity/repository";
+import {
+  listInvoiceMatchingRules,
+  listInvoiceTransactionPreferences,
+} from "../activity/repository";
 import { getClassificationCategories, isAiClassifiable } from "./service";
 import {
   AI_CLASSIFICATION_MODEL,
@@ -280,18 +283,21 @@ async function classifyMonth(
   if (candidates.length === 0) return result;
 
   const candidateIds = candidates.map((transaction) => transaction.id);
-  const [invoices, preferences, stored, createdSince] = await Promise.all([
-    getInvoicesRange(env.DB, range),
-    listInvoiceTransactionPreferences(env.DB, range),
-    listAiClassifications(env.DB, candidateIds),
-    newSince
-      ? listBankTransactionIdsCreatedSince(env.DB, candidateIds, newSince)
-      : Promise.resolve(null),
-  ]);
+  const [invoices, preferences, rules, stored, createdSince] =
+    await Promise.all([
+      getInvoicesRange(env.DB, range),
+      listInvoiceTransactionPreferences(env.DB, range),
+      listInvoiceMatchingRules(env.DB),
+      listAiClassifications(env.DB, candidateIds),
+      newSince
+        ? listBankTransactionIdsCreatedSince(env.DB, candidateIds, newSince)
+        : Promise.resolve(null),
+    ]);
   const matches = matchInvoicesToTransactions(
     transactions,
     invoices,
     preferences,
+    rules,
   );
   const items = await listInvoiceItems(
     env.DB,

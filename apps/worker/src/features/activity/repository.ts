@@ -2,6 +2,7 @@ import {
   createDrizzle,
   bankAccounts,
   bankTransactions,
+  invoiceMatchingRules,
   invoiceTransactionPreferences,
   invoices,
 } from "../../db";
@@ -19,7 +20,10 @@ import {
   sql,
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
-import { MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS } from "@taiwan-fin-hub/shared";
+import {
+  MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
+  type InvoiceMatchingRule,
+} from "@taiwan-fin-hub/shared";
 import { invoiceDayInRange } from "../invoices/repository";
 import type { MonthDateRange } from "../../platform/month-range";
 
@@ -120,6 +124,7 @@ export async function findMappingInvoice(db: D1Database, invoiceId: string) {
         id: invoices.id,
         invoiceDate: invoices.invoiceDate,
         amount: invoices.amount,
+        sellerName: invoices.sellerName,
       })
       .from(invoices)
       .where(eq(invoices.id, invoiceId))
@@ -138,6 +143,8 @@ export async function findMappingTransaction(
         postedDate: bankTx.postedDate,
         authorizedAt: bankTx.authorizedAt,
         amount: bankTx.amount,
+        description: bankTx.description,
+        counterparty: bankTx.counterparty,
         currency: bankTx.currency,
         accountType: account.accountType,
       })
@@ -180,8 +187,10 @@ export async function upsertInvoiceTransactionPreference(
     decision: "linked" | "separate";
     now: string;
   },
+  rule?: Omit<InvoiceMatchingRule, "id">,
 ) {
-  await createDrizzle(db)
+  const drizzle = createDrizzle(db);
+  const preference = drizzle
     .insert(invoiceTransactionPreferences)
     .values({
       invoiceId: input.invoiceId,
@@ -197,6 +206,39 @@ export async function upsertInvoiceTransactionPreference(
         decision: input.decision,
         updatedAt: input.now,
       },
-    })
+    });
+  if (rule) {
+    await drizzle.batch([
+      preference,
+      drizzle
+        .insert(invoiceMatchingRules)
+        .values({ id: crypto.randomUUID(), ...rule })
+        .onConflictDoNothing({
+          target: [
+            invoiceMatchingRules.sellerName,
+            invoiceMatchingRules.summaryPrefix,
+          ],
+        }),
+    ]);
+  } else {
+    await preference.run();
+  }
+}
+
+export function listInvoiceMatchingRules(db: D1Database) {
+  return createDrizzle(db)
+    .select()
+    .from(invoiceMatchingRules)
+    .orderBy(
+      invoiceMatchingRules.sellerName,
+      invoiceMatchingRules.summaryPrefix,
+    )
+    .all();
+}
+
+export function deleteInvoiceMatchingRule(db: D1Database, id: string) {
+  return createDrizzle(db)
+    .delete(invoiceMatchingRules)
+    .where(eq(invoiceMatchingRules.id, id))
     .run();
 }

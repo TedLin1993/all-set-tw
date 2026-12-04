@@ -347,6 +347,15 @@
         "updated_at": "明細最後更新的時間。"
       }
     },
+    "invoice_matching_rules": {
+      "description": "使用者在手動配對時建立的部分金額發票配對規則。",
+      "notes": "同一賣方與刷卡摘要前綴的組合只儲存一次。",
+      "columns": {
+        "id": "規則識別碼。",
+        "seller_name": "須完全相符的發票賣方名稱。",
+        "summary_prefix": "刷卡摘要的開頭文字。"
+      }
+    },
     "invoice_transaction_preferences": {
       "description": "使用者對電子發票與銀行交易是否關聯的決策。",
       "notes": "invoice_id 與非 NULL 的 transaction_id 分別以 FK 參照 invoices、bank_transactions，採 NO ACTION 保留使用者決策；linked 必須指定交易，separate 可為 NULL。",

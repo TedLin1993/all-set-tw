@@ -19,6 +19,7 @@ export * from "./payment-reminders";
 export {
   deduplicateBankTransactions,
   matchInvoicesToTransactions,
+  invoiceRuleSummary,
   invoiceTransactionCandidates,
   invoiceTransactionDayGap,
   isManualInvoiceMatchCandidate,
@@ -26,5 +27,6 @@ export {
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   TRADE_SETTLEMENT_MAX_DAYS,
   type InvoiceTransactionMatches,
+  type InvoiceMatchingRule,
   type InvoiceTransactionPreference,
 } from "./activity/matching";

@@ -5,11 +5,21 @@ import { queryKeys } from "@/shared/api/query-keys";
 import type { MonthRange } from "@/shared/date-range";
 import type {
   InvoiceRow,
+  InvoiceMatchingRule,
   InvoiceSummaryRow,
   InvoiceTransactionPreference,
 } from "./types";
 
 type ApiProvider = () => ApiClient;
+
+export const invoiceMatchingRulesQuery = (getApi: ApiProvider) =>
+  queryOptions({
+    queryKey: queryKeys.invoiceMatchingRules,
+    queryFn: () =>
+      getApi().get<InvoiceMatchingRule[]>(
+        "/api/activity/invoice-matching-rules",
+      ),
+  });
 
 export const invoicesRangeQuery = (getApi: ApiProvider, range: MonthRange) =>
   queryOptions({

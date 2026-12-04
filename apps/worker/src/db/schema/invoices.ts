@@ -15,6 +15,16 @@ import {
 
 // SQL migrations remain authoritative for schema shape and constraints.
 
+export const invoiceMatchingRules = sqliteTable(
+  "invoice_matching_rules",
+  {
+    id: text("id").primaryKey().notNull(),
+    sellerName: text("seller_name").notNull(),
+    summaryPrefix: text("summary_prefix").notNull(),
+  },
+  (table) => [unique().on(table.sellerName, table.summaryPrefix)],
+);
+
 export const invoices = sqliteTable(
   "invoices",
   {

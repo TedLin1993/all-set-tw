@@ -39,6 +39,63 @@ const invoice: ActivityInvoice = {
 };
 
 describe("發票手動配對", () => {
+  it("部分金額的規則須雙向唯一，尊重同額配對與手動保持分開", () => {
+    const card = {
+      ...expense("card", "2026-09-17", -800),
+      accountType: "credit",
+      description: "範例平台－商店",
+    };
+    const rule = {
+      id: "rule",
+      sellerName: invoice.sellerName!,
+      summaryPrefix: "範例平台",
+    };
+    const rules = [rule, { ...rule, id: "overlap", summaryPrefix: "範例" }];
+    const match = (
+      transactions: ActivityTransaction[],
+      invoices = [invoice],
+    ) => [
+      ...matchInvoicesToTransactions(
+        transactions,
+        invoices,
+        [],
+        rules,
+      ).invoiceToTransactionId.entries(),
+    ];
+
+    expect(match([card])).toEqual([[invoice.id, card.id]]);
+    expect(match([card, { ...card, id: "another" }])).toEqual([]);
+    expect(match([card], [invoice, { ...invoice, id: "another" }])).toEqual([]);
+    expect(
+      match([card], [invoice, { ...invoice, id: "exact", amount: 800 }]),
+    ).toEqual([["exact", card.id]]);
+    for (const other of [
+      { ...card, amount: 800 },
+      { ...card, amount: -450 },
+      { ...card, accountType: "deposit" },
+      { ...card, currency: "USD" },
+      { ...card, postedDate: "2026-09-18" },
+      { ...card, description: "商店範例平台" },
+    ])
+      expect(match([other])).toEqual([]);
+    expect(match([card], [{ ...invoice, sellerName: "其他賣方" }])).toEqual([]);
+    expect(
+      matchInvoicesToTransactions(
+        [card],
+        [invoice],
+        [
+          {
+            invoiceId: invoice.id,
+            transactionId: null,
+            decision: "separate",
+            updatedAt: "2026-09-18",
+          },
+        ],
+        rules,
+      ).invoiceToTransactionId.size,
+    ).toBe(0);
+  });
+
   it("同日支出不限金額；發票日前 14 天到後 45 天的跨日支出須同額且未配對，依日期差排序", () => {
     const candidates = invoiceTransactionCandidates(
       [

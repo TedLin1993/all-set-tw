@@ -20,7 +20,10 @@ import {
   normalizeBankTransactionDisplay,
 } from "../../bank/display";
 import { getInvoicesRange } from "../../invoices/service";
-import { listInvoiceTransactionPreferences } from "../../activity/repository";
+import {
+  listInvoiceMatchingRules,
+  listInvoiceTransactionPreferences,
+} from "../../activity/repository";
 import {
   listActivityReportRuns,
   listActivityChanges,
@@ -68,7 +71,10 @@ export async function materializeActivityReport(
       .map(normalizeBankAccountDisplay)
       .map((a) => [String(a.id), { ...a, id: String(a.id) }]),
   );
-  const preferences = await listInvoiceTransactionPreferences(db);
+  const [preferences, rules] = await Promise.all([
+    listInvoiceTransactionPreferences(db),
+    listInvoiceMatchingRules(db),
+  ]);
   for (const run of runs.filter((r) => !r.materialized)) {
     const changes = changesByRun.get(run.id)!;
     const bankSnapshots = changes
@@ -119,6 +125,7 @@ export async function materializeActivityReport(
       transactions,
       [...invoices.values()],
       preferences,
+      rules,
     );
     const activities = buildActivityItems(
       transactions,

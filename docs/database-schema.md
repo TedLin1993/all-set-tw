@@ -8,10 +8,10 @@
 
 ## 目錄
 
-- Tables：35
+- Tables：36
 - Explicit indexes：48
 - Other objects：0
-- Migrations：79
+- Migrations：80
 
 ## Tables
 
@@ -35,6 +35,7 @@
 | [`investment_positions`](#investment_positions) | 投資帳戶在特定日期的持倉、成本、損益與資產市值快照。 | 19 | 0 | 5 |
 | [`investment_transactions`](#investment_transactions) | 投資帳戶的買賣、配息或其他證券交易明細。 | 23 | 0 | 3 |
 | [`invoice_line_items`](#invoice_line_items) | 電子發票底下的商品或服務明細。 | 13 | 1 | 2 |
+| [`invoice_matching_rules`](#invoice_matching_rules) | 使用者在手動配對時建立的部分金額發票配對規則。 | 3 | 0 | 0 |
 | [`invoice_transaction_preferences`](#invoice_transaction_preferences) | 使用者對電子發票與銀行交易是否關聯的決策。 | 5 | 2 | 2 |
 | [`invoices`](#invoices) | 電子發票的抬頭與總額主檔。 | 11 | 0 | 2 |
 | [`manual_assets`](#manual_assets) | 使用者手動登錄、無法由銀行或投資連接器同步的資產。 | 6 | 0 | 0 |
@@ -1061,6 +1062,38 @@ CREATE TABLE "invoice_line_items" (
 )
 ```
 
+### `invoice_matching_rules`
+
+> 用途：使用者在手動配對時建立的部分金額發票配對規則。
+> 注意：同一賣方與刷卡摘要前綴的組合只儲存一次。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `id` | 規則識別碼。 | TEXT | NO | — | 1 | — |
+| 2 | `seller_name` | 須完全相符的發票賣方名稱。 | TEXT | NO | — | — | — |
+| 3 | `summary_prefix` | 刷卡摘要的開頭文字。 | TEXT | NO | — | — | — |
+
+#### Foreign keys
+
+—
+
+#### Indexes
+
+—
+
+#### DDL
+
+```sql
+CREATE TABLE invoice_matching_rules (
+  id TEXT NOT NULL PRIMARY KEY,
+  seller_name TEXT NOT NULL,
+  summary_prefix TEXT NOT NULL,
+  UNIQUE (seller_name, summary_prefix)
+)
+```
+
 ### `invoice_transaction_preferences`
 
 > 用途：使用者對電子發票與銀行交易是否關聯的決策。
@@ -1954,6 +1987,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0079_bank_account_transactions_unavailable.sql`](../apps/worker/migrations/0079_bank_account_transactions_unavailable.sql)
 - [`0080_investment_keyword_etf_boundary.sql`](../apps/worker/migrations/0080_investment_keyword_etf_boundary.sql)
 - [`0081_unify_unbilled_card_posted.sql`](../apps/worker/migrations/0081_unify_unbilled_card_posted.sql)
+- [`0082_invoice_matching_rules.sql`](../apps/worker/migrations/0082_invoice_matching_rules.sql)
 
 ## 程式碼導覽
 
