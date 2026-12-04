@@ -137,6 +137,27 @@ describe("collectPaymentReminders", () => {
     ]);
   });
 
+  it("找不到繳款期限的信用卡不提醒，另列為無法判斷期限，不當成沒有款項", () => {
+    const summary = collectPaymentReminders(
+      [
+        card({ id: "no-bill", balance: null }),
+        card({ id: "debt-stale", asOfAt: "2026-10-17T00:00:00Z" }),
+        card({ id: "no-debt", balance: 0 }),
+        card({ id: "with-bill" }),
+      ],
+      [bill({ accountId: "with-bill" })],
+      now,
+    );
+
+    expect(summary.reminders.map((item) => item.accountId)).toEqual([
+      "with-bill",
+    ]);
+    expect(summary.missingDueDate).toEqual([
+      expect.objectContaining({ accountId: "no-bill", stale: false }),
+      expect.objectContaining({ accountId: "debt-stale", stale: true }),
+    ]);
+  });
+
   it("貸款扣款未完成時即使沒有期限也優先提醒", () => {
     const { reminders } = collectPaymentReminders(
       [
