@@ -2303,7 +2303,8 @@
                             event.currentTarget as HTMLInputElement
                           ).checked
                             ? (
-                                summary.match(/^.+?[-－]/u)?.[0] ?? summary
+                                (summary.match(/^.+?－/u) ??
+                                  summary.match(/^.+?-/u))?.[0] ?? summary
                               ).slice(0, 200)
                             : undefined;
                         }}

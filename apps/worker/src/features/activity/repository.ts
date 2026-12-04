@@ -21,6 +21,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+  MANUAL_INVOICE_MATCH_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   type InvoiceMatchingRule,
 } from "@taiwan-fin-hub/shared";
@@ -71,8 +72,9 @@ export async function listInvoiceTransactionPreferences(
     .where(
       and(
         // A linked transaction is at most MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS
-        // before its invoice date, so a page needs the decisions for invoices
-        // inside its range plus that many days after it.
+        // before and MANUAL_INVOICE_MATCH_MAX_DAYS after its invoice date. A
+        // page needs the decisions for invoices that far around its range, or
+        // a transaction already linked to an earlier invoice is matched again.
         range
           ? inArray(
               invoiceTransactionPreferences.invoiceId,
@@ -81,7 +83,7 @@ export async function listInvoiceTransactionPreferences(
                 .from(invoices)
                 .where(
                   invoiceDayInRange({
-                    from: range.from,
+                    from: shiftDate(range.from, -MANUAL_INVOICE_MATCH_MAX_DAYS),
                     to: shiftDate(
                       range.to,
                       MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,

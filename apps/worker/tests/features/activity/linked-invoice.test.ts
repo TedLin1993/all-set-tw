@@ -138,6 +138,21 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     expect(await expense()).toBe(430);
   });
 
+  it("扣款月份的配對決定包含較早發票的手動配對，避免交易被再配給其他發票", async () => {
+    const response = await activityRoutes.request(
+      "/activity/invoice-mappings?month=2026-10",
+      undefined,
+      { DB: db },
+    );
+    expect(await response.json()).toContainEqual(
+      expect.objectContaining({
+        invoiceId: "invoice-1",
+        transactionId: "delayed-debit",
+        decision: "linked",
+      }),
+    );
+  });
+
   it("月收支只在扣款月份計入一次", async () => {
     expect((await getMonthlyCashFlow(db, "2026-08")).expense).toBe(0);
     expect((await getMonthlyCashFlow(db, "2026-10")).expense).toBe(980);
