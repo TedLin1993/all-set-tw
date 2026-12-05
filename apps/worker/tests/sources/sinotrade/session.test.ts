@@ -5,6 +5,7 @@ import {
   parseSinotradeAccounts,
   parseSavingsAccountIdentities,
   describeSinotradeSession,
+  restorableSinotradeLoginState,
   restorableSinotradeState,
   selectSinotradeStorage,
 } from "../../../src/sources/sinotrade/session-protocol";
@@ -185,6 +186,19 @@ describe("證券官方網頁認證邊界", () => {
       localStorage: certificate,
       capturedAt: newweb.capturedAt,
     });
+    // 開始連線一律送出帳密：已登入的平台同樣不還原可能已過期的 token。
+    expect(
+      restorableSinotradeLoginState(
+        {
+          newweb: {
+            ...newweb,
+            cookies,
+            localStorage: { ...newweb.localStorage, acnts: "[]" },
+          },
+        },
+        "newweb",
+      ),
+    ).toEqual({ ...newweb, cookies, localStorage: certificate });
     expect(
       restorableSinotradeState(
         { newweb: { ...newweb, localStorage: {} } },
