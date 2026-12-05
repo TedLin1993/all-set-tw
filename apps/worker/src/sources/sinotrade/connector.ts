@@ -482,9 +482,6 @@ const UNATTENDED_STEP_DETAILS = {
   terms: "官方要求同意憑證作業條款",
 } as const;
 
-/** 同步中自動登入的時機：查詢前確認登入（`check`），或確認通過後的查詢途中（`query`）。 */
-type SinotradeReloginStage = "check" | "query";
-
 /**
  * 同步中的無人值守登入：只送出已儲存的帳密一次，並載入已儲存的憑證（與連線表單自動接續的
  * 範圍相同）。生日、OTP、條款或被官方拒絕都是使用者的決定，一律停止，不寄送、不勾選、不重試。
@@ -493,7 +490,6 @@ export async function signInSinotradeUnattended(
   browser: Browser,
   platform: SinotradePlatform,
   config: SinotradeConfig,
-  stage: SinotradeReloginStage = "check",
 ) {
   const startedAt = Date.now();
   let phase: "credentials" | "confirm_certificate" = "credentials";
@@ -518,12 +514,11 @@ export async function signInSinotradeUnattended(
     // 不得當成自動登入未完成而把平台標成未連線。
     if (isSinotradePageUnavailable(challenge))
       throw new PageUnresponsiveError();
-    // 只記平台、時機、停下的步驟與耗時；不記帳號、頁面文字或官方訊息。
+    // 只記平台、停下的步驟與耗時；不記帳號、頁面文字或官方訊息。
     console.log(
       JSON.stringify({
         event: "sinotrade_session_relogin",
         platform,
-        stage,
         step: challenge.step,
         durationMs: Date.now() - startedAt,
       }),
@@ -533,7 +528,6 @@ export async function signInSinotradeUnattended(
       JSON.stringify({
         event: "sinotrade_session_relogin_failed",
         platform,
-        stage,
         phase,
         errorName: error instanceof Error ? error.name : "UNKNOWN_ERROR",
         durationMs: Date.now() - startedAt,
@@ -556,7 +550,6 @@ async function reloginSinotradePlatform(
   page: Page,
   platform: SinotradePlatform,
   config: SinotradeConfig,
-  stage: SinotradeReloginStage,
 ) {
   const browser = page.browser();
   acknowledgeOfficialDialogs(browser);
@@ -573,49 +566,19 @@ async function reloginSinotradePlatform(
     waitUntil: "domcontentloaded",
     timeout: NAVIGATION_TIMEOUT_MS,
   });
-  await signInSinotradeUnattended(browser, platform, config, stage);
+  await signInSinotradeUnattended(browser, platform, config);
 }
 
 /**
- * 官方明確回應未登入時，在同一個 Browser 以已儲存的帳密與憑證重新登入再重試；其他錯誤
- * （403、5xx、格式不符）不重送帳密。查詢前的確認（`check`）與之後的查詢（`query`）都適用：
- * 官方的登入約 24 小時失效，確認通過後幾秒的查詢仍可能收到 401。同一次同步每個平台最多
- * 重新登入一次，已重新登入過的平台再回應未登入就照原錯誤停止，不送第二次帳密。
- *
- * 只有重新登入後的確認仍回應未登入，才視為登入沒有生效（`not_authenticated`，之後的同步
- * 等使用者重新連線）；確認通過後重試的查詢再回應未登入，照原錯誤停止，不把平台存成未連線。
+ * 同步剛以已儲存的帳密登入後確認登入生效。官方仍回應未登入，代表登入沒有生效
+ * （`not_authenticated`，之後的同步等使用者重新連線）；其他錯誤照原錯誤停止。
  */
-async function withSessionRelogin<T>(
-  page: Page,
+async function confirmSignedIn<T>(
   platform: SinotradePlatform,
-  session: {
-    config: SinotradeConfig;
-    relogins: Set<SinotradePlatform>;
-    enter: (step: string) => void;
-  },
-  stage: SinotradeReloginStage,
-  run: () => Promise<T>,
-  /**
-   * 重新登入後確認登入生效，並恢復重試 `run` 需要的狀態，例如換用新 token 或回到總覽頁。
-   * 省略時以重試的 `run` 本身作為確認。
-   */
-  restore?: () => Promise<unknown>,
+  verify: () => Promise<T>,
 ): Promise<T> {
   try {
-    return await run();
-  } catch (error) {
-    if (
-      !isSinotradeAuthenticationRequiredError(error) ||
-      session.relogins.has(platform)
-    )
-      throw error;
-  }
-  session.relogins.add(platform);
-  session.enter(`${platform}_relogin:${stage}`);
-  await reloginSinotradePlatform(page, platform, session.config, stage);
-  try {
-    if (!restore) return await run();
-    await restore();
+    return await verify();
   } catch (error) {
     if (!isSinotradeAuthenticationRequiredError(error)) throw error;
     throw new SinotradeUnattendedLoginError(
@@ -624,7 +587,6 @@ async function withSessionRelogin<T>(
       "登入後官方仍回應未登入",
     );
   }
-  return run();
 }
 
 export async function readSinotradeSavingsOverview(page: Page) {
@@ -1033,7 +995,6 @@ export async function fetchSinotradeSnapshot(
   const progress = {
     step: "launch",
     stepStartedAt: startedAt,
-    relogins: new Set<SinotradePlatform>(),
     enter(step: string) {
       this.step = step;
       this.stepStartedAt = Date.now();
@@ -1063,7 +1024,6 @@ export async function fetchSinotradeSnapshot(
         step: progress.step,
         stepDurationMs: Date.now() - progress.stepStartedAt,
         durationMs: Date.now() - startedAt,
-        relogins: [...progress.relogins],
         errorName: error instanceof Error ? error.name : "UNKNOWN_ERROR",
       }),
     );
@@ -1115,18 +1075,10 @@ export class SinotradeBrowserClosedError extends Error {
 async function collectSnapshot(
   browser: Browser,
   config: SinotradeConfig,
-  progress: {
-    relogins: Set<SinotradePlatform>;
-    enter: (step: string) => void;
-  },
+  progress: { enter: (step: string) => void },
 ) {
-  // 兩個平台都先確認官方仍認得保存的登入，失效就重新登入，之後才查詢。
-  // 每個平台在這次同步最多重新登入一次。
-  const session = {
-    config,
-    relogins: progress.relogins,
-    enter: (step: string) => progress.enter(step),
-  };
+  // 官方登入約 24 小時失效，每天同一時間的排程常遇到保存的登入在確認與查詢之間的幾秒到期。
+  // 因此每次同步都先以已儲存的帳密與憑證登入兩個平台，確認生效後才查詢；查詢途中不再送帳密。
   progress.enter("newweb_open");
   const newweb = await browser.newPage();
   await restoreOrigin(
@@ -1134,54 +1086,30 @@ async function collectSnapshot(
     "newweb",
     restorableSinotradeState(config.webState, "newweb"),
   );
+  progress.enter("newweb_login");
+  await reloginSinotradePlatform(newweb, "newweb", config);
   progress.enter("newweb_check");
-  const newwebSession = await withSessionRelogin(
-    newweb,
-    "newweb",
-    session,
-    "check",
-    () => verifyNewwebSession(newweb),
+  const { accounts, token } = await confirmSignedIn("newweb", () =>
+    verifyNewwebSession(newweb),
   );
-  const { accounts } = newwebSession;
-  let { token } = newwebSession;
   progress.enter("savings_open");
   const savings = await browser.newPage();
-  // 剛重新登入時保留新取得的父網域 cookie，不被保存的舊值覆寫。
+  // 保留新理財網剛登入取得的父網域 cookie，不被保存的舊值覆寫。
   await restoreOrigin(
     savings,
     "savings",
     restorableSinotradeState(config.webState, "savings"),
-    session.relogins.has("newweb"),
+    true,
   );
-  const verifySavingsSession = async () => {
+  progress.enter("savings_login");
+  await reloginSinotradePlatform(savings, "savings", config);
+  progress.enter("savings_check");
+  const savingsAccounts = await confirmSignedIn("savings", async () => {
     const identities = await readSinotradeSavingsOverview(savings);
     if (!(await savings.$(SINOTRADE_SAVINGS_LOGOUT_SELECTOR)))
       throw new SinotradeConnectionError();
     return identities;
-  };
-  progress.enter("savings_check");
-  const savingsAccounts = await withSessionRelogin(
-    savings,
-    "savings",
-    session,
-    "check",
-    verifySavingsSession,
-  );
-  // 確認通過後，官方的登入仍可能在查詢途中失效：查詢回應未登入時同樣重新登入再重試。
-  // 新理財網重新登入後換用新的 token；豐存股的查詢需要總覽頁的 CSRF token，先回到總覽頁。
-  const queryNewweb = <T>(query: () => Promise<T>) =>
-    withSessionRelogin(newweb, "newweb", session, "query", query, async () => {
-      ({ token } = await verifyNewwebSession(newweb));
-    });
-  const querySavings = <T>(query: () => Promise<T>) =>
-    withSessionRelogin(
-      savings,
-      "savings",
-      session,
-      "query",
-      query,
-      verifySavingsSession,
-    );
+  });
   const accountHoldings: Array<{
     account: SinotradeAccount;
     holdings: SinotradeHolding[];
@@ -1202,23 +1130,15 @@ async function collectSnapshot(
     )
       throw new Error("兩平台的券商分公司與帳戶無法對應，未更新持倉。");
     progress.enter("query_general");
-    const general = await queryNewweb(() =>
-      queryGeneral(newweb, account, token),
-    );
+    const general = await queryGeneral(newweb, account, token);
     progress.enter("query_savings");
-    const recurring = await querySavings(() =>
-      querySinotradeSavings(savings, account),
-    );
+    const recurring = await querySinotradeSavings(savings, account);
     // 台股以對帳單為準（含賣出與費稅）；豐存美股的買進只在豐存股「成交」頁。
     progress.enter("query_trades");
     const trades =
       account.market === "TW"
-        ? await queryNewweb(() =>
-            queryTaiwanTrades(newweb, account, token, statementRange),
-          )
-        : await querySavings(() =>
-            querySinotradeSavingsTrades(savings, account, savingsDateRange),
-          );
+        ? await queryTaiwanTrades(newweb, account, token, statementRange)
+        : await querySinotradeSavingsTrades(savings, account, savingsDateRange);
     accountHoldings.push({
       account,
       holdings: mergeSinotradeAccountHoldings(general, recurring),
