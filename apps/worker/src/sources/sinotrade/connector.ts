@@ -92,8 +92,23 @@ function savingsPageUrl(page: Page) {
   return url;
 }
 
+// 豐存股維護時所有頁面都轉到這個維護頁。
+const SAVINGS_MAINTENANCE_PATH = /^\/Main\/Maintain\/?$/i;
+
+/** 維護頁屬官方暫停服務，不是登入失效或未知的登入步驟，不得要求使用者重新連線。 */
+function rejectSavingsMaintenance(url: URL) {
+  if (
+    url.origin === SINOTRADE_ORIGINS.savings &&
+    SAVINGS_MAINTENANCE_PATH.test(url.pathname)
+  )
+    throw new SinotradeServiceSuspendedError(
+      "永豐證券豐存股系統維護中，請稍後再試。",
+    );
+}
+
 function requireSavingsPage(page: Page) {
   const url = savingsPageUrl(page);
+  rejectSavingsMaintenance(url);
   if (
     /^\/Login\/?$/i.test(url.pathname) ||
     url.pathname === "/Content/CA/webcaFrm.html"
@@ -161,6 +176,7 @@ async function restoreOrigin(
       waitUntil: "domcontentloaded",
       timeout: NAVIGATION_TIMEOUT_MS,
     });
+  if (platform === "savings") rejectSavingsMaintenance(new URL(page.url()));
 }
 
 async function captureOrigin(
@@ -1095,9 +1111,9 @@ async function collectSnapshot(
   );
   progress.enter("savings_open");
   const savings = await browser.newPage();
-  // 必須還原保存的豐存股 cookie：完全沒有 cookie 時，官方 /Login 不會停在登入頁，讀不到
-  // 任何登入步驟。cookie 仍有效時登入頁可能直接轉到總覽而不送帳密，此時沿用該登入。
-  // 保留新理財網剛登入取得的父網域 cookie，不被保存的舊值覆寫。
+  // 還原保存的豐存股 cookie 與憑證（與既有登入流程相同）；cookie 仍有效時登入頁可能直接
+  // 轉到總覽而不送帳密，此時沿用該登入。保留新理財網剛登入取得的父網域 cookie，不被保存
+  // 的舊值覆寫。
   await restoreOrigin(
     savings,
     "savings",

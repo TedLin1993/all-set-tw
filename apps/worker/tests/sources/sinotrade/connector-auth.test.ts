@@ -212,6 +212,15 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
     await expect(
       readSinotradeSavingsOverview(overviewPage({ responseStatus: 500 })),
     ).rejects.not.toBeInstanceOf(SinotradeAuthenticationRequiredError);
+
+    // 維護時所有頁面都轉到維護頁：屬官方暫停服務，不是未登入。
+    await expect(
+      readSinotradeSavingsOverview(
+        overviewPage({
+          afterGoto: `${SINOTRADE_ORIGINS.savings}/Main/Maintain`,
+        }),
+      ),
+    ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
   });
 
   it("豐存股查詢拒絕錯誤 origin，並傳入固定絕對 Asset URL", async () => {
@@ -307,8 +316,8 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
       return page;
     }
     /** 豐存股分頁：登入與總覽確認通過，庫存查詢在這裡停止，只用來觀察之前的新理財網查詢。 */
-    function savingsPage() {
-      return Object.assign(overviewPage(), {
+    function savingsPage(options?: Parameters<typeof overviewPage>[0]) {
+      return Object.assign(overviewPage(options), {
         browser: () => ({
           userAgent: vi.fn().mockResolvedValue("HeadlessChrome/1"),
           on: vi.fn(),
@@ -411,6 +420,26 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         keep_alive: 60_000,
       });
       expect(browserMocks.close).toHaveBeenCalledOnce();
+    });
+
+    it("豐存股維護時以官方暫停服務回報：不送豐存股帳密，也不標成未連線", async () => {
+      newwebBrowser(
+        [undefined, storedSession, verified],
+        savingsPage({
+          afterGoto: `${SINOTRADE_ORIGINS.savings}/Main/Maintain`,
+        }),
+      );
+      loginMocks.credentials.mockResolvedValue(challenge("ready"));
+      const failure = await fetchSinotradeSnapshot(
+        { fetch: vi.fn() },
+        config,
+      ).catch((error: unknown) => error);
+      expect(failure).toBeInstanceOf(SinotradeServiceSuspendedError);
+      expect(failure).not.toBeInstanceOf(SinotradeConnectionError);
+      expect((failure as Error).message).toContain("豐存股系統維護中");
+      expect(loginMocks.credentials.mock.calls.map((call) => call[1])).toEqual([
+        "newweb",
+      ]);
     });
 
     it("登入後官方仍回應未登入時停止，不再送第二次帳密", async () => {
