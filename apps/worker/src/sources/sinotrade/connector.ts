@@ -21,6 +21,7 @@ import {
   isSinotradeCookie,
   parseSinotradeAccounts,
   parseSavingsAccountIdentities,
+  restorableSinotradeLoginState,
   restorableSinotradeState,
   selectSinotradeStorage,
   SINOTRADE_SAVINGS_LOGOUT_SELECTOR,
@@ -235,7 +236,7 @@ export async function prepareSinotradeLogin(
     await restoreOrigin(
       page,
       platform,
-      restorableSinotradeState(config.webState, platform),
+      restorableSinotradeLoginState(config.webState, platform),
     );
     const challenge = await submitSinotradeCredentials(
       browser,

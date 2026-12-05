@@ -171,6 +171,10 @@ const CERTIFICATE_STORAGE_KEY = /^(?:TWCACertIdxRef|TWCA\d+)$/;
  */
 function withoutExpiredLogin(state: SinotradeOriginState | undefined) {
   if (state?.authenticated !== false) return state;
+  return withoutNewwebLogin(state);
+}
+
+function withoutNewwebLogin(state: SinotradeOriginState): SinotradeOriginState {
   return {
     ...state,
     localStorage: Object.fromEntries(
@@ -206,6 +210,18 @@ export function restorableSinotradeState(
     localStorage: { ...own?.localStorage, ...certificate },
     capturedAt: own?.capturedAt ?? other.capturedAt,
   };
+}
+
+/**
+ * 連線一律送出帳密：比照已標成未登入的平台，只還原憑證與 cookie。保存的新理財網 token
+ * 即使標成已登入也可能已過期（例如同步在保存新登入前就失敗），還原後同樣會打斷填寫。
+ */
+export function restorableSinotradeLoginState(
+  webState: SinotradeConfig["webState"],
+  platform: SinotradePlatform,
+): SinotradeOriginState | undefined {
+  const state = restorableSinotradeState(webState, platform);
+  return state && withoutNewwebLogin(state);
 }
 
 export function isSinotradeCookie(
