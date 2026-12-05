@@ -1094,14 +1094,14 @@ async function collectSnapshot(
   );
   progress.enter("savings_open");
   const savings = await browser.newPage();
-  // 豐存股以 cookie 判斷登入：保存的 cookie 仍有效時登入頁會直接轉到總覽而不送帳密，登入
-  // 期限也不會更新。因此只還原憑證、不還原保存的 cookie；新理財網剛登入取得的父網域
-  // cookie 留在 Browser 中。
-  const savingsState = restorableSinotradeState(config.webState, "savings");
+  // 必須還原保存的豐存股 cookie：完全沒有 cookie 時，官方 /Login 不會停在登入頁，讀不到
+  // 任何登入步驟。cookie 仍有效時登入頁可能直接轉到總覽而不送帳密，此時沿用該登入。
+  // 保留新理財網剛登入取得的父網域 cookie，不被保存的舊值覆寫。
   await restoreOrigin(
     savings,
     "savings",
-    savingsState && { ...savingsState, cookies: [] },
+    restorableSinotradeState(config.webState, "savings"),
+    true,
   );
   progress.enter("savings_login");
   await reloginSinotradePlatform(savings, "savings", config);
