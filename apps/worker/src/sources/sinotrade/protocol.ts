@@ -39,10 +39,10 @@ export class SinotradeProtocolError extends Error {
 
 /** 官方暫停服務時的固定訊息；不帶官方訊息原文。 */
 export class SinotradeServiceSuspendedError extends Error {
-  constructor() {
-    super(
-      "永豐證券官方暫停服務中（例如配合證交所市場實況模擬測試），請稍後再試。",
-    );
+  constructor(
+    message = "永豐證券官方暫停服務中（例如配合證交所市場實況模擬測試），請稍後再試。",
+  ) {
+    super(message);
     this.name = "SinotradeServiceSuspendedError";
   }
 }
