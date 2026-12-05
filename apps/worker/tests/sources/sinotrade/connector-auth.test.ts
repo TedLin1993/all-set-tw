@@ -316,6 +316,7 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         }),
         setUserAgent: vi.fn().mockResolvedValue(undefined),
         setViewport: vi.fn().mockResolvedValue(undefined),
+        setCookie: vi.fn().mockResolvedValue(undefined),
         evaluateOnNewDocument: vi.fn().mockResolvedValue({ identifier: "1" }),
         removeScriptToEvaluateOnNewDocument: vi
           .fn()
@@ -384,6 +385,7 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
     });
 
     it("每次同步先以已存帳密登入新理財網、再登入豐存股，各只送一次，確認登入後才查詢", async () => {
+      const savings = savingsPage();
       const page = newwebBrowser(
         [
           undefined,
@@ -391,17 +393,32 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
           verified,
           emptyHoldings,
         ],
-        savingsPage(),
+        savings,
       );
+      const savedSession = {
+        name: "aiinvest_A",
+        value: "fixture-session",
+        domain: "aiinvest.sinotrade.com.tw",
+        path: "/",
+      };
+      const withSavedSession = {
+        ...config,
+        webState: {
+          ...config.webState,
+          savings: { ...storedState, cookies: [savedSession] },
+        },
+      };
       loginMocks.credentials.mockResolvedValue(challenge("ready"));
       await expect(
-        fetchSinotradeSnapshot({ fetch: vi.fn() }, config),
+        fetchSinotradeSnapshot({ fetch: vi.fn() }, withSavedSession),
       ).rejects.toThrow("豐存股庫存");
       expect(loginMocks.credentials.mock.calls.map((call) => call[1])).toEqual([
         "newweb",
         "savings",
       ]);
-      expect(loginMocks.credentials.mock.calls[0]![2]).toBe(config);
+      expect(loginMocks.credentials.mock.calls[0]![2]).toBe(withSavedSession);
+      // 豐存股不還原保存的登入 cookie，登入頁才不會沿用仍有效的舊登入而略過帳密。
+      expect(savings.setCookie).not.toHaveBeenCalled();
       // 送出帳密前先移除保存的舊 token；確認與查詢都使用登入後的新 token。
       expect(page.evaluate).toHaveBeenCalledTimes(4);
       expect(page.evaluate.mock.calls[0]![1]).toBe(SINOTRADE_ORIGINS.newweb);
