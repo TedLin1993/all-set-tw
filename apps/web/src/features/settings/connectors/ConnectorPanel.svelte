@@ -1395,9 +1395,10 @@
         }}
         onChanged={async () => {
           await Promise.all([
-            qc.refetchQueries({
-              queryKey: queryKeys.connectorSettings(connectorId),
-            }),
+            qc.refetchQueries(
+              { queryKey: queryKeys.connectorSettings(connectorId) },
+              { throwOnError: true },
+            ),
             qc.refetchQueries({ queryKey: queryKeys.syncJobs }),
           ]);
         }}

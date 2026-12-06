@@ -877,3 +877,41 @@ test("自動接續完成連線時第二平台維護並關閉工作階段，不�
   ).toHaveCount(0);
   await expect(details.getByText(/請於 .* 內完成驗證/)).toHaveCount(0);
 });
+
+test("設定重新擷取失敗時不誤清除前端待驗證步驟", async ({ page }) => {
+  const settings = createSettings({
+    sinotradePlatforms: { newweb: true, savings: false },
+  });
+  let failSettingsRefetch = false;
+  await setupApi(page, settings, (path) => {
+    if (path.endsWith("/connect"))
+      return { json: challengeResponse("newweb", readyChallenge) };
+    if (path.endsWith("/complete")) {
+      failSettingsRefetch = true;
+      return {
+        status: 502,
+        json: { error: { code: "SYNC_FAILED", message: "網路暫時中斷" } },
+      };
+    }
+    throw new Error("Unexpected request: " + path);
+  });
+  await page.route("**/api/connectors/sinotrade/settings", (route) => {
+    if (failSettingsRefetch)
+      return route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({
+          error: { code: "INTERNAL_ERROR", message: "暫時無法讀取設定" },
+        }),
+      });
+    return route.fallback();
+  });
+  const details = await openSinotrade(page);
+  await details
+    .getByRole("button", { name: "連線並同步", exact: true })
+    .click();
+  await expect(details.getByRole("alert")).toContainText("網路暫時中斷");
+  await expect(
+    details.getByRole("button", { name: "確認並繼續", exact: true }),
+  ).toBeVisible();
+});
