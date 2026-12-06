@@ -199,21 +199,21 @@
   );
   const urgent = $derived(secondsRemaining !== null && secondsRemaining <= 60);
 
-  // 進度：登入憑證、新理財網、豐存股、首次同步；第一個未完成的步驟是目前步驟。
+  // 進度：登入憑證、新理財網、豐存股；尚未完成首次同步時加上「首次同步」。第一個未完成的步驟是目前步驟。
   const progress = $derived.by(() => {
     const credentialsSaved = configured && credentialsComplete;
     const newwebDone = credentialsSaved && platforms.newweb;
     const savingsDone = newwebDone && platforms.savings;
-    const syncDone = savingsDone && synced && !syncing;
+    const steps = synced
+      ? [credentialsSaved, newwebDone, savingsDone]
+      : [credentialsSaved, newwebDone, savingsDone, false];
     let currentFound = false;
-    return [credentialsSaved, newwebDone, savingsDone, syncDone].map(
-      (done): "done" | "current" | "todo" => {
-        if (done) return "done";
-        if (currentFound) return "todo";
-        currentFound = true;
-        return "current";
-      },
-    );
+    return steps.map((done): "done" | "current" | "todo" => {
+      if (done) return "done";
+      if (currentFound) return "todo";
+      currentFound = true;
+      return "current";
+    });
   });
   const progressVisible = $derived(progress.some((state) => state !== "done"));
   const progressHint = $derived.by(() => {

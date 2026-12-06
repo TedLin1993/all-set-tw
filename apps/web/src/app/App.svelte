@@ -23,7 +23,7 @@
     mobileSettingsLabels,
     navItems,
   } from "./navigation-config";
-  import { parseViewHash, viewHash } from "./navigation";
+  import { parseRouteHash, routeHash } from "./navigation";
   import { recoverFromChunkLoadError } from "./chunk-reload";
   import { queryClient } from "./query-client";
   import type {
@@ -60,9 +60,11 @@
   const updateAvailable = $derived(versions[0].version !== currentVersion);
   // Read the hash before the first render so deep links do not mount the
   // overview page and fire its queries first.
-  const initialRouteView = parseViewHash(window.location.hash);
-  let view = $state<View>(initialRouteView ?? "overview");
-  let connectorTarget = $state<ConnectorId | null>(null);
+  const initialRoute = parseRouteHash(window.location.hash);
+  let view = $state<View>(initialRoute?.view ?? "overview");
+  let connectorTarget = $state<ConnectorId | null>(
+    initialRoute?.connectorId ?? null,
+  );
   // 連接器詳情是否從「新增資料來源」面板選入；決定返回時要不要重新打開面板。
   let connectorFromAddSource = $state(false);
   let addSourceOpen = $state(false);
@@ -102,19 +104,27 @@
   }
 
   onMount(() => {
-    if (!initialRouteView)
+    const replaceHash = (hash: string) => {
       window.history.replaceState(
         null,
         "",
-        `${window.location.pathname}${window.location.search}${viewHash(view)}`,
+        `${window.location.pathname}${window.location.search}${hash}`,
       );
+    };
+    const canonicalHash = routeHash(view, connectorTarget);
+    if (!initialRoute || window.location.hash !== canonicalHash)
+      replaceHash(canonicalHash);
 
     const handleHashChange = () => {
-      const next = parseViewHash(window.location.hash);
-      if (next) {
-        view = next;
-        scrollToTop();
-      }
+      const next = parseRouteHash(window.location.hash);
+      if (!next) return;
+      const nextHash = routeHash(next.view, next.connectorId);
+      if (window.location.hash !== nextHash) replaceHash(nextHash);
+      if (next.view === view && next.connectorId === connectorTarget) return;
+      view = next.view;
+      connectorTarget = next.connectorId;
+      connectorFromAddSource = false;
+      scrollToTop();
     };
     window.addEventListener("hashchange", handleHashChange);
 
@@ -135,7 +145,7 @@
     connectorTarget =
       next === "data-sources" ? (targetConnector ?? null) : null;
     connectorFromAddSource = Boolean(connectorTarget && options?.fromAddSource);
-    const nextHash = viewHash(next);
+    const nextHash = routeHash(next, connectorTarget);
     if (window.location.hash !== nextHash) {
       if (isStandalone()) {
         window.history.replaceState(

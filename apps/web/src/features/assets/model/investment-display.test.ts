@@ -3,6 +3,7 @@ import {
   formatInvestmentCurrency,
   formatInvestmentQuantity,
   formatPositionQuantity,
+  formatUnrealizedPnlPercent,
   hasInvestmentPerformance,
   tradeAmountText,
   tradeRealizedPnl,
@@ -31,6 +32,33 @@ describe("投資持倉顯示格式", () => {
     expect(hasInvestmentPerformance({})).toBe(false);
     expect(hasInvestmentPerformance({ costBasis: null })).toBe(true);
     expect(hasInvestmentPerformance({ unrealizedPnl: null })).toBe(true);
+  });
+
+  it("未實現損益報酬率依正數成本計算，異常或未知時不顯示", () => {
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 100_000, unrealizedPnl: 25_340 }),
+    ).toBe("（+25.3%）");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 100_000, unrealizedPnl: -5_460 }),
+    ).toBe("（−5.5%）");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 100_000, unrealizedPnl: 0 }),
+    ).toBe("（0.0%）");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 100_000, unrealizedPnl: -10 }),
+    ).toBe("（0.0%）");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 0, unrealizedPnl: 500 }),
+    ).toBe("");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: -100, unrealizedPnl: 50 }),
+    ).toBe("");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: null, unrealizedPnl: 50 }),
+    ).toBe("");
+    expect(
+      formatUnrealizedPnlPercent({ costBasis: 100, unrealizedPnl: null }),
+    ).toBe("");
   });
 });
 

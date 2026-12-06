@@ -7,14 +7,15 @@
     hint = "",
     showHelp = true,
   }: {
-    /** 依序為：登入憑證、新理財網、豐存股、首次同步。 */
+    /** 依序為：登入憑證、新理財網、豐存股，尚未首次同步時再加上首次同步。 */
     states: Array<"done" | "current" | "todo">;
     syncing?: boolean;
     hint?: string;
     showHelp?: boolean;
   } = $props();
 
-  const labels = ["儲存登入憑證", "驗證新理財網", "驗證豐存股", "首次同步"];
+  const allLabels = ["儲存登入憑證", "驗證新理財網", "驗證豐存股", "首次同步"];
+  const labels = $derived(allLabels.slice(0, states.length));
   const tones = {
     done: "bg-moss/[0.07] text-moss",
     current: "bg-steel/[0.07] text-steel",
@@ -24,7 +25,7 @@
 
 <ol
   aria-label="永豐證券連線進度"
-  class="mt-4 grid grid-cols-2 gap-px overflow-hidden rounded-xl border border-ink/10 bg-ink/10 sm:grid-cols-4"
+  class={`mt-4 grid gap-px overflow-hidden rounded-xl border border-ink/10 bg-ink/10 ${labels.length === 3 ? "grid-cols-1 sm:grid-cols-3" : "grid-cols-2 sm:grid-cols-4"}`}
 >
   {#each labels as label, index (label)}
     {@const state = states[index] ?? "todo"}

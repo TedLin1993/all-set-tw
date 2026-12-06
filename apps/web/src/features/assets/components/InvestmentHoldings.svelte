@@ -10,6 +10,7 @@
   import {
     formatPositionQuantity,
     formatInvestmentCurrency,
+    formatUnrealizedPnlPercent,
     hasInvestmentPerformance,
     positionAssetTypeLabel,
   } from "../model/investment-display";
@@ -75,7 +76,7 @@
                 未實現損益 {formatInvestmentCurrency(
                   holding.row.unrealizedPnl,
                   holding.row.currency,
-                )}
+                )}{formatUnrealizedPnlPercent(holding.row)}
               </span>
             </p>
           {/if}
