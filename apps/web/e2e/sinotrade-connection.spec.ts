@@ -835,18 +835,23 @@ test("重整只讀取已完成的平台，按下確認才完成連線", async ({
   ]);
 });
 
-test("自動接續完成連線時第二平台維護並關閉工作階段，不殘留倒數與確認並繼續按鈕", async ({
+test("自動接續完成連線時：確認中不顯示倒數；第二平台維護並關閉工作階段後，不殘留倒數與確認並繼續按鈕", async ({
   page,
 }) => {
   const settings = createSettings({
     sinotradePlatforms: { newweb: true, savings: false },
   });
-  await setupApi(page, settings, (path) => {
+  let releaseComplete!: () => void;
+  const completeGate = new Promise<void>((resolve) => {
+    releaseComplete = resolve;
+  });
+  await setupApi(page, settings, async (path) => {
     if (path.endsWith("/connect")) {
       settings.verificationPending = true;
       return { json: challengeResponse("newweb", readyChallenge) };
     }
     if (path.endsWith("/complete")) {
+      await completeGate;
       settings.verificationPending = false;
       settings.sinotradePlatforms = { newweb: true, savings: false };
       return {
@@ -865,6 +870,11 @@ test("自動接續完成連線時第二平台維護並關閉工作階段，不�
   await details
     .getByRole("button", { name: "連線並同步", exact: true })
     .click();
+  await expect(
+    details.getByText("正在確認連線", { exact: true }),
+  ).toBeVisible();
+  await expect(details.getByText(/請於 .* 內完成驗證/)).toHaveCount(0);
+  releaseComplete();
   await expect(
     details
       .getByRole("alert")
