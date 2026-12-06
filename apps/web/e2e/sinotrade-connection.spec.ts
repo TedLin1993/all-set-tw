@@ -124,6 +124,7 @@ async function setupApi(
   page: Page,
   settings: ConnectorSettingsResponse,
   handler: Handler,
+  syncJobOverrides: Record<string, unknown> = {},
 ) {
   const savedConfigs: unknown[] = [];
   await page.route("**/api/**", async (route) => {
@@ -165,6 +166,7 @@ async function setupApi(
             intervalMinutes: 1440,
             preferredTime: "06:00",
             preferredWeekdays: [1],
+            ...syncJobOverrides,
           },
         ],
       });
@@ -525,25 +527,52 @@ test("有效連線直接同步，新憑證草稿只覆寫填入欄位並重新�
   });
   const requests: string[] = [];
   let syncCalls = 0;
-  const savedConfigs = await setupApi(page, settings, (path) => {
-    requests.push(path);
-    if (path === "/api/connectors/sinotrade/sync") {
-      syncCalls++;
-      return { json: { success: true, records: 0 } };
-    }
-    if (path === "/api/connectors/sinotrade/connect") {
-      expect(savedConfigs).toEqual([
-        { config: { password: "fixture-replacement" } },
-      ]);
-      settings.sessionAvailable = true;
-      settings.sinotradePlatforms = { newweb: true, savings: true };
-      return { json: { status: "connected", success: true } };
-    }
-    throw new Error("Unexpected request: " + path);
+  let releaseFirstSync!: () => void;
+  const firstSyncGate = new Promise<void>((resolve) => {
+    releaseFirstSync = resolve;
   });
+  let releaseReconnect!: () => void;
+  const reconnectGate = new Promise<void>((resolve) => {
+    releaseReconnect = resolve;
+  });
+  const savedConfigs = await setupApi(
+    page,
+    settings,
+    async (path) => {
+      requests.push(path);
+      if (path === "/api/connectors/sinotrade/sync") {
+        syncCalls++;
+        if (syncCalls === 1) await firstSyncGate;
+        return { json: { success: true, records: 0 } };
+      }
+      if (path === "/api/connectors/sinotrade/connect") {
+        expect(savedConfigs).toEqual([
+          { config: { password: "fixture-replacement" } },
+        ]);
+        await reconnectGate;
+        settings.sessionAvailable = true;
+        settings.sinotradePlatforms = { newweb: true, savings: true };
+        return { json: { status: "connected", success: true } };
+      }
+      throw new Error("Unexpected request: " + path);
+    },
+    { lastSuccessAt: "2027-01-01T00:00:00Z", lastStatus: "success" },
+  );
   const details = await openSinotrade(page);
+  const progress = details.getByRole("list", { name: "永豐證券連線進度" });
+  await expect(progress).toHaveCount(0);
   await details.getByRole("button", { name: "同步", exact: true }).click();
+  await expect(
+    details.getByRole("button", { name: "同步中…", exact: true }),
+  ).toBeDisabled();
+  // 已完成過首次同步時，後續同步進行中不應再跳出連線進度與「首次同步」。
+  await expect(progress).toHaveCount(0);
+  await expect(details.getByText("首次同步")).toHaveCount(0);
+  releaseFirstSync();
   await expect.poll(() => syncCalls).toBe(1);
+  await expect(
+    details.getByRole("button", { name: "同步", exact: true }),
+  ).toBeEnabled();
   expect(savedConfigs).toEqual([]);
   expect(requests).toEqual(["/api/connectors/sinotrade/sync"]);
   const password = details.locator('input[name="tfh-sinotrade-password"]');
@@ -552,8 +581,14 @@ test("有效連線直接同步，新憑證草稿只覆寫填入欄位並重新�
   await details
     .getByRole("button", { name: "連線並同步", exact: true })
     .click();
+  // 已有成功同步紀錄但覆寫密碼重新連線時，進度條只列憑證與雙平台驗證，不列「首次同步」。
+  await expect(progress).toBeVisible();
+  await expect(progress.getByRole("listitem")).toHaveCount(3);
+  await expect(progress.getByText("首次同步")).toHaveCount(0);
+  releaseReconnect();
   await expect.poll(() => syncCalls).toBe(2);
   await expect(password).toHaveValue("");
+  await expect(progress).toHaveCount(0);
   expect(requests).toEqual([
     "/api/connectors/sinotrade/sync",
     "/api/connectors/sinotrade/connect",
@@ -576,14 +611,13 @@ test("重整只讀取待驗證狀態，不會寄送或提交 OTP", async ({ page
     throw new Error("Unexpected request: " + path);
   });
   let details = await openSinotrade(page);
+  await expect(page).toHaveURL(/#\/data-sources\/sinotrade$/);
   await expect(
     details.getByLabel("一次性驗證碼", { exact: true }),
   ).toBeVisible();
   await details.getByLabel("一次性驗證碼", { exact: true }).fill("135790");
   await page.reload();
-  await page
-    .getByRole("button", { name: "管理永豐金證券", exact: true })
-    .click();
+  await expect(page).toHaveURL(/#\/data-sources\/sinotrade$/);
   details = page.getByRole("region", { name: "連接器詳情" });
   const otp = details.getByLabel("一次性驗證碼", { exact: true });
   await expect(otp).toHaveValue("");

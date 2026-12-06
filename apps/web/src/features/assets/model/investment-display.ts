@@ -56,6 +56,22 @@ export function hasInvestmentPerformance(
   );
 }
 
+/**
+ * 未實現損益報酬率文字：有正數成本與未實現損益時回傳「（+12.3%）」、「（−5.4%）」或「（0.0%）」；
+ * 成本未知、為零或負數，或損益未知時回傳空字串，避免除以零或誤算。
+ */
+export function formatUnrealizedPnlPercent(
+  position: Pick<InvestmentRow, "costBasis" | "unrealizedPnl">,
+) {
+  const { costBasis, unrealizedPnl } = position;
+  if (costBasis == null || unrealizedPnl == null || costBasis <= 0) return "";
+  const percent = (unrealizedPnl / costBasis) * 100;
+  if (!Number.isFinite(percent)) return "";
+  const rounded = Math.round(Math.abs(percent) * 10) / 10;
+  const sign = rounded === 0 ? "" : unrealizedPnl > 0 ? "+" : "−";
+  return `（${sign}${rounded.toFixed(1)}%）`;
+}
+
 export function positionAssetTypeLabel(assetType: InvestmentRow["assetType"]) {
   return assetType === "crypto" ? "加密貨幣" : assetType.toUpperCase();
 }

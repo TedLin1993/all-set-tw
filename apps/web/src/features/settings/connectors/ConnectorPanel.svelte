@@ -1188,7 +1188,7 @@
     ? "rounded-none border-0 bg-transparent p-0 shadow-none"
     : "p-4"}
 >
-  <div class="flex flex-wrap items-start justify-between gap-3">
+  <div class="grid gap-3">
     <div>
       <h2 class="text-lg font-semibold">
         {embedded ? "連線與同步" : title}
