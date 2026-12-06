@@ -498,6 +498,15 @@
         if (!destroyed && !error)
           error = "連線狀態暫時無法更新，請重新整理頁面。";
       }
+      // 失敗後若後端已關閉並清除 pending session（例如官方維護或逾時），同步清掉本機殘留的步驟與倒數。
+      if (!destroyed && refreshed && !successful) {
+        await tick();
+        if (!destroyed && !verificationPending) {
+          pending = null;
+          values = {};
+          otpSentVia = "";
+        }
+      }
       operation = null;
       working = null;
       busy = false;
