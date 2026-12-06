@@ -194,7 +194,9 @@
       ? `${Math.floor(secondsRemaining / 60)}:${String(secondsRemaining % 60).padStart(2, "0")}`
       : "0:00",
   );
-  const showCountdown = $derived(pending !== null && !expired && !blocked);
+  const showCountdown = $derived(
+    pending !== null && !isBusy && !expired && !blocked,
+  );
   const urgent = $derived(secondsRemaining !== null && secondsRemaining <= 60);
 
   // 進度：登入憑證、新理財網、豐存股、首次同步；第一個未完成的步驟是目前步驟。

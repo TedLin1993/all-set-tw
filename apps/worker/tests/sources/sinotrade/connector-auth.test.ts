@@ -12,6 +12,7 @@ import {
   readSinotradeNewwebSession,
   readSinotradeSavingsOverview,
   SinotradeBrowserClosedError,
+  SinotradeNetworkError,
 } from "../../../src/sources/sinotrade/connector";
 import { PageUnresponsiveError } from "../../../src/sources/sinotrade/login-form";
 import { SinotradeServiceSuspendedError } from "../../../src/sources/sinotrade/protocol";
@@ -733,6 +734,60 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         } finally {
           warn.mockRestore();
         }
+      }
+    });
+
+    it("登入前開啟官方頁面遇到 net::ERR_CONNECTION_RESET 時重試一次；仍失敗則回報一般連線錯誤，不標成未連線", async () => {
+      vi.useFakeTimers();
+      try {
+        // 1. 第一次導覽連線重設，重試一次成功即可繼續走登入流程。
+        const recoveredPage = newwebBrowser(
+          [undefined, storedSession, verified],
+          savingsPage({
+            afterGoto: `${SINOTRADE_ORIGINS.savings}/Main/Maintain`,
+          }),
+        );
+        vi.mocked(recoveredPage.goto)
+          .mockRejectedValueOnce(
+            new Error(
+              "net::ERR_CONNECTION_RESET at https://www.sinotrade.com.tw/newweb/SinoTrade_login/",
+            ),
+          )
+          .mockResolvedValue(null);
+        loginMocks.credentials.mockResolvedValueOnce(challenge("ready"));
+        const recoveredSync = fetchSinotradeSnapshot(
+          { fetch: vi.fn() },
+          config,
+        ).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const recoveredOutcome = await recoveredSync;
+        expect(recoveredOutcome).toBeInstanceOf(SinotradeServiceSuspendedError);
+        expect(recoveredPage.goto).toHaveBeenCalledTimes(3);
+
+        // 2. 兩次導覽都連線重設：不送帳密、轉成 SinotradeNetworkError（非未連線），不外洩原始 net::ERR。
+        loginMocks.credentials.mockReset();
+        const failedPage = newwebBrowser([undefined]);
+        vi.mocked(failedPage.goto).mockRejectedValue(
+          new Error(
+            "net::ERR_CONNECTION_RESET at https://www.sinotrade.com.tw/newweb/SinoTrade_login/",
+          ),
+        );
+        const failedSync = fetchSinotradeSnapshot(
+          { fetch: vi.fn() },
+          config,
+        ).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(1_000);
+        const failure = await failedSync;
+        expect(failure).toBeInstanceOf(SinotradeNetworkError);
+        expect(failure).not.toBeInstanceOf(SinotradeConnectionError);
+        expect(failure).not.toBeInstanceOf(SinotradeUnattendedLoginError);
+        expect((failure as Error).message).toBe(
+          "無法連線到永豐證券官方網站，請稍後再試。",
+        );
+        expect(failedPage.goto).toHaveBeenCalledTimes(2);
+        expect(loginMocks.credentials).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
       }
     });
   });

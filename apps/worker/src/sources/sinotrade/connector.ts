@@ -144,6 +144,22 @@ async function useDesktopUserAgent(browser: Browser) {
   await Promise.all((await browser.pages()).map(apply));
 }
 
+async function gotoSinotradeLoginPage(page: Page, url: string) {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await page.goto(url, {
+        waitUntil: "domcontentloaded",
+        timeout: NAVIGATION_TIMEOUT_MS,
+      });
+      return;
+    } catch (error) {
+      if (!isTransientNetworkError(error)) throw error;
+      if (attempt >= 2) throw new SinotradeNetworkError(error);
+      await new Promise((resolve) => setTimeout(resolve, 1_000));
+    }
+  }
+}
+
 async function restoreOrigin(
   page: Page,
   platform: SinotradePlatform,
@@ -173,16 +189,14 @@ async function restoreOrigin(
       origin,
       storage,
     );
-    await page.goto(origin + LOGIN_PATHS[platform], {
-      waitUntil: "domcontentloaded",
-      timeout: NAVIGATION_TIMEOUT_MS,
-    });
-    await page.removeScriptToEvaluateOnNewDocument(preload.identifier);
-  } else
-    await page.goto(origin + LOGIN_PATHS[platform], {
-      waitUntil: "domcontentloaded",
-      timeout: NAVIGATION_TIMEOUT_MS,
-    });
+    try {
+      await gotoSinotradeLoginPage(page, origin + LOGIN_PATHS[platform]);
+    } finally {
+      await page
+        .removeScriptToEvaluateOnNewDocument(preload.identifier)
+        .catch(() => undefined);
+    }
+  } else await gotoSinotradeLoginPage(page, origin + LOGIN_PATHS[platform]);
   if (platform === "savings") rejectSavingsMaintenance(new URL(page.url()));
 }
 
@@ -624,10 +638,10 @@ async function reloginSinotradePlatform(
       for (const key of ["newweb_token", "acnts", "userID"])
         localStorage.removeItem(key);
     }, SINOTRADE_ORIGINS.newweb);
-  await page.goto(SINOTRADE_ORIGINS[platform] + LOGIN_PATHS[platform], {
-    waitUntil: "domcontentloaded",
-    timeout: NAVIGATION_TIMEOUT_MS,
-  });
+  await gotoSinotradeLoginPage(
+    page,
+    SINOTRADE_ORIGINS[platform] + LOGIN_PATHS[platform],
+  );
   if (platform === "savings") rejectSavingsMaintenance(new URL(page.url()));
   await signInSinotradeUnattended(browser, platform, config);
 }
@@ -1092,6 +1106,7 @@ export async function fetchSinotradeSnapshot(
     );
     if (error instanceof PageUnresponsiveError || isBrowserClosedError(error))
       throw new SinotradeBrowserClosedError(error);
+    if (isTransientNetworkError(error)) throw new SinotradeNetworkError(error);
     throw error;
   } finally {
     clearTimeout(timer);
@@ -1110,6 +1125,20 @@ class SinotradeSyncTimeoutError extends Error {
 
 const BROWSER_CLOSED_ERROR =
   /Target closed|Session closed|Connection closed|WebSocket is not open|browser has disconnected|Browser closed/i;
+const TRANSIENT_NETWORK_ERROR =
+  /net::ERR_(?:CONNECTION_(?:RESET|CLOSED|REFUSED|TIMED_OUT)|TIMED_OUT|NETWORK_CHANGED|INTERNET_DISCONNECTED|NAME_NOT_RESOLVED|EMPTY_RESPONSE|HTTP2_PROTOCOL_ERROR)/i;
+
+function isTransientNetworkError(error: unknown) {
+  return error instanceof Error && TRANSIENT_NETWORK_ERROR.test(error.message);
+}
+
+/** 連線至永豐證券官方網站時網路中斷或重設；屬暫時性異常，不清除已保存的登入狀態。 */
+export class SinotradeNetworkError extends Error {
+  constructor(cause: unknown) {
+    super("無法連線到永豐證券官方網站，請稍後再試。", { cause });
+    this.name = "SinotradeNetworkError";
+  }
+}
 
 function isBrowserClosedError(error: unknown) {
   if (
