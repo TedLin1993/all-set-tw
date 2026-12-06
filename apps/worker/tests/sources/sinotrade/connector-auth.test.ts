@@ -2,9 +2,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Browser, Page } from "@cloudflare/puppeteer";
 import type { SinotradeVerificationChallenge } from "@taiwan-fin-hub/shared";
 import {
+  completeSinotradeLogin,
   fetchSinotradeSnapshot,
   prepareSinotradeLogin,
   signInSinotradeUnattended,
+  verifySinotradeLogin,
   querySinotradeSavings,
   querySinotradeSavingsTrades,
   readSinotradeNewwebSession,
@@ -23,11 +25,13 @@ import {
 
 const browserMocks = vi.hoisted(() => ({
   launch: vi.fn(),
+  connect: vi.fn(),
   close: vi.fn(),
 }));
 vi.mock("../../../src/sources/browser", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../src/sources/browser")>()),
   launchBrowserWithRetry: browserMocks.launch,
+  connectBrowserWithCancellation: browserMocks.connect,
   closeBrowserSession: browserMocks.close,
 }));
 
@@ -489,6 +493,92 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         platform: "newweb",
         step: "blocked",
       });
+    });
+
+    it("驗證步驟與完成連線切到第二平台時：暫停服務回報暫停服務並保留第一平台，非維護官方錯誤維持 pending", async () => {
+      const pendingConfig = {
+        ...config,
+        browserSessionId: "fixture-browser",
+        browserSessionExpiresAt: new Date(Date.now() + 300_000).toISOString(),
+        loginPlatform: "newweb" as const,
+      };
+      const pendingBrowser = (otherPage?: Page) => {
+        const currentPage = {
+          url: () => `${SINOTRADE_ORIGINS.newweb}/newweb/home`,
+          setUserAgent: vi.fn(async () => undefined),
+          setViewport: vi.fn(async () => undefined),
+          cookies: vi.fn(async () => []),
+          evaluate: vi
+            .fn()
+            .mockResolvedValueOnce(storedSession)
+            .mockResolvedValueOnce(verified)
+            .mockResolvedValueOnce({ newweb_token: "token", acnts: "[]" }),
+        } as unknown as Page;
+        const browser = {
+          sessionId: () => "fixture-browser",
+          userAgent: vi.fn(async () => "HeadlessChrome/130.0"),
+          on: vi.fn(),
+          pages: vi.fn(async () => [currentPage]),
+          newPage: vi.fn(async () => otherPage ?? currentPage),
+          disconnect: vi.fn(async () => undefined),
+        };
+        browserMocks.connect.mockResolvedValueOnce(browser);
+        return browser;
+      };
+
+      // 1. verifySinotradeLogin 遇到暫停服務對話框 → 拋出 SinotradeServiceSuspendedError。
+      pendingBrowser();
+      loginMocks.verification.mockResolvedValueOnce(
+        challenge("blocked", "永豐證券官方回應錯誤：系統維護中，請稍後再試。"),
+      );
+      await expect(
+        verifySinotradeLogin({ fetch: vi.fn() }, pendingConfig, {
+          action: "confirm_certificate",
+          values: {},
+        }),
+      ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
+
+      // 2. completeSinotradeLogin 第二平台遇到非維護官方錯誤 → 保留第一平台 webState 與 pending，不關閉 Browser。
+      browserMocks.close.mockReset().mockResolvedValue(true);
+      pendingBrowser(
+        savingsPage({ afterGoto: `${SINOTRADE_ORIGINS.savings}/Login` }),
+      );
+      loginMocks.credentials.mockResolvedValueOnce(
+        challenge("blocked", "永豐證券官方回應錯誤：驗章逾時"),
+      );
+      const nonMaintenance = await completeSinotradeLogin(
+        { fetch: vi.fn() },
+        pendingConfig,
+      );
+      expect(nonMaintenance.webState.newweb?.authenticated).toBe(true);
+      expect(nonMaintenance.pending).toMatchObject({
+        platform: "savings",
+        challenge: {
+          step: "blocked",
+          message: "永豐證券官方回應錯誤：驗章逾時",
+        },
+      });
+      expect(nonMaintenance.suspended).toBeUndefined();
+      expect(browserMocks.close).not.toHaveBeenCalled();
+
+      // 3. completeSinotradeLogin 第二平台遇到暫停服務對話框 → 關閉 Browser，並回傳第一平台 webState 與 suspended。
+      browserMocks.close.mockReset().mockResolvedValue(true);
+      pendingBrowser(
+        savingsPage({ afterGoto: `${SINOTRADE_ORIGINS.savings}/Login` }),
+      );
+      loginMocks.credentials.mockResolvedValueOnce(
+        challenge("blocked", "永豐證券官方回應錯誤：系統維護中"),
+      );
+      const suspendedOther = await completeSinotradeLogin(
+        { fetch: vi.fn() },
+        pendingConfig,
+      );
+      expect(suspendedOther.webState.newweb?.authenticated).toBe(true);
+      expect(suspendedOther.pending).toBeUndefined();
+      expect(suspendedOther.suspended).toBeInstanceOf(
+        SinotradeServiceSuspendedError,
+      );
+      expect(browserMocks.close).toHaveBeenCalledOnce();
     });
 
     it("登入後官方仍回應未登入時停止，不再送第二次帳密", async () => {

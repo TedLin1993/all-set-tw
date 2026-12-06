@@ -324,9 +324,20 @@ export function verifySinotradeLogin(
   config: SinotradeConfig,
   input: SinotradeVerificationInput,
 ) {
-  return withPendingLogin(binding, config, (browser, platform) =>
-    submitSinotradeVerification(browser, platform, input, config),
-  );
+  return withPendingLogin(binding, config, async (browser, platform) => {
+    const challenge = await submitSinotradeVerification(
+      browser,
+      platform,
+      input,
+      config,
+    );
+    if (
+      isSinotradeOfficialLoginError(challenge) &&
+      isSinotradeServiceSuspendedMessage(challenge.message)
+    )
+      throw serviceSuspendedError(platform);
+    return challenge;
+  });
 }
 
 /**
@@ -378,6 +389,8 @@ export async function completeSinotradeLogin(
     challenge: SinotradeVerificationChallenge;
     expiresAt: string;
   };
+  /** 第一個平台已驗證完成，但檢查或登入第二個平台時遇到官方暫停服務；Browser 已關閉。 */
+  suspended?: SinotradeServiceSuspendedError;
 }> {
   if (
     !config.browserSessionId ||
@@ -415,47 +428,54 @@ export async function completeSinotradeLogin(
     const otherPlatform = platform === "newweb" ? "savings" : "newweb";
     const otherPage = await browser.newPage();
     await otherPage.setViewport({ width: 1024, height: 768 });
-    await restoreOrigin(
-      otherPage,
-      otherPlatform,
-      restorableSinotradeState(webState, otherPlatform),
-      true,
-    );
     try {
-      if (otherPlatform === "newweb") await verifyNewwebSession(otherPage);
-      else await readSinotradeSavingsOverview(otherPage);
-      webState[otherPlatform] = await captureOrigin(otherPage, otherPlatform);
-    } catch (error) {
-      if (!isSinotradeAuthenticationRequiredError(error)) throw error;
-      const previousState = config.webState?.[otherPlatform];
-      if (previousState)
-        webState[otherPlatform] = { ...previousState, authenticated: false };
       await restoreOrigin(
         otherPage,
         otherPlatform,
         restorableSinotradeState(webState, otherPlatform),
         true,
       );
-      const challenge = await submitSinotradeCredentials(
-        browser,
-        otherPlatform,
-        config,
-      );
-      if (isSinotradeOfficialLoginError(challenge)) {
-        closed = await closeBrowserSession(binding, browser);
-        if (isSinotradeServiceSuspendedMessage(challenge.message))
+      try {
+        if (otherPlatform === "newweb") await verifyNewwebSession(otherPage);
+        else await readSinotradeSavingsOverview(otherPage);
+        webState[otherPlatform] = await captureOrigin(otherPage, otherPlatform);
+      } catch (error) {
+        if (!isSinotradeAuthenticationRequiredError(error)) throw error;
+        const previousState = config.webState?.[otherPlatform];
+        if (previousState)
+          webState[otherPlatform] = { ...previousState, authenticated: false };
+        await restoreOrigin(
+          otherPage,
+          otherPlatform,
+          restorableSinotradeState(webState, otherPlatform),
+          true,
+        );
+        const challenge = await submitSinotradeCredentials(
+          browser,
+          otherPlatform,
+          config,
+        );
+        if (
+          isSinotradeOfficialLoginError(challenge) &&
+          isSinotradeServiceSuspendedMessage(challenge.message)
+        )
           throw serviceSuspendedError(otherPlatform);
-        throw new SinotradeConnectionError(challenge.message);
+        return {
+          webState,
+          pending: {
+            platform: otherPlatform,
+            challenge,
+            expiresAt: new Date(Date.now() + LOGIN_TTL_MS).toISOString(),
+            browserSessionId: browser.sessionId(),
+          },
+        };
       }
-      return {
-        webState,
-        pending: {
-          platform: otherPlatform,
-          challenge,
-          expiresAt: new Date(Date.now() + LOGIN_TTL_MS).toISOString(),
-          browserSessionId: browser.sessionId(),
-        },
-      };
+    } catch (error) {
+      if (error instanceof SinotradeServiceSuspendedError) {
+        closed = await closeBrowserSession(binding, browser);
+        return { webState, suspended: error };
+      }
+      throw error;
     }
     closed = await closeBrowserSession(binding, browser);
     if (!closed) throw new BrowserSessionCleanupError();

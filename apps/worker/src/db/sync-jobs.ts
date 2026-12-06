@@ -467,6 +467,12 @@ export async function markManualSyncSuccess(
   return completeSyncJob(db, job, runId);
 }
 
+// 這兩類短效 OTP 依 last_run_at 計算有效倒數；重取驗證碼失敗時不得保留原代碼以免復活舊倒數。
+const TRANSIENT_OTP_ERROR_CODES = new Set<string>([
+  "MEGABANK_SMS_OTP_REQUIRED",
+  "FUBON_OTP_REQUIRED",
+]);
+
 export async function markManualSyncFailure(
   db: D1Database,
   connectorId: string,
@@ -487,10 +493,19 @@ export async function markManualSyncFailure(
     .catch((error) => {
       throw sanitizeDatabaseError(error);
     });
-  const effectiveStatus: SyncStatus =
-    options.preserveNeedsUserAction && job?.last_status === "needs_user_action"
-      ? "needs_user_action"
-      : input.status;
+  const preservingNeedsUserAction =
+    Boolean(options.preserveNeedsUserAction) &&
+    job?.last_status === "needs_user_action" &&
+    input.status !== "needs_user_action";
+  const effectiveStatus: SyncStatus = preservingNeedsUserAction
+    ? "needs_user_action"
+    : input.status;
+  const effectiveErrorCode =
+    preservingNeedsUserAction &&
+    job?.last_error_code &&
+    !TRANSIENT_OTP_ERROR_CODES.has(job.last_error_code)
+      ? job.last_error_code
+      : (input.errorCode ?? null);
   const nextRunAt = job
     ? nextRunAtAfterManualFailure(job, effectiveStatus, now)
     : undefined;
@@ -499,7 +514,7 @@ export async function markManualSyncFailure(
     .set({
       lastStatus: effectiveStatus,
       lastError: input.errorMessage,
-      lastErrorCode: input.errorCode ?? null,
+      lastErrorCode: effectiveErrorCode,
       lastRunAt: nowIso,
       // 讀取後排程可能被改成未來時間；只覆寫仍過期的值。
       ...(nextRunAt && nextRunAt !== job?.next_run_at

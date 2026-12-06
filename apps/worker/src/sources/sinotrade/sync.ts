@@ -44,6 +44,7 @@ import {
   type SinotradeConfig,
   type SinotradePlatform,
 } from "./session-protocol";
+import { SinotradeServiceSuspendedError } from "./protocol";
 
 function reusableConfig(config: SinotradeConfig): SinotradeConfig {
   return {
@@ -173,6 +174,7 @@ export async function finishSinotradeConnection(
         });
       throw error;
     }
+    if (completed.suspended) throw completed.suspended;
     if (pending)
       return {
         status: "verification_required",
@@ -275,10 +277,25 @@ export async function verifySinotradeConnection(
     try {
       challenge = await verifySinotradeLogin(syncEnv.BROWSER, config, input);
     } catch (error) {
-      if (error instanceof SinotradeLoginExpiredError)
+      if (error instanceof SinotradeLoginExpiredError) {
         await expirePendingLogin(syncEnv, settings, config).catch(
           () => undefined,
         );
+      } else if (error instanceof SinotradeServiceSuspendedError) {
+        let currentSettings = settings;
+        let currentConfig = config;
+        if (input.action === "accept_terms") {
+          await rememberIssuedCertificate(syncEnv, settings, config);
+          const reloaded = await loadConfig(syncEnv).catch(() => null);
+          if (reloaded) {
+            currentSettings = reloaded.settings;
+            currentConfig = reloaded.config;
+          }
+        }
+        await expirePendingLogin(syncEnv, currentSettings, currentConfig).catch(
+          () => undefined,
+        );
+      }
       throw error;
     }
     // Agreeing to the terms issues the certificate; keep it now, whatever happens next.

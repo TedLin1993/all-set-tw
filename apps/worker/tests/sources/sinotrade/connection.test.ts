@@ -299,7 +299,7 @@ describe("證券原生驗證的敏感狀態生命週期（隔離 D1）", () => {
           next_run_at: string;
         }>();
 
-    // 1. 原本停在 needs_user_action（過去的 next_run_at）：遇到官方暫停服務時更新嘗試時間與原因，但維持 needs_user_action 不重啟排程。
+    // 1. 原本停在 needs_user_action（過去的 next_run_at）：遇到官方暫停服務時更新嘗試時間與原因，但維持 needs_user_action 與原驗證代碼不重啟排程。
     await env.DB.prepare(
       "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'needs_user_action', last_error = 'old error', last_error_code = 'SINOTRADE_CONNECTION_REQUIRED', next_run_at = '2026-12-05T23:30:00.000Z' WHERE id = 'sinotrade:all'",
     ).run();
@@ -313,7 +313,9 @@ describe("證券原生驗證的敏感狀態生命週期（隔離 D1）", () => {
     );
     expect(afterSuspendedWhilePending?.last_status).toBe("needs_user_action");
     expect(afterSuspendedWhilePending?.last_error).toContain("暫停服務");
-    expect(afterSuspendedWhilePending?.last_error_code).toBe("SYNC_FAILED");
+    expect(afterSuspendedWhilePending?.last_error_code).toBe(
+      "SINOTRADE_CONNECTION_REQUIRED",
+    );
     expect(afterSuspendedWhilePending?.next_run_at).toBe(
       "2026-12-05T23:30:00.000Z",
     );
@@ -340,7 +342,8 @@ describe("證券原生驗證的敏感狀態生命週期（隔離 D1）", () => {
     );
     expect(await readJob("sinotrade")).toEqual(beforeCancel);
 
-    // 4. 其他驗證碼銀行的前置 challenge 失敗（withManualChallengeLock）同樣更新 last_run_at、套用保底代碼並保留 needs_user_action。
+    // 4. 其他驗證碼銀行的前置 challenge 失敗：原本為 MANUAL_CAPTCHA_REQUIRED 時保留代碼讓前端待處理入口不消失，
+    //    原本為短效 OTP 時改記新代碼以免復活舊 OTP 倒數，原本正常時則記為 failed 並套用保底代碼。
     await env.DB.prepare(
       "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'needs_user_action', last_error = 'old captcha error', last_error_code = 'MANUAL_CAPTCHA_REQUIRED' WHERE id = 'sinopac:all'",
     ).run();
@@ -361,7 +364,85 @@ describe("證券原生驗證的敏感狀態生命週期（隔離 D1）", () => {
     expect(afterChallengeFailure?.last_status).toBe("needs_user_action");
     expect(afterChallengeFailure?.last_error).toBe("銀行暫時無法連線");
     expect(afterChallengeFailure?.last_error_code).toBe(
+      "MANUAL_CAPTCHA_REQUIRED",
+    );
+
+    await env.DB.prepare(
+      "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'needs_user_action', last_error = 'old otp error', last_error_code = 'MEGABANK_SMS_OTP_REQUIRED' WHERE id = 'megabank:all'",
+    ).run();
+    await expect(
+      withManualChallengeLock(
+        env,
+        "megabank",
+        async () => {
+          throw new Error("銀行暫時無法連線");
+        },
+        { fallbackErrorCode: "MEGABANK_CAPTCHA_FAILED" },
+      ),
+    ).rejects.toThrow("銀行暫時無法連線");
+    const afterOtpChallengeFailure = await readJob("megabank");
+    expect(afterOtpChallengeFailure?.last_status).toBe("needs_user_action");
+    expect(afterOtpChallengeFailure?.last_error_code).toBe(
+      "MEGABANK_CAPTCHA_FAILED",
+    );
+
+    await env.DB.prepare(
+      "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'success', last_error = NULL, last_error_code = NULL WHERE id = 'sinopac:all'",
+    ).run();
+    await expect(
+      withManualChallengeLock(
+        env,
+        "sinopac",
+        async () => {
+          throw new Error("銀行暫時無法連線");
+        },
+        { fallbackErrorCode: "SINOPAC_CAPTCHA_FAILED" },
+      ),
+    ).rejects.toThrow("銀行暫時無法連線");
+    const afterHealthyChallengeFailure = await readJob("sinopac");
+    expect(afterHealthyChallengeFailure?.last_status).toBe("failed");
+    expect(afterHealthyChallengeFailure?.last_error_code).toBe(
       "SINOPAC_CAPTCHA_FAILED",
     );
+  });
+
+  it("驗證或完成連線途中遇到官方暫停服務時，保留已簽發憑證或已完成平台、清理 pending 並更新嘗試時間", async () => {
+    const issued = { ...fixtureState, localStorage: { TWCACertIdxRef: "{}" } };
+    await startSinotradeConnection(env, "newweb");
+    mocked.verify.mockRejectedValueOnce(new SinotradeServiceSuspendedError());
+    mocked.capture.mockResolvedValueOnce(issued);
+    await expect(
+      verifySinotradeConnection(env, {
+        action: "accept_terms",
+        values: { agreement: "true" },
+      }),
+    ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
+    // 已簽發的憑證保留（authenticated: false），且 pending session 已清除、Browser 已關閉。
+    expect(await stored()).toMatchObject({
+      webState: { newweb: { ...issued, authenticated: false } },
+    });
+    expect((await stored()).browserSessionId).toBeUndefined();
+    expect(mocked.close).toHaveBeenCalledOnce();
+
+    // 第一個平台已完成，但第二個平台維護中：仍保存第一個平台狀態並清除 pending，再以暫停服務結案。
+    await startSinotradeConnection(env, "newweb");
+    const completedNewweb = { ...fixtureState, authenticated: true };
+    mocked.complete.mockResolvedValueOnce({
+      webState: { newweb: completedNewweb },
+      suspended: new SinotradeServiceSuspendedError(
+        "永豐證券豐存股系統維護中，請稍後再試。",
+      ),
+    });
+    await expect(finishSinotradeConnection(env)).rejects.toThrow(
+      /豐存股系統維護中/,
+    );
+    expect(await stored()).toMatchObject({
+      webState: { newweb: completedNewweb },
+    });
+    expect((await stored()).browserSessionId).toBeUndefined();
+    expect(await getConnectorSettingsView(env, "sinotrade")).toMatchObject({
+      verificationPending: false,
+      sinotradePlatforms: { newweb: true, savings: false },
+    });
   });
 });
