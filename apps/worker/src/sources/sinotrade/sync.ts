@@ -3,21 +3,14 @@ import {
   type SinotradeConnectionResponse,
   type SinotradeVerificationInput,
 } from "@taiwan-fin-hub/shared";
-import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
+import type { SyncTrigger } from "../../db";
 import type { Env } from "../../platform/env";
 import type { SyncEnv } from "../../features/sync/execution";
 import { configEncryptionKey } from "../../platform/config";
 import { decryptJson, encryptJson } from "../../platform/crypto";
 import { requireConnectorSettings } from "../../features/sync/config";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
-import {
-  NeedsUserActionError,
-  SyncAlreadyRunningError,
-} from "../../features/sync/errors";
+import { withManualChallengeLock } from "../../features/sync/manual-challenge";
+import { NeedsUserActionError } from "../../features/sync/errors";
 import {
   compareAndSetConnectorSecret,
   connectorSettingsGuardStatement,
@@ -60,24 +53,12 @@ function reusableConfig(config: SinotradeConfig): SinotradeConfig {
   };
 }
 
-async function withConnectionLock<T>(env: Env, task: () => Promise<T>) {
-  const lockRowId = canonicalSyncLockRowId("sinotrade");
-  const runId = crypto.randomUUID();
-  if (
-    !(await acquireSyncJobLock(env.DB, {
-      lockRowId,
-      scope: "all",
-      trigger: "manual",
-      runId,
-      leaseMs: 3 * 60_000,
-    }))
-  )
-    throw new SyncAlreadyRunningError("sinotrade");
-  try {
-    return await task();
-  } finally {
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
-  }
+async function withConnectionLock<T>(
+  env: Env,
+  task: (env: SyncEnv) => Promise<T>,
+  options?: { recordFailure?: boolean },
+) {
+  return withManualChallengeLock(env, "sinotrade", task, options);
 }
 
 async function loadConfig(env: Env) {
@@ -92,12 +73,16 @@ export async function startSinotradeConnection(
   env: Env,
   platform: SinotradePlatform,
 ) {
-  return withConnectionLock(env, async () => {
-    const { settings, config } = await loadConfig(env);
-    const prepared = await prepareSinotradeLogin(env.BROWSER, config, platform);
+  return withConnectionLock(env, async (syncEnv) => {
+    const { settings, config } = await loadConfig(syncEnv);
+    const prepared = await prepareSinotradeLogin(
+      syncEnv.BROWSER,
+      config,
+      platform,
+    );
     try {
       await compareAndSetConnectorSecret(
-        env.DB,
+        syncEnv.DB,
         "sinotrade",
         settings,
         await encryptJson(
@@ -107,12 +92,12 @@ export async function startSinotradeConnection(
             browserSessionExpiresAt: prepared.expiresAt,
             loginPlatform: platform,
           },
-          configEncryptionKey(env),
+          configEncryptionKey(syncEnv),
         ),
         new Date().toISOString(),
       );
     } catch (error) {
-      await closeSinotradeLogin(env.BROWSER, {
+      await closeSinotradeLogin(syncEnv.BROWSER, {
         browserSessionId: prepared.browserSessionId,
       });
       throw error;
@@ -148,20 +133,20 @@ async function expirePendingLogin(
 export async function finishSinotradeConnection(
   env: Env,
 ): Promise<SinotradeConnectionResponse> {
-  return withConnectionLock(env, async () => {
-    const { settings, config } = await loadConfig(env);
+  return withConnectionLock(env, async (syncEnv) => {
+    const { settings, config } = await loadConfig(syncEnv);
     let completed: Awaited<ReturnType<typeof completeSinotradeLogin>>;
     try {
-      completed = await completeSinotradeLogin(env.BROWSER, config);
+      completed = await completeSinotradeLogin(syncEnv.BROWSER, config);
     } catch (error) {
       if (error instanceof SinotradeLoginExpiredError)
-        await expirePendingLogin(env, settings, config);
+        await expirePendingLogin(syncEnv, settings, config);
       throw error;
     }
     const pending = completed.pending;
     try {
       await compareAndSetConnectorSecret(
-        env.DB,
+        syncEnv.DB,
         "sinotrade",
         settings,
         await encryptJson(
@@ -177,13 +162,13 @@ export async function finishSinotradeConnection(
                 }
               : {}),
           },
-          configEncryptionKey(env),
+          configEncryptionKey(syncEnv),
         ),
         new Date().toISOString(),
       );
     } catch (error) {
       if (pending)
-        await closeSinotradeLogin(env.BROWSER, {
+        await closeSinotradeLogin(syncEnv.BROWSER, {
           browserSessionId: pending.browserSessionId,
         });
       throw error;
@@ -200,18 +185,22 @@ export async function finishSinotradeConnection(
 }
 
 export async function cancelSinotradeConnection(env: Env) {
-  return withConnectionLock(env, async () => {
-    const { settings, config } = await loadConfig(env);
-    await closeSinotradeLogin(env.BROWSER, config);
-    await compareAndSetConnectorSecret(
-      env.DB,
-      "sinotrade",
-      settings,
-      await encryptJson(reusableConfig(config), configEncryptionKey(env)),
-      new Date().toISOString(),
-    );
-    return { success: true as const };
-  });
+  return withConnectionLock(
+    env,
+    async (syncEnv) => {
+      const { settings, config } = await loadConfig(syncEnv);
+      await closeSinotradeLogin(syncEnv.BROWSER, config);
+      await compareAndSetConnectorSecret(
+        syncEnv.DB,
+        "sinotrade",
+        settings,
+        await encryptJson(reusableConfig(config), configEncryptionKey(syncEnv)),
+        new Date().toISOString(),
+      );
+      return { success: true as const };
+    },
+    { recordFailure: false },
+  );
 }
 
 export async function readSinotradeConnectionStatus(
@@ -280,19 +269,21 @@ export async function verifySinotradeConnection(
   env: Env,
   input: SinotradeVerificationInput,
 ): Promise<SinotradeConnectionResponse> {
-  return withConnectionLock(env, async () => {
-    const { settings, config } = await loadConfig(env);
+  return withConnectionLock(env, async (syncEnv) => {
+    const { settings, config } = await loadConfig(syncEnv);
     let challenge: Awaited<ReturnType<typeof verifySinotradeLogin>>;
     try {
-      challenge = await verifySinotradeLogin(env.BROWSER, config, input);
+      challenge = await verifySinotradeLogin(syncEnv.BROWSER, config, input);
     } catch (error) {
       if (error instanceof SinotradeLoginExpiredError)
-        await expirePendingLogin(env, settings, config).catch(() => undefined);
+        await expirePendingLogin(syncEnv, settings, config).catch(
+          () => undefined,
+        );
       throw error;
     }
     // Agreeing to the terms issues the certificate; keep it now, whatever happens next.
     if (input.action === "accept_terms" || challenge.step === "ready")
-      await rememberIssuedCertificate(env, settings, config);
+      await rememberIssuedCertificate(syncEnv, settings, config);
     return {
       status: "verification_required",
       platform: config.loginPlatform!,

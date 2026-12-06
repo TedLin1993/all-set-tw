@@ -53,6 +53,15 @@ function isRecord(value: unknown): value is SinotradeRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+const SERVICE_SUSPENDED_MESSAGE = /暫停服務|系統維護|維護中/;
+
+/** 官方 API 回應或登入頁錯誤視窗是否屬於暫停服務／系統維護。 */
+export function isSinotradeServiceSuspendedMessage(
+  message: string | undefined,
+): boolean {
+  return typeof message === "string" && SERVICE_SUSPENDED_MESSAGE.test(message);
+}
+
 /**
  * 官方暫停服務（例如配合證交所市場實況模擬測試）時，新理財網 API 對所有請求回 HTTP 405，
  * 內容為 `{ success: "False", errorType: "AccessError", result: { msg: "…暫停服務。" } }`。
@@ -67,7 +76,7 @@ export function isSinotradeServiceSuspended(payload: unknown): boolean {
     return false;
   const message = payload.result.msg;
   return (
-    typeof message === "string" && /暫停服務|系統維護|維護中/.test(message)
+    typeof message === "string" && isSinotradeServiceSuspendedMessage(message)
   );
 }
 

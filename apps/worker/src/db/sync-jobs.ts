@@ -473,6 +473,7 @@ export async function markManualSyncFailure(
   scope: string,
   input: SyncFailureInput,
   runId: string,
+  options: { preserveNeedsUserAction?: boolean } = {},
 ) {
   const now = new Date();
   const nowIso = now.toISOString();
@@ -486,13 +487,17 @@ export async function markManualSyncFailure(
     .catch((error) => {
       throw sanitizeDatabaseError(error);
     });
+  const effectiveStatus: SyncStatus =
+    options.preserveNeedsUserAction && job?.last_status === "needs_user_action"
+      ? "needs_user_action"
+      : input.status;
   const nextRunAt = job
-    ? nextRunAtAfterManualFailure(job, input.status, now)
+    ? nextRunAtAfterManualFailure(job, effectiveStatus, now)
     : undefined;
   await createDrizzle(db)
     .update(syncJobs)
     .set({
-      lastStatus: input.status,
+      lastStatus: effectiveStatus,
       lastError: input.errorMessage,
       lastErrorCode: input.errorCode ?? null,
       lastRunAt: nowIso,

@@ -78,6 +78,8 @@ import {
   prepareNextbankCaptchaSession,
 } from "../../sources/nextbank/sync";
 import { SYNC_SCOPE_ALL, type SyncOutcome, type SyncScope } from "./types";
+import type { SyncEnv } from "./execution";
+import { withManualChallengeLock } from "./manual-challenge";
 
 const sinopacSyncBodySchema = z.object({
   captcha: z
@@ -209,7 +211,7 @@ type ConnectorSyncBodyDefinition = {
 };
 
 type ConnectorChallengeDefinition = {
-  prepare: (env: Env) => Promise<unknown>;
+  prepare: (env: SyncEnv) => Promise<unknown>;
   /** 準備驗證碼失敗、且錯誤未宣告代碼時回傳的代碼。 */
   failureCode: SyncErrorCode;
 };
@@ -455,7 +457,12 @@ export function prepareConnectorChallenge(env: Env, connectorId: ConnectorId) {
       `${connectorId} does not support an interactive challenge.`,
     );
   }
-  return challenge.prepare(env);
+  return withManualChallengeLock(
+    env,
+    connectorId,
+    (syncEnv) => challenge.prepare(syncEnv),
+    { fallbackErrorCode: challenge.failureCode },
+  );
 }
 
 export function challengeFailureCode(connectorId: ConnectorId): SyncErrorCode {

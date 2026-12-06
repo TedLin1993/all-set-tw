@@ -1,17 +1,9 @@
-import { createSyncExecution } from "../../features/sync/execution";
+import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
-import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
-import { SYNC_SCOPE_ALL, type SyncOutcome } from "../../features/sync/types";
-import {
-  SyncAlreadyRunningError,
-  NeedsUserActionError,
-} from "../../features/sync/errors";
+import type { SyncTrigger } from "../../db";
+import type { SyncOutcome } from "../../features/sync/types";
+import { NeedsUserActionError } from "../../features/sync/errors";
 import {
   requireConnectorSettings,
   encryptConnectorConfig,
@@ -55,60 +47,37 @@ export type FirstbankSyncOverrides = {
   captcha?: string;
 };
 
-export async function prepareFirstbankCaptchaSession(env: Env) {
+export async function prepareFirstbankCaptchaSession(env: SyncEnv) {
   const connectorId = "firstbank";
-  const runId = crypto.randomUUID();
-  const lockRowId = canonicalSyncLockRowId(connectorId);
-  const locked = await acquireSyncJobLock(env.DB, {
-    lockRowId,
-    scope: SYNC_SCOPE_ALL,
-    trigger: "manual",
-    runId,
-    leaseMs: 3 * 60 * 1000,
-  });
-  if (!locked) throw new SyncAlreadyRunningError(connectorId);
-
-  const execution = createSyncExecution(
-    env,
-    { lockRowId, runId },
-    { deadline: Date.now() + 3 * 60 * 1000 },
+  const settings = await requireConnectorSettings(env.DB, connectorId);
+  const stored = await decryptJson<Record<string, unknown>>(
+    settings.encrypted_config,
+    configEncryptionKey(env),
   );
-  try {
-    return await execution.run(async (env) => {
-      const settings = await requireConnectorSettings(env.DB, connectorId);
-      const stored = await decryptJson<Record<string, unknown>>(
-        settings.encrypted_config,
-        configEncryptionKey(env),
-      );
-      const config = parseFirstbankConfig({
+  const config = parseFirstbankConfig({
+    ...stored,
+    ...parsePublicConnectorConfig(connectorId, settings.public_config),
+  });
+  const prepared = await prepareFirstbankCaptcha(env.BROWSER, config);
+  await updateConnectorEncryptedConfig(
+    env.DB,
+    connectorId,
+    await encryptJson(
+      {
         ...stored,
-        ...parsePublicConnectorConfig(connectorId, settings.public_config),
-      });
-      const prepared = await prepareFirstbankCaptcha(env.BROWSER, config);
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(
-          {
-            ...stored,
-            browserSessionId: prepared.browserSessionId,
-            browserSessionExpiresAt: prepared.browserSessionExpiresAt,
-            captchaDigitCount: prepared.captchaDigitCount,
-          },
-          configEncryptionKey(env),
-        ),
-      );
-      return {
-        captchaImage: prepared.captchaImage,
-        expiresAt: prepared.browserSessionExpiresAt,
-        captchaLength: prepared.captchaDigitCount,
-        captchaKind: "alphanumeric" as const,
-      };
-    });
-  } finally {
-    execution.stop();
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
-  }
+        browserSessionId: prepared.browserSessionId,
+        browserSessionExpiresAt: prepared.browserSessionExpiresAt,
+        captchaDigitCount: prepared.captchaDigitCount,
+      },
+      configEncryptionKey(env),
+    ),
+  );
+  return {
+    captchaImage: prepared.captchaImage,
+    expiresAt: prepared.browserSessionExpiresAt,
+    captchaLength: prepared.captchaDigitCount,
+    captchaKind: "alphanumeric" as const,
+  };
 }
 
 export async function syncFirstbank(

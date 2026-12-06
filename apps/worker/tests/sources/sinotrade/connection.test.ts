@@ -26,6 +26,8 @@ import {
   SinotradeLoginExpiredError,
   type SinotradeConfig,
 } from "../../../src/sources/sinotrade/session-protocol";
+import { SinotradeServiceSuspendedError } from "../../../src/sources/sinotrade/protocol";
+import { withManualChallengeLock } from "../../../src/features/sync/manual-challenge";
 
 const mocked = vi.hoisted(() => ({
   prepare: vi.fn(),
@@ -281,5 +283,85 @@ describe("證券原生驗證的敏感狀態生命週期（隔離 D1）", () => {
       browserSessionId: "fixture-browser",
     });
     expect(await stored()).toEqual(credentials);
+  });
+
+  it("前置連線與驗證碼取得失敗會更新 last_run_at 並保留既有 needs_user_action 保護，取消驗證不改寫", async () => {
+    const readJob = (connectorId: string) =>
+      env.DB.prepare(
+        "SELECT last_run_at, last_status, last_error, last_error_code, next_run_at FROM sync_jobs WHERE id = ?",
+      )
+        .bind(`${connectorId}:all`)
+        .first<{
+          last_run_at: string | null;
+          last_status: string | null;
+          last_error: string | null;
+          last_error_code: string | null;
+          next_run_at: string;
+        }>();
+
+    // 1. 原本停在 needs_user_action（過去的 next_run_at）：遇到官方暫停服務時更新嘗試時間與原因，但維持 needs_user_action 不重啟排程。
+    await env.DB.prepare(
+      "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'needs_user_action', last_error = 'old error', last_error_code = 'SINOTRADE_CONNECTION_REQUIRED', next_run_at = '2026-12-05T23:30:00.000Z' WHERE id = 'sinotrade:all'",
+    ).run();
+    mocked.prepare.mockRejectedValueOnce(new SinotradeServiceSuspendedError());
+    await expect(
+      startSinotradeConnection(env, "newweb"),
+    ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
+    const afterSuspendedWhilePending = await readJob("sinotrade");
+    expect(afterSuspendedWhilePending?.last_run_at).not.toBe(
+      "2026-12-05T02:51:14.000Z",
+    );
+    expect(afterSuspendedWhilePending?.last_status).toBe("needs_user_action");
+    expect(afterSuspendedWhilePending?.last_error).toContain("暫停服務");
+    expect(afterSuspendedWhilePending?.last_error_code).toBe("SYNC_FAILED");
+    expect(afterSuspendedWhilePending?.next_run_at).toBe(
+      "2026-12-05T23:30:00.000Z",
+    );
+
+    // 2. 原本為正常狀態（success）：暫停服務改記為 failed，下次排程仍會自動重試。
+    await env.DB.prepare(
+      "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'success', last_error = NULL, last_error_code = NULL WHERE id = 'sinotrade:all'",
+    ).run();
+    mocked.prepare.mockRejectedValueOnce(new SinotradeServiceSuspendedError());
+    await expect(
+      startSinotradeConnection(env, "newweb"),
+    ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
+    const afterSuspendedWhileHealthy = await readJob("sinotrade");
+    expect(afterSuspendedWhileHealthy?.last_status).toBe("failed");
+    expect(afterSuspendedWhileHealthy?.last_run_at).not.toBe(
+      "2026-12-05T02:51:14.000Z",
+    );
+
+    // 3. 取消驗證不算嘗試，失敗也不覆寫 last_run_at。
+    const beforeCancel = await readJob("sinotrade");
+    mocked.close.mockRejectedValueOnce(new Error("close failed"));
+    await expect(cancelSinotradeConnection(env)).rejects.toThrow(
+      "close failed",
+    );
+    expect(await readJob("sinotrade")).toEqual(beforeCancel);
+
+    // 4. 其他驗證碼銀行的前置 challenge 失敗（withManualChallengeLock）同樣更新 last_run_at、套用保底代碼並保留 needs_user_action。
+    await env.DB.prepare(
+      "UPDATE sync_jobs SET last_run_at = '2026-12-05T02:51:14.000Z', last_status = 'needs_user_action', last_error = 'old captcha error', last_error_code = 'MANUAL_CAPTCHA_REQUIRED' WHERE id = 'sinopac:all'",
+    ).run();
+    await expect(
+      withManualChallengeLock(
+        env,
+        "sinopac",
+        async () => {
+          throw new Error("銀行暫時無法連線");
+        },
+        { fallbackErrorCode: "SINOPAC_CAPTCHA_FAILED" },
+      ),
+    ).rejects.toThrow("銀行暫時無法連線");
+    const afterChallengeFailure = await readJob("sinopac");
+    expect(afterChallengeFailure?.last_run_at).not.toBe(
+      "2026-12-05T02:51:14.000Z",
+    );
+    expect(afterChallengeFailure?.last_status).toBe("needs_user_action");
+    expect(afterChallengeFailure?.last_error).toBe("銀行暫時無法連線");
+    expect(afterChallengeFailure?.last_error_code).toBe(
+      "SINOPAC_CAPTCHA_FAILED",
+    );
   });
 });

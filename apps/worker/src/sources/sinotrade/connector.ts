@@ -33,6 +33,7 @@ import {
 import {
   applyRealizedPnl,
   isSinotradeServiceSuspended,
+  isSinotradeServiceSuspendedMessage,
   parseTaiwanUnrealizedResponse,
   parseForeignUnrealizedResponse,
   parseSavingsAssetHtml,
@@ -95,15 +96,21 @@ function savingsPageUrl(page: Page) {
 // 豐存股維護時所有頁面都轉到這個維護頁。
 const SAVINGS_MAINTENANCE_PATH = /^\/Main\/Maintain\/?$/i;
 
+function serviceSuspendedError(platform: SinotradePlatform) {
+  return new SinotradeServiceSuspendedError(
+    platform === "savings"
+      ? "永豐證券豐存股系統維護中，請稍後再試。"
+      : undefined,
+  );
+}
+
 /** 維護頁屬官方暫停服務，不是登入失效或未知的登入步驟，不得要求使用者重新連線。 */
 function rejectSavingsMaintenance(url: URL) {
   if (
     url.origin === SINOTRADE_ORIGINS.savings &&
     SAVINGS_MAINTENANCE_PATH.test(url.pathname)
   )
-    throw new SinotradeServiceSuspendedError(
-      "永豐證券豐存股系統維護中，請稍後再試。",
-    );
+    throw serviceSuspendedError("savings");
 }
 
 function requireSavingsPage(page: Page) {
@@ -261,8 +268,11 @@ export async function prepareSinotradeLogin(
     );
     // Nothing can follow an official error (e.g. service paused): close the browser now
     // instead of keeping it alive for the whole login TTL.
-    if (isSinotradeOfficialLoginError(challenge))
+    if (isSinotradeOfficialLoginError(challenge)) {
+      if (isSinotradeServiceSuspendedMessage(challenge.message))
+        throw serviceSuspendedError(platform);
       throw new SinotradeConnectionError(challenge.message);
+    }
     retained = true;
     return {
       platform,
@@ -431,6 +441,12 @@ export async function completeSinotradeLogin(
         otherPlatform,
         config,
       );
+      if (isSinotradeOfficialLoginError(challenge)) {
+        closed = await closeBrowserSession(binding, browser);
+        if (isSinotradeServiceSuspendedMessage(challenge.message))
+          throw serviceSuspendedError(otherPlatform);
+        throw new SinotradeConnectionError(challenge.message);
+      }
       return {
         webState,
         pending: {
@@ -553,6 +569,12 @@ export async function signInSinotradeUnattended(
     throw error;
   }
   if (challenge.step === "ready") return;
+  // 官方在登入頁顯示暫停服務／系統維護不是登入失效，不得把平台標成未連線或要求重新連線。
+  if (
+    isSinotradeOfficialLoginError(challenge) &&
+    isSinotradeServiceSuspendedMessage(challenge.message)
+  )
+    throw serviceSuspendedError(platform);
   throw new SinotradeUnattendedLoginError(
     platform,
     challenge.step,
@@ -583,6 +605,7 @@ async function reloginSinotradePlatform(
     waitUntil: "domcontentloaded",
     timeout: NAVIGATION_TIMEOUT_MS,
   });
+  if (platform === "savings") rejectSavingsMaintenance(new URL(page.url()));
   await signInSinotradeUnattended(browser, platform, config);
 }
 

@@ -1,16 +1,8 @@
-import { createSyncExecution } from "../../features/sync/execution";
+import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
-import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
-import { SYNC_SCOPE_ALL, type SyncOutcome } from "../../features/sync/types";
-import {
-  SyncAlreadyRunningError,
-  NeedsUserActionError,
-} from "../../features/sync/errors";
+import type { SyncTrigger } from "../../db";
+import type { SyncOutcome } from "../../features/sync/types";
+import { NeedsUserActionError } from "../../features/sync/errors";
 import {
   requireConnectorSettings,
   encryptConnectorConfig,
@@ -58,59 +50,36 @@ export type ObankSyncOverrides = {
   captcha?: string;
 };
 
-export async function prepareObankCaptchaSession(env: Env) {
+export async function prepareObankCaptchaSession(env: SyncEnv) {
   const connectorId = "obank";
-  const runId = crypto.randomUUID();
-  const lockRowId = canonicalSyncLockRowId(connectorId);
-  const locked = await acquireSyncJobLock(env.DB, {
-    lockRowId,
-    scope: SYNC_SCOPE_ALL,
-    trigger: "manual",
-    runId,
-    leaseMs: 3 * 60 * 1000,
-  });
-  if (!locked) throw new SyncAlreadyRunningError(connectorId);
-
-  const execution = createSyncExecution(
-    env,
-    { lockRowId, runId },
-    { deadline: Date.now() + 3 * 60 * 1000 },
+  const settings = await requireConnectorSettings(env.DB, connectorId);
+  const stored = await decryptJson<Record<string, unknown>>(
+    settings.encrypted_config,
+    configEncryptionKey(env),
   );
-  try {
-    return await execution.run(async (env) => {
-      const settings = await requireConnectorSettings(env.DB, connectorId);
-      const stored = await decryptJson<Record<string, unknown>>(
-        settings.encrypted_config,
-        configEncryptionKey(env),
-      );
-      const config = parseObankConfig({
+  const config = parseObankConfig({
+    ...stored,
+    ...parsePublicConnectorConfig(connectorId, settings.public_config),
+  });
+  const prepared = await prepareObankCaptcha(config);
+  await updateConnectorEncryptedConfig(
+    env.DB,
+    connectorId,
+    await encryptJson(
+      {
         ...stored,
-        ...parsePublicConnectorConfig(connectorId, settings.public_config),
-      });
-      const prepared = await prepareObankCaptcha(config);
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(
-          {
-            ...stored,
-            pendingSession: prepared.pendingSession,
-            pendingSessionExpiresAt: prepared.pendingSessionExpiresAt,
-          },
-          configEncryptionKey(env),
-        ),
-      );
-      return {
-        captchaImage: prepared.captchaImage,
-        expiresAt: prepared.pendingSessionExpiresAt,
-        captchaLength: 4,
-        captchaKind: "alphanumeric" as const,
-      };
-    });
-  } finally {
-    execution.stop();
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
-  }
+        pendingSession: prepared.pendingSession,
+        pendingSessionExpiresAt: prepared.pendingSessionExpiresAt,
+      },
+      configEncryptionKey(env),
+    ),
+  );
+  return {
+    captchaImage: prepared.captchaImage,
+    expiresAt: prepared.pendingSessionExpiresAt,
+    captchaLength: 4,
+    captchaKind: "alphanumeric" as const,
+  };
 }
 
 export async function syncObank(
