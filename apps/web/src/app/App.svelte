@@ -104,17 +104,22 @@
   }
 
   onMount(() => {
-    const canonicalHash = routeHash(view, connectorTarget);
-    if (!initialRoute || window.location.hash !== canonicalHash)
+    const replaceHash = (hash: string) => {
       window.history.replaceState(
         null,
         "",
-        `${window.location.pathname}${window.location.search}${canonicalHash}`,
+        `${window.location.pathname}${window.location.search}${hash}`,
       );
+    };
+    const canonicalHash = routeHash(view, connectorTarget);
+    if (!initialRoute || window.location.hash !== canonicalHash)
+      replaceHash(canonicalHash);
 
     const handleHashChange = () => {
       const next = parseRouteHash(window.location.hash);
       if (!next) return;
+      const nextHash = routeHash(next.view, next.connectorId);
+      if (window.location.hash !== nextHash) replaceHash(nextHash);
       if (next.view === view && next.connectorId === connectorTarget) return;
       view = next.view;
       connectorTarget = next.connectorId;
