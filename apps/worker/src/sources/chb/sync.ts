@@ -1,16 +1,10 @@
-import { createSyncExecution } from "../../features/sync/execution";
+import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
-import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
+import type { SyncTrigger } from "../../db";
 import { SYNC_SCOPE_ALL, type SyncOutcome } from "../../features/sync/types";
 import {
   ManualCaptchaRequiredError,
   NeedsUserActionError,
-  SyncAlreadyRunningError,
 } from "../../features/sync/errors";
 import {
   requireConnectorSettings,
@@ -71,66 +65,43 @@ function withoutChallenge<T extends Record<string, unknown>>(value: T) {
 }
 
 /** 人工驗證碼：開啟登入頁取得驗證碼圖片，保留 Browser session 等待使用者輸入。 */
-export async function prepareChbCaptchaSession(env: Env) {
+export async function prepareChbCaptchaSession(env: SyncEnv) {
   const connectorId = "chb";
-  const runId = crypto.randomUUID();
-  const lockRowId = canonicalSyncLockRowId(connectorId);
-  const locked = await acquireSyncJobLock(env.DB, {
-    lockRowId,
-    scope: SYNC_SCOPE_ALL,
-    trigger: "manual",
-    runId,
-    leaseMs: 3 * 60 * 1000,
-  });
-  if (!locked) throw new SyncAlreadyRunningError(connectorId);
-
-  const execution = createSyncExecution(
-    env,
-    { lockRowId, runId },
-    { deadline: Date.now() + 3 * 60 * 1000 },
+  const settings = await requireConnectorSettings(env.DB, connectorId);
+  const stored = await decryptJson<Record<string, unknown>>(
+    settings.encrypted_config,
+    configEncryptionKey(env),
   );
-  try {
-    return await execution.run(async (env) => {
-      const settings = await requireConnectorSettings(env.DB, connectorId);
-      const stored = await decryptJson<Record<string, unknown>>(
-        settings.encrypted_config,
-        configEncryptionKey(env),
-      );
-      const config = parseChbConfig({
-        ...stored,
-        ...parsePublicConnectorConfig(connectorId, settings.public_config),
-      });
-      const prepared = await prepareChbCaptcha(env.BROWSER, config);
-      const saved = await updateConnectorEncryptedConfigIfCurrent(
-        env.DB,
-        connectorId,
-        settings.encrypted_config,
-        await encryptJson(
-          {
-            ...withoutChallenge(stored),
-            browserSessionId: prepared.browserSessionId,
-            browserSessionExpiresAt: prepared.browserSessionExpiresAt,
-            captchaDigitCount: prepared.captchaDigitCount,
-          },
-          configEncryptionKey(env),
-        ),
-      );
-      if (!saved) {
-        throw new NeedsUserActionError(
-          "彰化銀行設定在驗證期間已變更，請重新取得驗證碼。",
-        );
-      }
-      return {
-        captchaImage: prepared.captchaImage,
-        expiresAt: prepared.browserSessionExpiresAt,
-        digitCount: prepared.captchaDigitCount,
-        captchaKind: "numeric" as const,
-      };
-    });
-  } finally {
-    execution.stop();
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
+  const config = parseChbConfig({
+    ...stored,
+    ...parsePublicConnectorConfig(connectorId, settings.public_config),
+  });
+  const prepared = await prepareChbCaptcha(env.BROWSER, config);
+  const saved = await updateConnectorEncryptedConfigIfCurrent(
+    env.DB,
+    connectorId,
+    settings.encrypted_config,
+    await encryptJson(
+      {
+        ...withoutChallenge(stored),
+        browserSessionId: prepared.browserSessionId,
+        browserSessionExpiresAt: prepared.browserSessionExpiresAt,
+        captchaDigitCount: prepared.captchaDigitCount,
+      },
+      configEncryptionKey(env),
+    ),
+  );
+  if (!saved) {
+    throw new NeedsUserActionError(
+      "彰化銀行設定在驗證期間已變更，請重新取得驗證碼。",
+    );
   }
+  return {
+    captchaImage: prepared.captchaImage,
+    expiresAt: prepared.browserSessionExpiresAt,
+    digitCount: prepared.captchaDigitCount,
+    captchaKind: "numeric" as const,
+  };
 }
 
 /**

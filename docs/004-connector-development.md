@@ -186,7 +186,7 @@ promotion 放在同一 D1 batch，沿用來源的 lock 與設定版本 guard。�
 - 同一 connector 的所有 scope 共用 canonical lock。
 - 手動／排程必須把 `createSyncExecution` 的 scoped env 傳給來源同步，不得改用原始 DB 寫入金融資料、session、cursor 或結果。CAPTCHA preparation 同樣使用 scoped env，並維持 3 分鐘期限。Browser 透過共用 launch／connect helper 接收取消訊號；durable HTTP client 傳遞 `syncSignal`。
 - 一般同步的 connector 在登入成功、開始取得資料時呼叫 `reportSyncProgress("fetching")`（`sources/sync-progress.ts`）；登入與儲存階段由共用執行流程回報。
-- 需要 CAPTCHA／OTP 時，runtime registry 提供 `challenge`（`prepare` 與保底的 `failureCode`），route 依此註冊 `POST /connectors/:id/captcha`。準備失敗的錯誤沿用 `classifySyncError`，錯誤未宣告代碼時回傳該來源的 `failureCode`（HTTP 502）；route 只處理輸入驗證，不新增來源錯誤判斷。
+- 需要 CAPTCHA／OTP 時，runtime registry 提供 `challenge`（`prepare` 與保底的 `failureCode`），route 依此註冊 `POST /connectors/:id/captcha`。`prepareConnectorChallenge` 透過 `withManualChallengeLock` 取得 3 分鐘鎖與 scoped env；失敗時沿用 `classifySyncError` 寫入 `sync_jobs` 的 `last_run_at` 與錯誤（原本已是 `needs_user_action` 且本次為一般暫時性失敗時，保留原狀態與非短效 OTP 的既有錯誤代碼，避免排程提前重試或隱藏人工驗證入口），錯誤未宣告代碼時回傳並記錄該來源的 `failureCode`（HTTP 502）；route 只處理輸入驗證，不新增來源錯誤判斷。
 - 手動同步一律由 route 依 runtime registry 註冊 `POST /connectors/:id/sync`，不在 `features/sync/route.ts` 為個別來源新增路由。需要驗證碼、OTP 等接續參數時，在 registry 該來源的 `syncBody` 宣告 Zod schema 與格式錯誤訊息；沒有接續參數的來源省略 `syncBody`，route 不讀取 body。
 - API 型 CAPTCHA 來源（兆豐、王道、將來銀行）的自動辨識使用 `sources/captcha-retry.ts` 的 `runAutoCaptchaAttempts`，規則與台新相同：每輪取得新驗證碼、辨識並登入，最多辨識六張、最多向銀行送出三次登入。辨識結果不符格式時拋出 `CaptchaUnreadableError`，不送出登入、不扣登入額度；只有銀行明確回覆驗證碼錯誤時扣登入額度並換新驗證碼。帳密遭拒、登入結果不明或辨識服務不可用立即停止，不重送帳密；耗盡時分別提示登入送出次數或辨識上限，並標記 `needs_user_action`。人工輸入的驗證碼只使用一次。重試只記 `auto_captcha_retry` 的來源、結果分類、累計辨識與登入次數。Browser 型來源因換圖、重開頁面與時間預算各不相同，仍維持各自的重試實作。
 - 排程不得主動寄送 OTP；需要互動時標記 `needs_user_action`。
@@ -723,9 +723,9 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 - **欄位辨識**：登入頁只限定單一可見的驗證表單或憑證對話框；憑證 origin（`ca.sinotrade.com.tw`）的整頁屬於同一流程，但仍逐項以已知語意對應（生日、OTP 收取方式與地址、驗證碼、同意條款）。無法辨識的欄位、互動式 reCAPTCHA 或兩個相同用途的按鈕都不提交；送出前核對按鈕的文字、可見性與可用狀態。官方「取得驗證碼」按鈕要選好收取方式才出現，若隨後出現需要決定的欄位（例如多個收取地址），先回傳新欄位而不寄送。
 - **使用者操作**：寄送 OTP 與同意條款都必須由使用者明確操作，不在狀態恢復、錯誤重試或排程中執行。載入電子憑證與平台完成不涉及使用者決定，前端可在使用者上一個操作之後接續，狀態恢復時不接續。
 - **同意條款後**：官方會簽發並佈署憑證，再回到登入頁，不會自動繼續登入。該次請求最長連線 60 秒，等憑證視窗關閉且登入頁已保存 `TWCACertIdxRef` 後，以已儲存帳密重新登入一次。簽發後官方可能短暫查不到新憑證（`rcode=8040`），只有這個回應會依序等待 4、8、12、16、20 秒後重試，整段最多 85 秒；其他被拒絕的登入不重試。
-- **官方錯誤對話框**：官方以 `.ant-modal-confirm-error`（例如暫停服務）回應時不會再出現任何步驟，因此停止輪詢並回報 `blocked`，附上遮蔽身分證格式字串並限制長度的訊息；`connect` 開始時遇到則直接關閉 Browser。
+- **官方錯誤對話框**：官方以 `.ant-modal-confirm-error` 回應時不會再出現任何步驟，因此停止輪詢並回報 `blocked`，附上遮蔽身分證格式字串並限制長度的訊息；`connect` 開始時遇到直接關閉 Browser。若對話框訊息屬於暫停服務／系統維護（含「暫停服務」、「系統維護」、「維護中」），在 `connect`、`connect/verify` 與 `connect/complete` 皆改以 `SinotradeServiceSuspendedError` 固定訊息回報並關閉 Browser、清除 pending reference（`accept_terms` 先保留已簽發憑證，`connect/complete` 先保留第一個平台已完成的狀態），不帶官方訊息原文；`connect/complete` 切到第二平台若為非維護官方錯誤，則維持回傳 `webState` 與 pending 驗證，不丟棄第一個平台。
 - **兩個平台**：`connect/complete` 驗證目前平台後，在同一個 Browser 還原另一平台並檢查登入。官方把同一張憑證佈署到兩個平台，沒有自己憑證的平台改用另一平台的憑證還原，不另外簽發。兩邊都可查詢才回傳 `connected`；仍需登入時以已儲存帳密嘗試一次並回傳 `verification_required`。只有明確未登入時才重新提交帳密。
-- **中斷與取消**：同意條款後就把已簽發的憑證存成未驗證的平台狀態（`authenticated: false`），之後失敗、逾時或取消都不必再收一次 OTP；只有 `connect/complete` 成功才標記為已連線。`connect/cancel` 關閉並清除 pending reference，保留帳密與已完成的認證。開始、驗證、完成、取消與同步共用連線鎖；發現工作階段逾時時立即關閉 Browser。設定寫入使用 CAS，回應帶 `Cache-Control: no-store` 與 `Referrer-Policy: no-referrer`。
+- **中斷與取消**：同意條款後就把已簽發的憑證存成未驗證的平台狀態（`authenticated: false`），之後失敗、逾時或取消都不必再收一次 OTP；只有 `connect/complete` 成功才標記為已連線。`connect/cancel` 關閉並清除 pending reference，保留帳密與已完成的認證，且不改寫 `sync_jobs` 的嘗試時間。開始、驗證、完成、取消與同步共用連線鎖（`withManualChallengeLock`）；開始、驗證或完成失敗時一併更新 `sync_jobs.last_run_at` 與錯誤原因，並保留既有 `needs_user_action` 狀態；發現工作階段逾時時立即關閉 Browser。設定寫入使用 CAS，回應帶 `Cache-Control: no-store` 與 `Referrer-Policy: no-referrer`。
 - 生日與 OTP 只存在當次請求與官方頁面，不寫入設定、公開狀態、cursor、log 或 raw。
 
 #### 保存的狀態
@@ -736,9 +736,9 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 - 官方登入約 24 小時失效，排程每天約同一時間執行，保存的登入常在查詢前確認與查詢之間的幾秒到期，而查詢途中重新登入容易遇到官方頁面沒有回應。因此每次同步都先在同一個 Browser 依序登入新理財網、豐存股：還原保存的 cookie 與憑證、移除過期 token、送出已儲存帳密一次、載入已儲存的憑證，再確認登入生效（新理財網查第一個帳戶的庫存，豐存股開總覽），之後才查詢。豐存股還原時保留新理財網剛取得的父網域 cookie；保存的豐存股 cookie 仍有效時登入頁可能直接轉到總覽而不送帳密，此時沿用該登入。
 - 每次同步每個平台只送一次帳密。確認通過後的查詢若回應未登入，照原錯誤停止，不送第二次帳密，也不把平台存成未連線。403、5xx 與格式錯誤不重送帳密。
-- 新理財網 API 回應官方暫停服務（HTTP 405、`errorType: "AccessError"`、訊息含「暫停服務」）時，以固定訊息回報並停止，不再送帳密、不更新持倉，也不改變已保存的登入狀態。
+- 新理財網 API（HTTP 405、`errorType: "AccessError"`）或登入頁錯誤對話框回應官方暫停服務／系統維護（訊息含「暫停服務」、「系統維護」或「維護中」）時，以 `SinotradeServiceSuspendedError` 固定訊息回報一般失敗並停止，不再送帳密、不更新持倉，也不把平台存成 `authenticated: false`；服務恢復後排程自行恢復。
 - 豐存股維護時所有頁面都轉到 `/Main/Maintain`。同步、開始連線與完成連線時遇到維護頁，以「豐存股系統維護中」的一般失敗回報並停止，不送豐存股帳密、不更新持倉，也不把平台存成 `authenticated: false`；維護結束後排程自行恢復。
-- 官方要求生日、OTP 或條款、拒絕登入、登入頁顯示暫停服務等錯誤，或登入後的確認仍回應未登入（401、豐存股導回登入頁、新理財網沒有 token）時，回報 `SINOTRADE_CONNECTION_REQUIRED`，並把該平台存成 `authenticated: false`（保留帳密與憑證）。之後的同步在送出帳密前就停止，直到使用者重新連線，避免每天重送被拒絕的密碼而鎖住帳戶。
+- 官方要求生日、OTP 或條款、拒絕登入、登入頁顯示其他官方錯誤，或登入後的確認仍回應未登入（401、豐存股導回登入頁、新理財網沒有 token）時，回報 `SINOTRADE_CONNECTION_REQUIRED`，並把該平台存成 `authenticated: false`（保留帳密與憑證）。之後的同步在送出帳密前就停止，直到使用者重新連線，避免每天重送被拒絕的密碼而鎖住帳戶。
 - 自動登入時官方頁面仍在切換或沒有回應、讀不到任何官方步驟，屬瀏覽器異常而非官方要求驗證，以一般同步失敗回報，不把平台存成 `authenticated: false`。
 - 每次自動登入記錄 `sinotrade_session_relogin`（平台、停下的步驟與耗時），自動登入中斷與同步失敗分別記錄 `sinotrade_session_relogin_failed` 與 `sinotrade_sync_failed`（只記步驟、平台、階段、錯誤類別與耗時），不記帳號、頁面文字或官方訊息。
 

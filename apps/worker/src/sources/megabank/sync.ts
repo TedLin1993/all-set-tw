@@ -1,17 +1,9 @@
-import { createSyncExecution } from "../../features/sync/execution";
+import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
-import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
+import type { SyncTrigger } from "../../db";
 import { SYNC_SCOPE_ALL, type SyncOutcome } from "../../features/sync/types";
-import {
-  SyncAlreadyRunningError,
-  NeedsUserActionError,
-} from "../../features/sync/errors";
+import { NeedsUserActionError } from "../../features/sync/errors";
 import {
   requireConnectorSettings,
   encryptConnectorConfig,
@@ -67,79 +59,56 @@ export type MegabankSyncOverrides = {
   otp?: string;
 };
 
-export async function prepareMegabankCaptchaSession(env: Env) {
+export async function prepareMegabankCaptchaSession(env: SyncEnv) {
   const connectorId = "megabank";
-  const runId = crypto.randomUUID();
-  const lockRowId = canonicalSyncLockRowId(connectorId);
-  const locked = await acquireSyncJobLock(env.DB, {
-    lockRowId,
-    scope: SYNC_SCOPE_ALL,
-    trigger: "manual",
-    runId,
-    leaseMs: 3 * 60 * 1000,
-  });
-  if (!locked) throw new SyncAlreadyRunningError(connectorId);
-
-  const execution = createSyncExecution(
-    env,
-    { lockRowId, runId },
-    { deadline: Date.now() + 3 * 60 * 1000 },
+  const settings = await requireConnectorSettings(env.DB, connectorId);
+  const stored = await decryptJson<Record<string, unknown>>(
+    settings.encrypted_config,
+    configEncryptionKey(env),
   );
-  try {
-    return await execution.run(async (env) => {
-      const settings = await requireConnectorSettings(env.DB, connectorId);
-      const stored = await decryptJson<Record<string, unknown>>(
-        settings.encrypted_config,
-        configEncryptionKey(env),
-      );
-      const config = parseMegabankConfig({
+  const config = parseMegabankConfig({
+    ...stored,
+    ...parsePublicConnectorConfig(connectorId, settings.public_config),
+  });
+  const tracking = trackMegabankState(
+    env,
+    stored,
+    config,
+    settings.encrypted_config,
+    "manual",
+    "captcha",
+  );
+  const prepared = await prepareMegabankCaptcha(
+    config,
+    createMegabankEgressFetcher(env.MEGABANK_EGRESS),
+    tracking,
+  );
+  const saved = await updateConnectorEncryptedConfigIfCurrent(
+    env.DB,
+    connectorId,
+    tracking.encryptedConfig,
+    await encryptJson(
+      {
         ...stored,
-        ...parsePublicConnectorConfig(connectorId, settings.public_config),
-      });
-      const tracking = trackMegabankState(
-        env,
-        stored,
-        config,
-        settings.encrypted_config,
-        "manual",
-        "captcha",
-      );
-      const prepared = await prepareMegabankCaptcha(
-        config,
-        createMegabankEgressFetcher(env.MEGABANK_EGRESS),
-        tracking,
-      );
-      const saved = await updateConnectorEncryptedConfigIfCurrent(
-        env.DB,
-        connectorId,
-        tracking.encryptedConfig,
-        await encryptJson(
-          {
-            ...stored,
-            // 裝置已在向銀行請求前保存；這裡只追加短暫的驗證工作階段。
-            ...prepared.device,
-            pendingSession: prepared.pendingSession,
-            pendingSessionExpiresAt: prepared.pendingSessionExpiresAt,
-          },
-          configEncryptionKey(env),
-        ),
-      );
-      if (!saved) {
-        throw new NeedsUserActionError(
-          "兆豐銀行設定在驗證期間已變更，請重新取得驗證碼。",
-        );
-      }
-      return {
-        captchaImage: prepared.captchaImage,
-        expiresAt: prepared.pendingSessionExpiresAt,
-        captchaLength: 5,
-        captchaKind: "numeric" as const,
-      };
-    });
-  } finally {
-    execution.stop();
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
+        // 裝置已在向銀行請求前保存；這裡只追加短暫的驗證工作階段。
+        ...prepared.device,
+        pendingSession: prepared.pendingSession,
+        pendingSessionExpiresAt: prepared.pendingSessionExpiresAt,
+      },
+      configEncryptionKey(env),
+    ),
+  );
+  if (!saved) {
+    throw new NeedsUserActionError(
+      "兆豐銀行設定在驗證期間已變更，請重新取得驗證碼。",
+    );
   }
+  return {
+    captchaImage: prepared.captchaImage,
+    expiresAt: prepared.pendingSessionExpiresAt,
+    captchaLength: 5,
+    captchaKind: "numeric" as const,
+  };
 }
 
 function megabankStoredConfigAfterSync(stored: Record<string, unknown>) {

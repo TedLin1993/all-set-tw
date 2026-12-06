@@ -1101,4 +1101,37 @@ describe("證券原生欄位與驗證授權", () => {
       vi.useRealTimers();
     }
   });
+
+  it("送出驗證前頁面已顯示官方維護對話框時回傳該 blocked 狀態，不誤判為步驟已變更", async () => {
+    const page = {
+      url: () => "https://www.sinotrade.com.tw/newweb/SinoTrade_login/",
+      target: () => ({ opener: () => null }),
+      frames: () => [
+        {
+          url: () => "https://www.sinotrade.com.tw/newweb/SinoTrade_login/",
+          evaluate: vi.fn(async () => ({
+            scope: null,
+            inputs: [],
+            buttons: [],
+            certificatePrompt: false,
+            recaptchaVisible: false,
+            officialError: "系統維護中，暫停服務",
+          })),
+        },
+      ],
+    };
+    const browser = {
+      pages: vi.fn(async () => [page]),
+    } as unknown as Browser;
+    const result = await submitSinotradeVerification(browser, "newweb", {
+      action: "confirm_certificate",
+      values: {},
+    });
+    expect(result).toEqual({
+      step: "blocked",
+      fields: [],
+      actions: [],
+      message: "永豐證券官方回應錯誤：系統維護中，暫停服務",
+    });
+  });
 });

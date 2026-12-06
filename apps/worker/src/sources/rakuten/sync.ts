@@ -1,14 +1,8 @@
-import { createSyncExecution } from "../../features/sync/execution";
+import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
-import { canonicalSyncLockRowId } from "../../features/sync/lock";
+import type { SyncTrigger } from "../../db";
+import type { SyncOutcome } from "../../features/sync/types";
 import {
-  acquireSyncJobLock,
-  releaseSyncJobLock,
-  type SyncTrigger,
-} from "../../db";
-import { SYNC_SCOPE_ALL, type SyncOutcome } from "../../features/sync/types";
-import {
-  SyncAlreadyRunningError,
   ManualCaptchaRequiredError,
   NeedsUserActionError,
 } from "../../features/sync/errors";
@@ -51,59 +45,36 @@ export type RakutenSyncOverrides = {
   captcha?: string;
 };
 
-export async function prepareRakutenCaptchaSession(env: Env) {
+export async function prepareRakutenCaptchaSession(env: SyncEnv) {
   const connectorId = "rakuten";
-  const runId = crypto.randomUUID();
-  const lockRowId = canonicalSyncLockRowId(connectorId);
-  const locked = await acquireSyncJobLock(env.DB, {
-    lockRowId,
-    scope: SYNC_SCOPE_ALL,
-    trigger: "manual",
-    runId,
-    leaseMs: 3 * 60 * 1000,
-  });
-  if (!locked) throw new SyncAlreadyRunningError(connectorId);
-
-  const execution = createSyncExecution(
-    env,
-    { lockRowId, runId },
-    { deadline: Date.now() + 3 * 60 * 1000 },
+  const settings = await requireConnectorSettings(env.DB, connectorId);
+  const stored = await decryptJson<Record<string, unknown>>(
+    settings.encrypted_config,
+    configEncryptionKey(env),
   );
-  try {
-    return await execution.run(async (env) => {
-      const settings = await requireConnectorSettings(env.DB, connectorId);
-      const stored = await decryptJson<Record<string, unknown>>(
-        settings.encrypted_config,
-        configEncryptionKey(env),
-      );
-      const publicStored = settings.public_config
-        ? JSON.parse(settings.public_config)
-        : {};
-      const config = parseRakutenConfig({ ...stored, ...publicStored });
-      const prepared = await prepareRakutenCaptcha(env.BROWSER, config);
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(
-          {
-            ...stored,
-            browserSessionId: prepared.browserSessionId,
-            browserSessionExpiresAt: prepared.browserSessionExpiresAt,
-          },
-          configEncryptionKey(env),
-        ),
-      );
-      return {
-        captchaImage: prepared.captchaImage,
-        expiresAt: prepared.browserSessionExpiresAt,
-        captchaLength: prepared.captchaLength,
-        captchaKind: "alphanumeric" as const,
-      };
-    });
-  } finally {
-    execution.stop();
-    await releaseSyncJobLock(env.DB, lockRowId, runId);
-  }
+  const publicStored = settings.public_config
+    ? JSON.parse(settings.public_config)
+    : {};
+  const config = parseRakutenConfig({ ...stored, ...publicStored });
+  const prepared = await prepareRakutenCaptcha(env.BROWSER, config);
+  await updateConnectorEncryptedConfig(
+    env.DB,
+    connectorId,
+    await encryptJson(
+      {
+        ...stored,
+        browserSessionId: prepared.browserSessionId,
+        browserSessionExpiresAt: prepared.browserSessionExpiresAt,
+      },
+      configEncryptionKey(env),
+    ),
+  );
+  return {
+    captchaImage: prepared.captchaImage,
+    expiresAt: prepared.browserSessionExpiresAt,
+    captchaLength: prepared.captchaLength,
+    captchaKind: "alphanumeric" as const,
+  };
 }
 
 /**

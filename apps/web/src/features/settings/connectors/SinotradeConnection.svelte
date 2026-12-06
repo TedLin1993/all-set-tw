@@ -60,6 +60,7 @@
     demoMode = false,
     disabled = false,
     busy = $bindable(false),
+    hasError = $bindable(false),
     onChanged,
     onConnected,
     onCancelled,
@@ -77,6 +78,7 @@
     demoMode?: boolean;
     disabled?: boolean;
     busy?: boolean;
+    hasError?: boolean;
     onChanged: () => Promise<void>;
     onConnected?: () => void;
     onCancelled?: () => void;
@@ -632,10 +634,15 @@
     return () => clearInterval(timer);
   });
 
+  $effect(() => {
+    hasError = Boolean(error);
+  });
+
   onDestroy(() => {
     destroyed = true;
     values = {};
     busy = false;
+    hasError = false;
   });
 </script>
 
