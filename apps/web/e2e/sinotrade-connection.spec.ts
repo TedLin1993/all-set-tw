@@ -834,3 +834,46 @@ test("重整只讀取已完成的平台，按下確認才完成連線", async ({
     "/api/connectors/sinotrade/connect/complete",
   ]);
 });
+
+test("自動接續完成連線時第二平台維護並關閉工作階段，不殘留倒數與確認並繼續按鈕", async ({
+  page,
+}) => {
+  const settings = createSettings({
+    sinotradePlatforms: { newweb: true, savings: false },
+  });
+  await setupApi(page, settings, (path) => {
+    if (path.endsWith("/connect")) {
+      settings.verificationPending = true;
+      return { json: challengeResponse("newweb", readyChallenge) };
+    }
+    if (path.endsWith("/complete")) {
+      settings.verificationPending = false;
+      settings.sinotradePlatforms = { newweb: true, savings: false };
+      return {
+        status: 500,
+        json: {
+          error: {
+            code: "SYNC_FAILED",
+            message: "永豐證券豐存股系統維護中，請稍後再試。",
+          },
+        },
+      };
+    }
+    throw new Error("Unexpected request: " + path);
+  });
+  const details = await openSinotrade(page);
+  await details
+    .getByRole("button", { name: "連線並同步", exact: true })
+    .click();
+  await expect(
+    details
+      .getByRole("alert")
+      .getByText("永豐證券豐存股系統維護中，請稍後再試。", {
+        exact: true,
+      }),
+  ).toBeVisible();
+  await expect(
+    details.getByRole("button", { name: "確認並繼續", exact: true }),
+  ).toHaveCount(0);
+  await expect(details.getByText(/請於 .* 內完成驗證/)).toHaveCount(0);
+});
