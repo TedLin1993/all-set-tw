@@ -20,6 +20,7 @@ import {
   type SinotradeConfig,
   type SinotradePlatform,
 } from "./session-protocol";
+import { isSinotradeServiceSuspendedMessage } from "./protocol";
 
 const CERTIFICATE_HOST = "ca.sinotrade.com.tw";
 /** Passed into the page: evaluated functions cannot capture module scope. */
@@ -1081,6 +1082,11 @@ export async function submitSinotradeVerification(
   config: SinotradeConfig,
 ) {
   const state = await inspectResponsive(browser, platform);
+  if (
+    isSinotradeOfficialLoginError(state.challenge) &&
+    isSinotradeServiceSuspendedMessage(state.challenge.message)
+  )
+    return state.challenge;
   if (
     state.scope === undefined ||
     !state.challenge.actions.includes(input.action) ||

@@ -551,6 +551,7 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         pendingConfig,
       );
       expect(nonMaintenance.webState.newweb?.authenticated).toBe(true);
+      expect(nonMaintenance.webState.savings?.authenticated).toBe(false);
       expect(nonMaintenance.pending).toMatchObject({
         platform: "savings",
         challenge: {
@@ -561,7 +562,7 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
       expect(nonMaintenance.suspended).toBeUndefined();
       expect(browserMocks.close).not.toHaveBeenCalled();
 
-      // 3. completeSinotradeLogin 第二平台遇到暫停服務對話框 → 關閉 Browser，並回傳第一平台 webState 與 suspended。
+      // 3. completeSinotradeLogin 第二平台遇到暫停服務對話框 → 關閉 Browser，保存第一平台並還原第二平台原有的認證狀態。
       browserMocks.close.mockReset().mockResolvedValue(true);
       pendingBrowser(
         savingsPage({ afterGoto: `${SINOTRADE_ORIGINS.savings}/Login` }),
@@ -574,6 +575,7 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         pendingConfig,
       );
       expect(suspendedOther.webState.newweb?.authenticated).toBe(true);
+      expect(suspendedOther.webState.savings?.authenticated).toBe(true);
       expect(suspendedOther.pending).toBeUndefined();
       expect(suspendedOther.suspended).toBeInstanceOf(
         SinotradeServiceSuspendedError,

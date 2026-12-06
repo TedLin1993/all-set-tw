@@ -473,7 +473,10 @@ export async function completeSinotradeLogin(
     } catch (error) {
       if (error instanceof SinotradeServiceSuspendedError) {
         closed = await closeBrowserSession(binding, browser);
-        return { webState, suspended: error };
+        return {
+          webState: { ...config.webState, [platform]: state },
+          suspended: error,
+        };
       }
       throw error;
     }
