@@ -6,7 +6,6 @@ const BASE_URL = "https://invoiceapp.nat.gov.tw/UIAPAPP/api/";
 // response. It is not the same as the version shown in Google Play.
 const DEFAULT_APP_VERSION = "7.9000.40";
 const DEFAULT_OS = "Android";
-const REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_API_KEY =
   "xkRT21hZ3uDJehRthVlDAdfzpAoPLEoKpTAKyR/eB2iMqErmM7U5IVC6G5eHD/MN";
 
@@ -108,7 +107,6 @@ export class EInvoiceClient {
       method: "POST",
       headers: { ...this.headers, ...headers },
       body: requestBody,
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
     return this.readResponse(res, path, cryptoKey);
   }
