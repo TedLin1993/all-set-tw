@@ -106,6 +106,29 @@ describe("外部請求的授權邊界", () => {
     },
   );
 
+  it("JWKS 請求帶有 AbortSignal，逾時中止時回 401", async () => {
+    // 使用不同的 team domain，避開前面案例留下的 JWKS 快取。
+    const fetchMock = vi.fn(
+      async (_url: string, _init?: RequestInit): Promise<Response> => {
+        throw new DOMException("The operation timed out.", "TimeoutError");
+      },
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const { api, mutation } = app();
+    const response = await api.request(
+      "https://example.com/resource",
+      {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": await token("valid") },
+      },
+      { ...env, TEAM_DOMAIN: "https://stalled-access.cloudflareaccess.com" },
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(response.status).toBe(401);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
   it("本機跳過登入必須明確啟用", async () => {
     const { api, mutation } = app();
     expect(

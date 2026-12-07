@@ -25,6 +25,7 @@ type AccessJwks = {
 };
 
 const JWKS_CACHE_TTL_MS = 60 * 60 * 1000;
+const JWKS_FETCH_TIMEOUT_MS = 10_000;
 
 // Per-isolate only: the Cache API is unavailable to Workers behind Access.
 // Share settled values only. A pending fetch belongs to the request that
@@ -137,7 +138,9 @@ async function getAccessJwks(teamDomain: string) {
     return cachedJwks.value;
   }
 
-  const response = await fetch(url);
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(JWKS_FETCH_TIMEOUT_MS),
+  });
   if (!response.ok)
     throw new Error("Could not fetch Cloudflare Access signing keys.");
 
