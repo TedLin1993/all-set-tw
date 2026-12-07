@@ -4,7 +4,7 @@ import {
   FUBON_CREDIT_ACCOUNT_ID,
   classifyFubonLoginResponse,
   deriveFubonPaymentState,
-  fubonBillPaidState,
+  fubonPaymentStateToIsPaid,
   fubonTransactionRange,
   isFubonTransactionPageTruncated,
   parseFubonBill,
@@ -316,7 +316,9 @@ describe("台北富邦信用卡", () => {
     });
     if (!status.hasCreditCard) throw new Error("expected card");
     expect(deriveFubonPaymentState(status, NOW)).toBe("payment_processing");
-    expect(fubonBillPaidState(status, NOW)).toBe(true);
+    expect(
+      fubonPaymentStateToIsPaid(deriveFubonPaymentState(status, NOW)),
+    ).toBe(true);
     const bill = parseFubonData(payloads(), NOW).creditCardBills[0];
     expect(bill).toMatchObject({
       sourceId: "fubon:card:bill:2026-09",
@@ -335,16 +337,25 @@ describe("台北富邦信用卡", () => {
   it("剩餘應繳為 0 視為已繳；未繳款且無已繳金額視為待繳", () => {
     const status = parseFubonCardStatus(statusHtml);
     if (!status.hasCreditCard) throw new Error("expected card");
-    expect(fubonBillPaidState({ ...status, remainingAmount: 0 }, NOW)).toBe(
-      true,
-    );
     expect(
-      fubonBillPaidState({ ...status, paidAmount: 0, autopay: false }, NOW),
+      fubonPaymentStateToIsPaid(
+        deriveFubonPaymentState({ ...status, remainingAmount: 0 }, NOW),
+      ),
+    ).toBe(true);
+    expect(
+      fubonPaymentStateToIsPaid(
+        deriveFubonPaymentState(
+          { ...status, paidAmount: 0, autopay: false },
+          NOW,
+        ),
+      ),
     ).toBe(false);
     expect(
-      fubonBillPaidState(
-        { ...status, paymentStatus: "已繳款", remainingAmount: 0 },
-        NOW,
+      fubonPaymentStateToIsPaid(
+        deriveFubonPaymentState(
+          { ...status, paymentStatus: "已繳款", remainingAmount: 0 },
+          NOW,
+        ),
       ),
     ).toBe(true);
   });

@@ -5,9 +5,6 @@
 import type { CathayApiSession } from "./loan-detail";
 import type { CathayLoanRecord } from "./loan-overview";
 
-export const CATHAY_LOAN_OVERVIEW_API_PATH =
-  "/OnlineBankingApi/ClientLoan/Api/ClientLoan/L_ACCT_Q_OverView";
-
 /**
  * 官方前端（utils-BaW-5-FP.js）的 loanType 列舉與分組：trustLoan、houseLoan、
  * otherLoan 三組，總覽頁依此分成「理財型貸款／房屋貸款／其他貸款」三個區塊。

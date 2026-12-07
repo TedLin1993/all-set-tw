@@ -8,7 +8,6 @@ export {
   activityDisplayAmount,
   activityCashFlow,
   activityAmountTwd,
-  activityCashAmountTwd,
   activityFlowAmountTwd,
   activityFlowTotalTwd,
   type ActivityFlow,

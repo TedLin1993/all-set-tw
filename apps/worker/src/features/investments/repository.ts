@@ -45,25 +45,6 @@ export type TransactionPageCursor = {
   id: string;
 };
 
-export type InvestmentPositionRow = {
-  id: string;
-  connectorId: string;
-  sourceId: string;
-  assetType: string;
-  symbol: string | null;
-  name: string;
-  brokerNo: string | null;
-  brokerAccount: string | null;
-  market: string | null;
-  quantity: number | null;
-  marketValue: number | null;
-  cashBalance: number | null;
-  costBasis: number | null;
-  unrealizedPnl: number | null;
-  currency: string;
-  asOfDate: string;
-};
-
 export async function listLatestInvestmentPositions(
   db: D1Database,
   limit: number,

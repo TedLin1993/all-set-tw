@@ -2,11 +2,6 @@ import { moneyState } from "../state/money-visibility.svelte";
 
 type CurrencyAmount = { currency: string; amount: number };
 type ExchangeRate = { currency: string; rateTwd: number; updatedAt?: string };
-type AccountBalance = {
-  currency: string;
-  balance?: number;
-  availableBalance?: number;
-};
 
 export function formatCurrency(value: number, currency = "TWD") {
   if (moneyState.hidden) return "••••••";
@@ -103,28 +98,6 @@ export function formatBankAccountName(account: {
     ? account.accountName.slice(4)
     : account.accountName;
   return name ?? sourceId ?? "-";
-}
-
-export function formatCurrencyTotals(totals: Record<string, number>) {
-  if (moneyState.hidden && Object.keys(totals).length > 0) return "••••••";
-  const entries = Object.entries(totals);
-  if (entries.length === 0) return formatCurrency(0);
-  if (entries.length === 1)
-    return formatCurrency(entries[0]![1], entries[0]![0]);
-  return entries
-    .map(([currency, amount]) => formatCurrency(amount, currency))
-    .join(" · ");
-}
-
-export function sumAccountsByCurrency(
-  accounts: AccountBalance[],
-  field: "balance" | "availableBalance",
-) {
-  return accounts.reduce<Record<string, number>>((totals, account) => {
-    const currency = account.currency || "TWD";
-    totals[currency] = (totals[currency] ?? 0) + (account[field] ?? 0);
-    return totals;
-  }, {});
 }
 
 export function rateMap(rates: ExchangeRate[] | undefined) {

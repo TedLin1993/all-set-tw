@@ -11,8 +11,9 @@ import { createTestD1 } from "../../helpers/d1";
 import {
   createOrGetActiveEinvoiceRun,
   getEinvoiceRun,
-  mergeEinvoiceRunItems,
+  initializeEinvoiceRun,
   promoteEinvoiceRunRecords,
+  transitionEinvoiceRunStatus,
 } from "../../../src/sources/einvoice/run-repository";
 import {
   processEinvoiceSyncChunk,
@@ -95,10 +96,24 @@ describe("發票分段同步的正式資料（隔離 D1）", () => {
       trigger: "manual",
       now: createdAt,
     });
-    await mergeEinvoiceRunItems(
-      db,
-      run.id,
-      [
+    const settings = await db
+      .prepare(
+        "SELECT encrypted_config, sync_cursor, updated_at FROM connector_settings WHERE connector_id = 'einvoice'",
+      )
+      .first<{
+        encrypted_config: string;
+        sync_cursor: string | null;
+        updated_at: string;
+      }>();
+    await transitionEinvoiceRunStatus(db, {
+      runId: run.id,
+      from: "queued",
+      to: "initializing",
+      now: createdAt,
+    });
+    await initializeEinvoiceRun(db, {
+      runId: run.id,
+      items: [
         {
           invoiceSourceId: "invoice-1",
           header: { invoiceNumber: "AB12345678" },
@@ -127,14 +142,11 @@ describe("發票分段同步的正式資料（隔離 D1）", () => {
             : {}),
         },
       ],
-      version,
-    );
-    await db
-      .prepare(
-        "UPDATE einvoice_sync_runs SET status = 'processing', settings_version = (SELECT updated_at FROM connector_settings WHERE connector_id = 'einvoice') WHERE id = ?",
-      )
-      .bind(run.id)
-      .run();
+      encryptedConfig: settings!.encrypted_config,
+      expectedSettingsUpdatedAt: settings!.updated_at,
+      cursor: settings!.sync_cursor ?? "old",
+      now: settings!.updated_at,
+    });
     return run;
   }
   async function snapshot() {

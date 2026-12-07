@@ -155,7 +155,7 @@ Protocol 與 client 不寫入資料庫。來源之間不引用彼此的內部實
 | -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
 | `browser.ts`                                                         | 取得瀏覽器、容量錯誤、登入前頁面停滯復原與 session 清理                                        |
 | `post-login-retry.ts`、`captcha-retry.ts`                            | 登入後步驟在同一 session 內重試；API 型來源的自動驗證碼重試                                    |
-| `types.ts`、`financial-types.ts`                                     | 後端 `Connector`／`SyncResult`，以及正規化後的金融資料型別                                     |
+| `types.ts`、`financial-types.ts`                                     | 後端 `SyncResult` 與正規化後的金融資料型別                                                     |
 | `sync-error.ts`                                                      | 來源錯誤宣告對外錯誤代碼的介面                                                                 |
 | `sync-window.ts`、`credit-card-status.ts`                            | 同步回溯期間與信用卡狀態判斷                                                                   |
 | `sync-progress.ts`                                                   | 同步階段回報                                                                                   |

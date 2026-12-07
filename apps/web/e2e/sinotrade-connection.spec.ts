@@ -183,18 +183,7 @@ async function setupApi(
             }
           : path === "/api/notifications/config"
             ? { enabled: false }
-            : path === "/api/summary"
-              ? {
-                  totalAssetsTwd: 0,
-                  totalLiabilitiesTwd: 0,
-                  netWorthTwd: 0,
-                  monthlyIncomeTwd: 0,
-                  monthlyExpenseTwd: 0,
-                  accounts: 0,
-                  investments: 0,
-                  transactions: 0,
-                }
-              : [];
+            : [];
     return route.fulfill({ json: body });
   });
   return savedConfigs;

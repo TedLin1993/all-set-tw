@@ -5,12 +5,8 @@ import { unstable_splitSqlQuery } from "wrangler";
 import { createTestD1, readMigrations } from "../../helpers/d1";
 import { listLatestInvestmentPositions } from "../../../src/features/investments/repository";
 import { calculateCurrentFinancialSnapshot } from "../../../src/features/sync/reports/repository";
-import { loadDashboardSummary } from "../../../src/features/dashboard/repository";
 import { investmentPositionRecord } from "../../../src/features/sync/record-mapper";
-import {
-  createTdccConnector,
-  type TdccConfig,
-} from "../../../src/sources/tdcc/protocol";
+import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
 import {
   persistStagedSyncWrite,
   type SyncWriteRecord,
@@ -144,49 +140,48 @@ describe("投資持倉欄位與跨來源 scope 去重（隔離 D1）", () => {
         "INSERT INTO exchange_rates (currency,rate_to_twd,updated_at) VALUES ('USD',32,'t') ON CONFLICT(currency) DO UPDATE SET rate_to_twd=32",
       )
       .run();
-    const dashboard = await loadDashboardSummary(db);
-    expect(dashboard.investmentRow?.count).toBe(2);
-    expect(dashboard.investmentRow?.total).toBeCloseTo(
-      (123.45 + 0.125) * 32 + 10,
-    );
+    const snapshot = await calculateCurrentFinancialSnapshot(db);
+    expect(snapshot.missingCurrencies).toEqual([]);
+    expect(snapshot.assetsTwd).toBe(Math.round((123.45 + 0.125) * 32 + 10));
   });
 
-  it("TDCC 台幣股票帶出帳戶與 TW，小數市值保留且不猜外幣基金市場", async () => {
-    const config = {
-      holdings: [
-        {
-          accountId: "807:1234567",
-          brokerNo: "807",
-          brokerAccount: "1234567",
-          securityName: "合成台股",
-          symbol: "TW01",
-          securityType: "stock",
-          quantity: "0.5",
-          marketValue: "12.34",
-          currency: "TWD",
-          asOfDate: "2026-10-21",
-        },
-        {
-          accountId: "807:1234567",
-          brokerNo: "807",
-          brokerAccount: "1234567",
-          securityName: "合成基金",
-          symbol: "FUND01",
-          securityType: "fund",
-          quantity: "1.25",
-          marketValue: "8.75",
-          currency: "USD",
-          asOfDate: "2026-10-21",
-        },
-      ],
-      cashBalances: [],
-      cashMovements: [],
-      requestOtp: true,
-      tradeHistoryMaxPages: 20,
-    } satisfies TdccConfig;
-    const result = await createTdccConnector().sync(config);
+  it("TDCC 台幣股票帶出帳戶與 TW，小數市值保留且不猜外幣基金市場", () => {
+    const stockItem: unknown[] = [];
+    stockItem[0] = "TW01";
+    stockItem[1] = "合成台股";
+    stockItem[7] = "0.5";
+    stockItem[17] = "24.68";
+    stockItem[19] = "TWD";
+    stockItem[21] = "20261021";
 
-    expect(result.records).toEqual(
+    const snapshot = normalizeTdccSnapshot({
+      stockPayload: {
+        accounts: [
+          {
+            brokerNo: "807",
+            brokerAccount: "1234567",
+            items: [stockItem],
+          },
+        ],
+      },
+      fundPayload: {
+        updateTime: "20261021",
+        fundDetails: [
+          {
+            saleOrgCode: "807:1234567",
+            fundNo: "FUND01",
+            fundCHName: "合成基金",
+            fundSHR: "1.25",
+            refORIValue: "8.75",
+            currAlias: "USD",
+          },
+        ],
+      },
+      bankBalancesPayload: { tspAccountInfos: [] },
+      trendPayload: null,
+    });
+
+    expect(snapshot.investmentPositions).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
           symbol: "TW01",
@@ -197,8 +192,6 @@ describe("投資持倉欄位與跨來源 scope 去重（隔離 D1）", () => {
         }),
         expect.objectContaining({
           symbol: "FUND01",
-          brokerNo: "807",
-          brokerAccount: "1234567",
           market: undefined,
           marketValue: 8.75,
         }),
@@ -268,7 +261,6 @@ describe("投資持倉欄位與跨來源 scope 去重（隔離 D1）", () => {
       assetsTwd: 0,
       missingCurrencies: [],
     });
-    expect((await loadDashboardSummary(db)).investmentRow?.count).toBe(0);
   });
 
   it("以台灣曆日比較跨來源時間，且同來源只保留精確最新 timestamp", async () => {

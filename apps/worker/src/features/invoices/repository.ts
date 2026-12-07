@@ -52,17 +52,6 @@ export type InvoiceRow = {
   updatedAt: string;
 };
 
-export type InvoiceItemRow = {
-  id: string;
-  invoiceId: string;
-  sourceId: string;
-  lineNumber: number;
-  description: string;
-  quantity: number | null;
-  unitPrice: number | null;
-  amount: number;
-};
-
 export async function listInvoices(
   db: D1Database,
   limit: number,

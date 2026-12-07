@@ -76,22 +76,6 @@ export function matchesClassificationRule(
   return false;
 }
 
-export async function resolveClassifications(
-  db: D1Database,
-  transactions: ClassifiedTransaction[],
-): Promise<Map<string, ClassificationResult>> {
-  if (transactions.length === 0) return new Map();
-
-  const [overrides, rules] = await Promise.all([
-    listClassificationOverrides(
-      db,
-      classificationOverrideLookupIds(transactions),
-    ),
-    listEnabledClassificationRules(db),
-  ]);
-  return classifyTransactions(transactions, overrides, rules);
-}
-
 // URL paths normalize backslashes, so compare override ids in their normalized form.
 const normalizeOverrideId = (id: string) => id.replace(/\\/g, "/");
 
@@ -329,9 +313,7 @@ import {
   insertClassificationRule,
   listClassificationCategories,
   listEditableClassificationRuleIds,
-  listClassificationOverrides,
   listClassificationRules,
-  listEnabledClassificationRules,
   nextCategorySortOrder,
   updateClassificationRule,
   updateClassificationRuleOrder,

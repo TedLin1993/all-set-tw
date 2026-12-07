@@ -1,5 +1,4 @@
 import { queryOptions } from "@tanstack/svelte-query";
-import type { CreateQueryOptions } from "@tanstack/svelte-query";
 import type { ApiClient } from "@/shared/api/client";
 import { queryKeys } from "@/shared/api/query-keys";
 import type { MonthRange } from "@/shared/date-range";
@@ -29,21 +28,6 @@ export const invoicesRangeQuery = (getApi: ApiProvider, range: MonthRange) =>
         `/api/invoices?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
       ),
   });
-
-export const invoicesQuery = (
-  getApi: ApiProvider,
-  range?: MonthRange,
-): CreateQueryOptions<InvoiceSummaryRow[]> => ({
-  queryKey: range
-    ? queryKeys.invoicesRange(range.from, range.to)
-    : queryKeys.invoices,
-  queryFn: () =>
-    getApi().get<InvoiceSummaryRow[]>(
-      range
-        ? `/api/invoices?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`
-        : "/api/invoices",
-    ),
-});
 
 export const invoiceDetailQuery = (
   getApi: ApiProvider,

@@ -6,9 +6,6 @@ export const CLASSIFICATION_RULE_FIELDS = [
   "source_id",
 ] as const;
 
-export type ClassificationRuleField =
-  (typeof CLASSIFICATION_RULE_FIELDS)[number];
-
 /** 使用者可建立或修改的分類規則比對方式。 */
 export const CLASSIFICATION_RULE_OPERATORS = [
   "contains",

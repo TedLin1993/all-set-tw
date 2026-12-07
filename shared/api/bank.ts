@@ -64,11 +64,6 @@ export interface PaymentAccountInput {
 /** 單筆交易備註的長度上限（去除前後空白後計算）。 */
 export const BANK_TRANSACTION_NOTE_MAX_LENGTH = 500;
 
-/** `PUT /api/bank/transactions/:transactionId/note`；空白內容表示清除備註。 */
-export interface BankTransactionNoteInput {
-  note: string;
-}
-
 export interface BankTransactionNoteResponse {
   note: string | null;
 }

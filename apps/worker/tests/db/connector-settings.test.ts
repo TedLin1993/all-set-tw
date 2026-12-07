@@ -3,8 +3,6 @@ import { createTestD1 } from "../helpers/d1";
 import {
   getConnectorSettings,
   upsertConnectorSettings,
-  updateConnectorPublicConfig,
-  updateConnectorCursor,
   clearConnectorCursor,
 } from "../../src/db/index";
 
@@ -47,9 +45,6 @@ describe("connector settings repository", () => {
           ...input,
           encryptedConfig: "secret-bound-config",
         }),
-      () =>
-        updateConnectorPublicConfig(db, "test", "secret-bound-public", later),
-      () => updateConnectorCursor(db, "test", "secret-bound-cursor", later),
       () => clearConnectorCursor(db, "test", later),
     ];
     for (const write of writes) {

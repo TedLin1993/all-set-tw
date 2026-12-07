@@ -50,7 +50,6 @@ import {
   createOrGetActiveTdccRun,
   updateTdccRunState,
   finalizeTdccRun,
-  claimTdccRunSessionRefresh,
 } from "../../../src/sources/tdcc/run-repository";
 import {
   stageSyncWriteRecords,
@@ -886,7 +885,7 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
       renew: renewTdccRunLease,
       release: releaseTdccRunLease,
       complete: finalizeTdccRun,
-      refresh: claimTdccRunSessionRefresh,
+      refresh: undefined,
     },
   ]) {
     it(`${run.name} 保留 active run conflict、lease 到期邊界與 terminal guard`, async () => {
@@ -905,10 +904,13 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
       expect(conflict.created).toBe(false);
       expect(conflict.run.id).toBe(run.name);
       expect(conflict.run.trigger).toBe("manual");
-      const refreshes = await Promise.all(
-        [1, 2].map(() => run.refresh(db, { runId: run.name, now })),
-      );
-      expect(refreshes.filter(Boolean)).toHaveLength(1);
+      if (run.refresh) {
+        const refresh = run.refresh;
+        const refreshes = await Promise.all(
+          [1, 2].map(() => refresh(db, { runId: run.name, now })),
+        );
+        expect(refreshes.filter(Boolean)).toHaveLength(1);
+      }
       const input = { runId: run.name, leaseMs: 1000, now: new Date(now) };
       const results = await Promise.all(
         ["a", "b"].map((owner) => run.acquire(db, { ...input, owner })),

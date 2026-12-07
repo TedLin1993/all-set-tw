@@ -921,27 +921,9 @@ export function logCathayLoanDomDiagnostics(
   );
 }
 
-/** Validates extracted loan fields without receiving the page text or HTML. */
-export function parseCathayLoanOverview(
-  extraction: CathayLoanOverviewExtraction,
-): CathayLoanRecord[] {
-  const result = parseCathayLoanOverviewInternal(extraction, false);
-  if (!result.complete) {
-    throw new Error("Cathay loan overview query did not complete.");
-  }
-  return result.loanRecords;
-}
-
 /** Returns parseable visible loans while preserving whether the overview is complete. */
 export function parseCathayLoanOverviewForSync(
   extraction: CathayLoanOverviewExtraction,
-): CathayLoanOverviewParseResult {
-  return parseCathayLoanOverviewInternal(extraction, true);
-}
-
-function parseCathayLoanOverviewInternal(
-  extraction: CathayLoanOverviewExtraction,
-  allowPartial: boolean,
 ): CathayLoanOverviewParseResult {
   type FieldStatus = "missing" | "invalid" | "valid";
   type LoanFieldSummary = {
@@ -986,15 +968,6 @@ function parseCathayLoanOverviewInternal(
     );
   };
 
-  if (extraction.pageState === "maintenance" && !allowPartial) {
-    throw new Error("Cathay loan overview is under maintenance.");
-  }
-  if (extraction.pageState === "loading" && !allowPartial) {
-    throw new Error("Cathay loan overview query is still loading.");
-  }
-  if (extraction.pageState === "incomplete" && !allowPartial) {
-    throw new Error("Cathay loan overview query did not complete.");
-  }
   if (extraction.pageState === "empty") {
     logCathayLoanStage("field_validation", "empty", {
       extractedCardCount: 0,
@@ -1005,27 +978,8 @@ function parseCathayLoanOverviewInternal(
     });
     return { loanRecords: [], complete: true };
   }
-  if (!extraction.overviewRecognized) {
-    if (allowPartial) {
-      return { loanRecords: [], complete: false };
-    }
-    logCathayLoanStage("field_validation", "failed", {
-      extractedCardCount: extraction.loanAccounts.length,
-      validatedCardCount: 0,
-      fieldFailureCount: 0,
-      optionalFieldMissingCount: 0,
-      optionalFieldInvalidCount: 0,
-    });
-    logParseFailure(extraction.loanAccounts.length, null, [
-      "overview_not_recognized",
-    ]);
-    throw new Error("Cathay loan overview page was not recognized.");
-  }
-  if (extraction.loanAccounts.length === 0) {
-    if (allowPartial) {
-      return { loanRecords: [], complete: false };
-    }
-    throw new Error("Cathay loan overview query did not complete.");
+  if (!extraction.overviewRecognized || extraction.loanAccounts.length === 0) {
+    return { loanRecords: [], complete: false };
   }
 
   const parseAmount = (value: string | null) => {
@@ -1266,9 +1220,6 @@ function parseCathayLoanOverviewInternal(
           omittedCardStatusCount: omittedLoanStatusCount,
         }),
       );
-    }
-    if (!allowPartial) {
-      throw new Error("Cathay loan overview card could not be parsed.");
     }
   }
 
