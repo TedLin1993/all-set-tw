@@ -145,6 +145,17 @@ export function parseTaiwanUnrealizedResponse(
 
   const result = payload.result;
   if (!isRecord(result)) protocolError();
+  // 帳戶沒有任何台股持倉（例如股票已搬到同券商另一個分公司）時，官方回
+  // `{ success: "True", result: { msg: "查無資料" } }`。只接受這個完全吻合的形狀，
+  // 其他缺 unreal_sums 的回應仍視為格式錯誤，避免把缺資料當成空庫存。
+  const resultKeys = Object.keys(result);
+  if (
+    resultKeys.length === 1 &&
+    resultKeys[0] === "msg" &&
+    typeof result.msg === "string" &&
+    result.msg === "查無資料"
+  )
+    return [];
   const unrealSums = result.unreal_sums;
   if (!isRecord(unrealSums) || !Array.isArray(unrealSums.unreal_sum)) {
     protocolError();

@@ -173,6 +173,33 @@ describe("Sinotrade 持倉協定解析", () => {
     });
   });
 
+  it("台股帳戶查無資料時回傳空持倉，其他缺 unreal_sums 的回應仍報錯", () => {
+    expect(
+      parseTaiwanUnrealizedResponse({
+        success: "True",
+        result: { msg: "查無資料" },
+      }),
+    ).toEqual([]);
+
+    for (const result of [
+      { msg: "系統忙碌" },
+      { msg: " 查無資料 " },
+      { msg: "查無資料", extra: 1 },
+      { msg: 1 },
+      {},
+    ])
+      expect(() =>
+        parseTaiwanUnrealizedResponse({ success: "True", result }),
+      ).toThrowError(SinotradeProtocolError);
+
+    expect(() =>
+      parseTaiwanUnrealizedResponse({
+        success: "False",
+        result: { msg: "查無資料" },
+      }),
+    ).toThrowError(SinotradeProtocolError);
+  });
+
   it("台股 success、合計列或融資融券型別不符時不回傳空庫存", () => {
     expect(() =>
       parseTaiwanUnrealizedResponse({
