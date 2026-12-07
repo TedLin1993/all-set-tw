@@ -24,7 +24,6 @@ import {
   CtbcTwoStageRequiredError,
   CtbcVerificationExpiredError,
 } from "../../../src/sources/ctbc/mobile-api";
-import { EInvoiceProtocolUnavailableError } from "../../../src/sources/einvoice/api";
 import {
   FeibBrowserCapacityError,
   FeibConnectionError,
@@ -134,11 +133,6 @@ const cases: Array<[string, unknown, Expected]> = [
     "browser run capacity",
     new BrowserRunCapacityError("rate_limit", 20),
     { status: 429, code: "BROWSER_BUSY", retryAfterSeconds: 20 },
-  ],
-  [
-    "einvoice protocol",
-    new EInvoiceProtocolUnavailableError(),
-    { status: 503, code: "CONNECTOR_PROTOCOL_UNAVAILABLE" },
   ],
   [
     "ctbc app approval",
@@ -456,12 +450,6 @@ const failureCases: Array<
     new TdccOtpExpiredError("x"),
     "needs_user_action",
     "USER_ACTION_REQUIRED",
-  ],
-  [
-    "einvoice protocol",
-    new EInvoiceProtocolUnavailableError(),
-    "needs_user_action",
-    "CONNECTOR_PROTOCOL_UNAVAILABLE",
   ],
   [
     "sinopac verification",

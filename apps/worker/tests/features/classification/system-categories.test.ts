@@ -1,7 +1,29 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { unstable_splitSqlQuery } from "wrangler";
 import { createTestD1, readMigrations } from "../../helpers/d1";
-import { resolveClassifications } from "../../../src/features/classification/service";
+import {
+  classificationOverrideLookupIds,
+  classifyTransactions,
+  type ClassifiedTransaction,
+} from "../../../src/features/classification/service";
+import {
+  listClassificationOverrides,
+  listEnabledClassificationRules,
+} from "../../../src/features/classification/repository";
+
+async function classifyWithDb(
+  db: D1Database,
+  transactions: ClassifiedTransaction[],
+) {
+  const [overrides, rules] = await Promise.all([
+    listClassificationOverrides(
+      db,
+      classificationOverrideLookupIds(transactions),
+    ),
+    listEnabledClassificationRules(db),
+  ]);
+  return classifyTransactions(transactions, overrides, rules);
+}
 
 const migrations = readMigrations();
 const categoryMigration = migrations.findIndex((sql) =>
@@ -96,7 +118,7 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
       ["hiLife", "萊爾富－範例店", -60],
       ["supermarket", "範例超市", -300],
     ];
-    const result = await resolveClassifications(
+    const result = await classifyWithDb(
       db,
       cases.map(([id, description, amount]) => ({
         id,
@@ -132,7 +154,7 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
       // "fee" inside a hashed source ID is not a fee.
       ["hashedId", "範例商行", "bank:deposit:tx:90fee3a1:1"],
     ];
-    const result = await resolveClassifications(
+    const result = await classifyWithDb(
       db,
       cases.map(([id, description, sourceId]) => ({
         id,
@@ -164,7 +186,7 @@ describe("回饋與捐款系統分類（隔離 D1）", () => {
       ["highYieldDca", "高股息ETF定期定額扣款", -3_000],
       ["politicalDca", "定期定額政治獻金", -500],
     ];
-    const result = await resolveClassifications(
+    const result = await classifyWithDb(
       db,
       cases.map(([id, description, amount]) => ({
         id,

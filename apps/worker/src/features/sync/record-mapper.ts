@@ -6,8 +6,6 @@ import type {
   CreditCardBill,
   InvestmentPosition,
   InvestmentTransaction,
-  Invoice,
-  InvoiceLineItem,
   NetWorthHistoryPoint,
 } from "../../sources/financial-types";
 import { deriveBankMatchKey } from "../bank/display";
@@ -15,58 +13,6 @@ import type { SyncWriteRecord } from "./persistence";
 
 function stableId(...parts: string[]) {
   return parts.join(":");
-}
-
-export function invoiceRecord(
-  connectorId: ConnectorId,
-  invoice: Omit<Invoice, "id" | "connectorId">,
-  now: string,
-): SyncWriteRecord {
-  const id = stableId(connectorId, invoice.sourceId);
-  return {
-    entityType: "invoice",
-    recordKey: id,
-    payload: {
-      id,
-      connector_id: connectorId,
-      source_id: invoice.sourceId,
-      invoice_number: invoice.invoiceNumber ?? null,
-      invoice_date: invoice.invoiceDate,
-      seller_name: invoice.sellerName ?? null,
-      amount: invoice.amount,
-      raw_payload: JSON.stringify(invoice.raw ?? invoice),
-      created_at: now,
-      updated_at: now,
-    },
-  };
-}
-
-export function invoiceLineItemRecord(
-  connectorId: ConnectorId,
-  item: Omit<InvoiceLineItem, "id" | "connectorId" | "invoiceId">,
-  now: string,
-): SyncWriteRecord {
-  const invoiceId = stableId(connectorId, item.invoiceSourceId);
-  const id = stableId(connectorId, item.invoiceSourceId, "item", item.sourceId);
-  return {
-    entityType: "invoice_line_item",
-    recordKey: id,
-    payload: {
-      id,
-      invoice_id: invoiceId,
-      connector_id: connectorId,
-      invoice_source_id: item.invoiceSourceId,
-      source_id: item.sourceId,
-      line_number: item.lineNumber,
-      description: item.description,
-      quantity: item.quantity ?? null,
-      unit_price: item.unitPrice ?? null,
-      amount: item.amount,
-      raw_payload: JSON.stringify(item.raw ?? item),
-      created_at: now,
-      updated_at: now,
-    },
-  };
 }
 
 export function bankAccountRecord(

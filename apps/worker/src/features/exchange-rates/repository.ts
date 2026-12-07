@@ -10,14 +10,6 @@ import {
 } from "../../db";
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 
-export type ExchangeRateRow = Pick<
-  typeof exchangeRates.$inferSelect,
-  "updatedAt"
-> & {
-  currency: string;
-  rateTwd: number;
-};
-
 export async function listExchangeRates(db: D1Database) {
   return createDrizzle(db)
     .select({

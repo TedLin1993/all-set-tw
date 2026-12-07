@@ -6,21 +6,6 @@ import {
 } from "../../db";
 import { and, asc, eq, sql } from "drizzle-orm";
 
-export type ManualAssetRow = {
-  id: string;
-  name: string;
-  category: string;
-  note: string | null;
-  currency: string;
-  createdAt: string;
-};
-
-export type ManualAssetHistoryRow = {
-  assetId: string;
-  value: number;
-  date: string;
-};
-
 export async function listManualAssets(db: D1Database) {
   return createDrizzle(db)
     .select({

@@ -14,17 +14,6 @@ test.beforeEach(async ({ page }) => {
     }
     let body: unknown;
     if (path === "/api/runtime") body = { demoMode: true };
-    else if (path === "/api/summary")
-      body = {
-        totalAssetsTwd: 0,
-        totalLiabilitiesTwd: 0,
-        netWorthTwd: 0,
-        monthlyIncomeTwd: 0,
-        monthlyExpenseTwd: 0,
-        accounts: 0,
-        investments: 0,
-        transactions: 0,
-      };
     else if (path === "/api/bank") body = { accounts: [], transactions: [] };
     else if (path === "/api/investments") body = [];
     else if (path === "/api/investment-transactions") body = [];

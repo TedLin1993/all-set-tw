@@ -15,10 +15,6 @@ export const nextbankConfigSchema = z.object({
   captchaUuid: z.string().min(1).optional(),
   captchaExpiresAt: z.number().int().optional(),
 });
-export type NextbankConfig = z.infer<typeof nextbankConfigSchema>;
-export function parseNextbankConfig(value: unknown): NextbankConfig {
-  return nextbankConfigSchema.parse(value);
-}
 
 const money = z
   .union([z.number(), z.string().regex(/^-?\d+(?:\.\d+)?$/)])

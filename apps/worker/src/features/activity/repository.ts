@@ -31,28 +31,6 @@ import type { MonthDateRange } from "../../platform/month-range";
 const bankTx = alias(bankTransactions, "bank_tx");
 const account = alias(bankAccounts, "account");
 
-export type InvoiceTransactionPreferenceRow = {
-  invoiceId: string;
-  transactionId: string | null;
-  decision: "linked" | "separate";
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type MappingInvoiceRow = {
-  id: string;
-  invoiceDate: string;
-};
-
-export type MappingTransactionRow = {
-  id: string;
-  postedDate: string | null;
-  authorizedAt: string | null;
-  amount: number;
-  currency: string;
-  accountType: string | null;
-};
-
 export async function listInvoiceTransactionPreferences(
   db: D1Database,
   range?: MonthDateRange,

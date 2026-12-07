@@ -1,10 +1,8 @@
 import type { ConnectorSessionState } from "@taiwan-fin-hub/shared";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
-import type { Connector } from "../types";
 import type {
   BankAccount,
   BankBalanceSnapshot,
-  BankTransaction,
   InvestmentPosition,
   InvestmentTransaction,
   NetWorthHistoryPoint,
@@ -110,76 +108,6 @@ export function describeTdccSession(
 
 export type TdccHolding = TdccConfig["holdings"][number];
 export type TdccCashBalance = TdccConfig["cashBalances"][number];
-export type TdccCashMovement = TdccConfig["cashMovements"][number];
-
-export interface TdccClient {
-  fetchStockHoldings(): Promise<TdccHolding[]>;
-  fetchFundHoldings(): Promise<TdccHolding[]>;
-  fetchCashBalances?(): Promise<TdccCashBalance[]>;
-  fetchCashMovements?(): Promise<TdccCashMovement[]>;
-}
-
-export function createTdccConnector(
-  client?: TdccClient,
-): Connector<TdccConfig, Omit<InvestmentPosition, "id" | "connectorId">> {
-  return {
-    id: "tdcc",
-    name: "TDCC ePassbook",
-    async sync(config, cursor) {
-      let liveHoldings: TdccHolding[] = [];
-      let liveCashBalances: TdccCashBalance[] = [];
-      let liveCashMovements: TdccCashMovement[] = [];
-      let liveNetWorthHistory: NetWorthHistoryPoint[] = [];
-      let nextCursor = cursor;
-
-      if (client) {
-        liveHoldings = [
-          ...(await client.fetchStockHoldings()),
-          ...(await client.fetchFundHoldings()),
-        ];
-        liveCashBalances = client.fetchCashBalances
-          ? await client.fetchCashBalances()
-          : [];
-        liveCashMovements = client.fetchCashMovements
-          ? await client.fetchCashMovements()
-          : [];
-      } else if (config.userId && config.password) {
-        const live = await syncTdccLive(config, cursor);
-        liveHoldings = live.holdings;
-        liveCashBalances = live.cashBalances;
-        liveCashMovements = live.cashMovements;
-        liveNetWorthHistory = live.netWorthHistory;
-        nextCursor = live.cursor;
-      }
-      const holdings = [...config.holdings, ...liveHoldings];
-      const cashBalances = [...config.cashBalances, ...liveCashBalances];
-      const cashMovements = [...config.cashMovements, ...liveCashMovements];
-      const bankAccounts = dedupeBySourceId([
-        ...holdings
-          .filter((holding) => holding.cashBalance !== undefined)
-          .map(toSettlementBankAccount),
-        ...cashBalances.map(toSettlementBankAccount),
-        ...cashMovements.map(toSettlementBankAccount),
-      ]);
-
-      return {
-        records: dedupeBySourceId(holdings.map(toInvestmentPosition)),
-        bankAccounts,
-        bankBalanceSnapshots: dedupeByAccountAndSourceId([
-          ...holdings.flatMap(toSettlementBalanceSnapshot),
-          ...cashBalances.map(toBankBalanceSnapshot),
-        ]),
-        bankTransactions: dedupeByAccountAndSourceId(
-          cashMovements.map(toBankTransaction),
-        ),
-        netWorthHistory: liveNetWorthHistory,
-        cursor: nextCursor,
-      };
-    },
-  };
-}
-
-export const tdccConnector = createTdccConnector();
 
 export type TdccCursorState = {
   deviceId: string;
@@ -205,10 +133,6 @@ export function parseTdccCursor(
     return undefined;
   }
 }
-
-// Keep the old private name local to this module while callers migrate to the
-// durable-sync helper above.
-const readTdccCursor = parseTdccCursor;
 
 // ponytail: TDCC signals "new/unrecognized device" two ways — a successful
 // login response with isDiffDevice/isEmailValid flags, or these error codes
@@ -473,337 +397,6 @@ export async function initializeTdccSnapshot(
   }
 }
 
-async function syncTdccLive(config: TdccConfig, cursor?: string) {
-  const previous = readTdccCursor(cursor);
-  const identity = {
-    deviceId:
-      config.deviceId ??
-      previous?.deviceId ??
-      crypto.randomUUID().replace(/-/g, "").slice(0, 16),
-    devType: config.devType ?? previous?.devType ?? "Android:14",
-    devModel: config.devModel ?? previous?.devModel ?? "SM-G991B",
-  };
-
-  try {
-    return await runTdccLogin(
-      config,
-      { ...identity, session: config.session ?? previous?.session },
-      previous,
-    );
-  } catch (error) {
-    const isStaleSession =
-      error instanceof EPassbookError &&
-      SESSION_EXPIRED_CODES.has(error.code) &&
-      Boolean(config.session?.tokenId ?? previous?.session?.tokenId);
-    if (!isStaleSession) return wrapTdccError(error);
-  }
-
-  // Stored session was rejected as expired/invalid — drop it and force one fresh login
-  // (which re-enters device verification if TDCC no longer trusts this device either).
-  return runTdccLogin(
-    config,
-    { ...identity, session: undefined },
-    previous,
-  ).catch(wrapTdccError);
-}
-
-export async function syncTdccTradeHistory(
-  config: TdccConfig,
-  cursor?: string,
-) {
-  const previous = readTdccCursor(cursor);
-  const identity = {
-    deviceId:
-      config.deviceId ??
-      previous?.deviceId ??
-      crypto.randomUUID().replace(/-/g, "").slice(0, 16),
-    devType: config.devType ?? previous?.devType ?? "Android:14",
-    devModel: config.devModel ?? previous?.devModel ?? "SM-G991B",
-  };
-
-  try {
-    return await runTdccTradeHistory(
-      config,
-      { ...identity, session: config.session ?? previous?.session },
-      previous,
-    );
-  } catch (error) {
-    const isStaleSession =
-      error instanceof EPassbookError &&
-      SESSION_EXPIRED_CODES.has(error.code) &&
-      Boolean(config.session?.tokenId ?? previous?.session?.tokenId);
-    if (!isStaleSession) return wrapTdccError(error);
-  }
-
-  return runTdccTradeHistory(
-    config,
-    { ...identity, session: undefined },
-    previous,
-  ).catch(wrapTdccError);
-}
-
-async function runTdccLogin(
-  config: TdccConfig,
-  identity: TdccIdentity,
-  previous?: TdccCursorState,
-) {
-  const client = new EPassbookClient({
-    devId: identity.deviceId,
-    devType: identity.devType,
-    devModel: identity.devModel,
-    session: identity.session,
-  });
-
-  if (!identity.session?.tokenId) {
-    await client.getInitialToken();
-    await loginWithDeviceVerification(client, config);
-  }
-
-  const [stockPayload, fundPayload, bankBalancesPayload, trendPayload] =
-    await Promise.all([
-      client.getPositions(),
-      client.getFundPositions(),
-      client.getBankBalances(),
-      client.getAssetTrend("1Y").catch(() => null),
-    ]);
-
-  const tspInfos = bankBalancesPayload.tspAccountInfos ?? [];
-  console.log(
-    JSON.stringify({
-      event: "tdcc_bank_accounts_fetched",
-      banks: tspInfos.length,
-      accounts: tspInfos.reduce(
-        (count, info) => count + (info.tspAccount?.length ?? 0),
-        0,
-      ),
-    }),
-  );
-  for (const info of tspInfos) {
-    const accounts = (info.tspAccount ?? []) as Array<Record<string, unknown>>;
-    const hidden = accounts.filter((a) => a.isShow === false);
-    console.log(
-      JSON.stringify({
-        event: "tdcc_bank_accounts_filtered",
-        bankId: info.bankId,
-        accounts: accounts.length,
-        hidden: hidden.length,
-      }),
-    );
-  }
-  const bankEntries = tspInfos.flatMap((info) =>
-    (info.tspAccount ?? [])
-      .filter((a) => a.isShow !== false)
-      .map((acct) => ({
-        bankId: info.bankId,
-        accountNo: acct.accountNo,
-        accountType: acct.accountType,
-        currency: acct.currency || "TWD",
-        balanceAmt: acct.balanceAmt,
-        availableBalance: acct.availableBalance,
-      })),
-  );
-  console.log(
-    JSON.stringify({
-      event: "tdcc_visible_bank_accounts",
-      accounts: bankEntries.length,
-    }),
-  );
-
-  const txnPayloads = await Promise.all(
-    bankEntries.map((e) =>
-      client
-        .getBankTransactions(e.bankId, e.accountNo, e.currency)
-        .catch((err: unknown) => {
-          console.error(
-            JSON.stringify({
-              event: "tdcc_bank_transactions_failed",
-              bankId: e.bankId,
-              account: maskAccountNumber(e.accountNo),
-              currency: e.currency,
-              errorCode: connectorErrorCode(err),
-            }),
-          );
-          if (
-            err instanceof EPassbookError &&
-            err.code.startsWith("PAGINATION_")
-          ) {
-            throw err;
-          }
-          return { transactions: [] as never[] };
-        }),
-    ),
-  );
-
-  const cashBalances: TdccCashBalance[] = bankEntries.map((e) => ({
-    accountId: `${e.bankId}:${e.accountNo}:${e.currency}`,
-    brokerName: e.accountType || undefined,
-    balance: e.balanceAmt,
-    availableBalance: e.availableBalance || undefined,
-    currency: e.currency.toUpperCase(),
-    asOfAt: new Date().toISOString(),
-    raw: e,
-  }));
-
-  const cashMovements: TdccCashMovement[] = txnPayloads.flatMap((p, i) => {
-    const entry = bankEntries[i]!;
-    const accountId = `${entry.bankId}:${entry.accountNo}:${entry.currency}`;
-    const txns = p.transactions.map((tx) => ({
-      accountId,
-      sourceId: tx.txnId,
-      postedDate: tx.occurredAt,
-      authorizedAt: normalizeTdccBankAuthorizedAt(tx.occurredAt),
-      amount: tx.amount,
-      currency: entry.currency.toUpperCase(),
-      description: tx.memo,
-      raw: tx,
-    }));
-    const uniqueSourceIds = new Set(txns.map((t) => t.sourceId));
-    if (uniqueSourceIds.size < txns.length) {
-      console.warn(
-        JSON.stringify({
-          event: "tdcc_duplicate_transaction_ids",
-          bankId: entry.bankId,
-          account: maskAccountNumber(entry.accountNo),
-          currency: entry.currency,
-          transactions: txns.length,
-          uniqueSourceIds: uniqueSourceIds.size,
-        }),
-      );
-    }
-    return txns;
-  });
-
-  const toDate = (d: string) =>
-    `${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6, 8)}`;
-  const netWorthHistory: NetWorthHistoryPoint[] = trendPayload
-    ? [
-        ...trendPayload.chartDate.map((d, i) => ({
-          date: toDate(d),
-          netWorth: trendPayload.chartVal[i] ?? 0,
-          assetType: "total" as const,
-        })),
-        ...trendPayload.chartDate.map((d, i) => ({
-          date: toDate(d),
-          netWorth:
-            (trendPayload.chartVal[i] ?? 0) -
-            (trendPayload.fundChartVal[i] ?? 0),
-          assetType: "stock" as const,
-        })),
-        ...trendPayload.fundChartDate.map((d, i) => ({
-          date: toDate(d),
-          netWorth: trendPayload.fundChartVal[i] ?? 0,
-          assetType: "fund" as const,
-        })),
-      ]
-    : [];
-
-  return {
-    holdings: [
-      ...parseStockHoldings(stockPayload),
-      ...parseFundHoldings(fundPayload),
-    ],
-    cashBalances,
-    cashMovements,
-    netWorthHistory,
-    cursor: JSON.stringify({
-      deviceId: identity.deviceId,
-      devType: identity.devType,
-      devModel: identity.devModel,
-      session: client.exportSession(),
-      tradeCursors: previous?.tradeCursors,
-    }),
-  };
-}
-
-function maskAccountNumber(value: string) {
-  const suffix = value.slice(-4);
-  return suffix ? `***${suffix}` : "***";
-}
-
-function connectorErrorCode(error: unknown) {
-  if (error instanceof EPassbookError) return error.code;
-  return error instanceof Error ? error.name : "UNKNOWN_ERROR";
-}
-
-async function runTdccTradeHistory(
-  config: TdccConfig,
-  identity: TdccIdentity,
-  previous?: TdccCursorState,
-) {
-  const client = new EPassbookClient({
-    devId: identity.deviceId,
-    devType: identity.devType,
-    devModel: identity.devModel,
-    session: identity.session,
-  });
-
-  if (!identity.session?.tokenId) {
-    await client.getInitialToken();
-    await loginWithDeviceVerification(client, config);
-  }
-
-  const positionsPayload = await client.getPositions();
-  const accounts = stockAccountsFromPayload(positionsPayload);
-  const tradeCursors = { ...previous?.tradeCursors };
-  const investmentTransactions: Array<
-    Omit<InvestmentTransaction, "id" | "connectorId">
-  > = [];
-
-  for (const account of accounts) {
-    const cursorKey = `${account.brokerNo}:${account.brokerAccount}`;
-    const accountCursor = tradeCursors[cursorKey] ?? {};
-    const updateType: "B" | "F" = accountCursor.backfillComplete ? "F" : "B";
-    let txnSerNo =
-      updateType === "F"
-        ? (accountCursor.newest ?? "")
-        : (accountCursor.oldest ?? "");
-    let newest = accountCursor.newest;
-    let oldest = accountCursor.oldest;
-    let backfillComplete = accountCursor.backfillComplete ?? false;
-
-    for (let page = 0; page < config.tradeHistoryMaxPages; page += 1) {
-      const payload = await client.getTradeDetail({
-        brokerNo: account.brokerNo,
-        brokerAccount: account.brokerAccount,
-        txnSerNo,
-        updateType,
-      });
-
-      if (payload._returnCode === "D0002") {
-        if (updateType === "B") backfillComplete = true;
-        break;
-      }
-
-      const rows = Array.isArray(payload.items)
-        ? payload.items.filter(Array.isArray)
-        : [];
-      if (rows.length === 0) {
-        if (updateType === "B") backfillComplete = true;
-        break;
-      }
-
-      const parsed = rows.map((row) => toInvestmentTransaction(row, account));
-      investmentTransactions.push(...parsed);
-      newest = newest ?? parsed[0]?.sourceId;
-      oldest = parsed.at(-1)?.sourceId ?? oldest;
-      txnSerNo = updateType === "F" ? (newest ?? "") : (oldest ?? "");
-    }
-
-    tradeCursors[cursorKey] = { newest, oldest, backfillComplete };
-  }
-
-  return {
-    investmentTransactions: dedupeByAccountAndSourceId(investmentTransactions),
-    cursor: JSON.stringify({
-      deviceId: identity.deviceId,
-      devType: identity.devType,
-      devModel: identity.devModel,
-      session: client.exportSession(),
-      tradeCursors,
-    }),
-  };
-}
-
 async function loginWithDeviceVerification(
   client: EPassbookClient,
   config: TdccConfig,
@@ -897,9 +490,6 @@ export function stockAccountsFromPayload(
 
   return Array.from(byId.values());
 }
-
-/** Descriptive alias for callers that do not need the legacy function name. */
-export const parseTdccStockAccounts = stockAccountsFromPayload;
 
 export function toInvestmentTransaction(
   row: unknown[],
@@ -1050,8 +640,6 @@ function parseStockHoldings(payload: Record<string, unknown>): TdccHolding[] {
   return holdings;
 }
 
-export const parseTdccStockHoldings = parseStockHoldings;
-
 function marketValueFromTradeItem(item: unknown[]) {
   const quantity = Number(stringField(item[7]) || "0");
   const price = Number(stringField(item[17]) || "0");
@@ -1095,8 +683,6 @@ function parseFundHoldings(payload: Record<string, unknown>): TdccHolding[] {
       };
     });
 }
-
-export const parseTdccFundHoldings = parseFundHoldings;
 
 /**
  * Convert the bounded snapshot endpoints into the same normalized records
@@ -1240,7 +826,7 @@ function toInvestmentPosition(
 }
 
 function toSettlementBankAccount(
-  input: TdccHolding | TdccCashBalance | TdccCashMovement,
+  input: TdccHolding | TdccCashBalance,
 ): Omit<BankAccount, "id" | "connectorId"> {
   const sourceId = settlementAccountSourceId(input);
   const settlement = parseSettlementSourceId(sourceId);
@@ -1300,43 +886,6 @@ function toBankBalanceSnapshot(
     currency: balance.currency || "TWD",
     asOfAt,
     raw: balance.raw ?? balance,
-  };
-}
-
-function toBankTransaction(
-  movement: TdccCashMovement,
-): Omit<BankTransaction, "id" | "connectorId"> {
-  const accountSourceId = settlementAccountSourceId(movement);
-  const postedDate = movement.postedDate
-    ? normalizeTdccDate(movement.postedDate)
-    : undefined;
-  const authorizedAt = movement.authorizedAt
-    ? normalizeTdccDate(movement.authorizedAt)
-    : undefined;
-  const amount = Math.trunc(parseTdccNumber(movement.amount));
-  const sourceId =
-    movement.sourceId ||
-    [
-      accountSourceId,
-      postedDate || authorizedAt || "undated",
-      amount,
-      movement.currency || "TWD",
-      movement.description || "",
-      movement.counterparty || "",
-    ].join(":");
-
-  return {
-    accountId: accountSourceId,
-    sourceId,
-    postedDate,
-    authorizedAt: movement.authorizedAt
-      ? normalizeTdccBankAuthorizedAt(movement.authorizedAt)
-      : undefined,
-    amount,
-    currency: movement.currency || "TWD",
-    description: movement.description,
-    counterparty: movement.counterparty,
-    raw: movement.raw ?? movement,
   };
 }
 

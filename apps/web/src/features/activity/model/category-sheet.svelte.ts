@@ -105,5 +105,3 @@ export function createCategorySheet({
     applyFilter,
   };
 }
-
-export type CategorySheet = ReturnType<typeof createCategorySheet>;

@@ -60,18 +60,6 @@ export const bankTransactionsByIdsQuery = (
     },
   });
 
-export const creditCardBillsRangeQuery = (
-  getApi: ApiProvider,
-  range: MonthRange,
-) =>
-  queryOptions({
-    queryKey: queryKeys.billsRange(range.from, range.to),
-    queryFn: () =>
-      getApi().get<CreditCardBillRow[]>(
-        `/api/bank/bills?from=${encodeURIComponent(range.from)}&to=${encodeURIComponent(range.to)}`,
-      ),
-  });
-
 export const creditCardBillsQuery = (
   getApi: ApiProvider,
   range?: MonthRange,

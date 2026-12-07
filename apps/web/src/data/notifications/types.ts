@@ -1,14 +1,9 @@
 import type {
   NotificationConfig,
   NotificationPreferences,
-  PushSubscriptionInput,
 } from "@taiwan-fin-hub/shared";
 
-export type {
-  NotificationConfig,
-  NotificationPreferences,
-  PushSubscriptionInput,
-};
+export type { NotificationConfig, NotificationPreferences };
 
 export interface PushSubscriptionRegistration {
   id: string;

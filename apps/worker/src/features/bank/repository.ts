@@ -122,22 +122,6 @@ export type CreditCardBillPageCursor = {
   id: string;
 };
 
-export type CreditCardBillPageRow = {
-  id: string;
-  connectorId: string;
-  accountId: string;
-  accountSourceId: string;
-  sourceId: string;
-  billingPeriod: string;
-  statementAmount: number | null;
-  minimumPayment: number | null;
-  paidAmount: number | null;
-  isPaid: number | null;
-  paymentDueDate: string | null;
-  statementClosingDate: string | null;
-  currency: string;
-};
-
 function bankTransactionQuery(db: D1Database) {
   return createDrizzle(db)
     .select(bankTransactionColumns)

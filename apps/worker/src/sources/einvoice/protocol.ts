@@ -1,4 +1,3 @@
-import type { Connector } from "../types";
 import type { Invoice, InvoiceLineItem } from "../financial-types";
 import { z } from "zod";
 import { currentPeriodIndex, periodFromIndex } from "./invoice-data";
@@ -101,73 +100,6 @@ export type EInvoicePrimitiveOptions = {
   client?: EInvoiceV2Client;
   now?: Date;
 };
-
-export const einvoiceConnector: Connector<
-  InvoiceConfig,
-  Omit<Invoice, "id" | "connectorId">
-> = {
-  id: "einvoice",
-  name: "E-Invoice",
-  async sync(config, cursor) {
-    if (config.mobile && config.password) {
-      return syncTaiwanEInvoices(config, cursor);
-    }
-
-    return {
-      records: config.records.map((record) => ({
-        sourceId: record.sourceId,
-        invoiceNumber: record.invoiceNumber,
-        invoiceDate: normalizeInvoiceDate(record.invoiceDate),
-        sellerName: record.sellerName,
-        amount: record.amount,
-        raw: record.raw ?? record,
-      })),
-      cursor,
-    };
-  },
-};
-
-async function syncTaiwanEInvoices(config: InvoiceConfig, cursor?: string) {
-  return syncTaiwanEInvoicesV2(config, cursor);
-}
-
-async function syncTaiwanEInvoicesV2(config: InvoiceConfig, cursor?: string) {
-  const initialized = await initializeEInvoiceSync(config);
-  Object.assign(config, initialized.configUpdates);
-  const details: EInvoiceDetailResult[] = [];
-  for (const task of initialized.detailTasks) {
-    details.push(await fetchEInvoiceInvoiceDetail(initialized.session, task));
-  }
-  const detailsBySourceId = new Map(
-    details.map((detail) => [detail.invoice.sourceId, detail]),
-  );
-  const records = initialized.headers.map((header) => {
-    const detail = detailsBySourceId.get(header.sourceId);
-    return {
-      ...header.invoice,
-      raw: {
-        ...(header.invoice.raw as Record<string, unknown>),
-        detail: detail?.detail,
-        detailItems: detail?.detailItems ?? [],
-      },
-    };
-  });
-  const invoiceLineItems = details.flatMap((detail) => detail.invoiceLineItems);
-  const now = new Date();
-  const currentIndex = currentPeriodIndex(now);
-
-  return {
-    records: dedupeInvoices(records),
-    invoiceLineItems: dedupeInvoiceLineItems(invoiceLineItems),
-    detailErrorCount: 0,
-    cursor: JSON.stringify({
-      syncedAt: now.toISOString(),
-      previousSyncedAt: cursor ? readPreviousSyncedAt(cursor) : undefined,
-      latestPeriodIndex: currentIndex,
-      syncedPeriods: EINVOICE_SYNC_PERIODS,
-    }),
-  };
-}
 
 /**
  * Login (or restore a persisted session) and retrieve headers for exactly the
@@ -530,15 +462,6 @@ function parseRequiredInteger(value: string) {
   return parseOptionalInteger(value) ?? 0;
 }
 
-function readPreviousSyncedAt(cursor: string) {
-  try {
-    const parsed = JSON.parse(cursor) as { syncedAt?: unknown };
-    return typeof parsed.syncedAt === "string" ? parsed.syncedAt : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
 function invoiceSourceId(invNum: string, invDate: string, fallback: string) {
   return [invNum || fallback, invDate].filter(Boolean).join(":");
 }
@@ -581,25 +504,4 @@ function legacyInvoiceIdentityDate(value: string) {
   const date = new Date(withTime);
   if (Number.isNaN(date.getTime())) return normalized || value;
   return date.toISOString();
-}
-
-function dedupeInvoices(records: Array<Omit<Invoice, "id" | "connectorId">>) {
-  const bySourceId = new Map<string, Omit<Invoice, "id" | "connectorId">>();
-  for (const record of records) {
-    bySourceId.set(record.sourceId, record);
-  }
-  return Array.from(bySourceId.values());
-}
-
-function dedupeInvoiceLineItems(
-  items: Array<Omit<InvoiceLineItem, "id" | "connectorId" | "invoiceId">>,
-) {
-  const bySourceId = new Map<
-    string,
-    Omit<InvoiceLineItem, "id" | "connectorId" | "invoiceId">
-  >();
-  for (const item of items) {
-    bySourceId.set(`${item.invoiceSourceId}:${item.sourceId}`, item);
-  }
-  return Array.from(bySourceId.values());
 }

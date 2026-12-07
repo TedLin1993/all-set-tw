@@ -6,7 +6,6 @@ const APP_INFO = "tw.com.tdcc.epassbook:3.3.8";
 const API_VER = "20250220";
 const DEFAULT_LAST_UPDATE = "19000101000000";
 const BANK_TRANSACTION_PAGE_SIZE = 100;
-const MAX_BANK_TRANSACTION_PAGES = 1_000;
 const AES_IV = new TextEncoder().encode("0000000000000000");
 const encoder = new TextEncoder();
 
@@ -375,81 +374,6 @@ export class EPassbookClient {
     };
   }
 
-  async getBankTransactions(
-    bankNo: string,
-    acctNo: string,
-    currency: string,
-  ): Promise<{
-    transactions: BankTransaction[];
-  }> {
-    const details: BankTransactionDetail[] = [];
-    const seenPageTokens = new Set<string>();
-    let pageToken = "";
-    let expectedTotal: number | undefined;
-
-    for (let page = 1; ; page += 1) {
-      if (page > MAX_BANK_TRANSACTION_PAGES) {
-        throw new EPassbookError(
-          "PAGINATION_LIMIT",
-          `TSP007 exceeded ${MAX_BANK_TRANSACTION_PAGES} pages.`,
-        );
-      }
-      if (seenPageTokens.has(pageToken)) {
-        throw new EPassbookError(
-          "PAGINATION_LOOP",
-          "TSP007 returned a repeated page token.",
-        );
-      }
-      seenPageTokens.add(pageToken);
-
-      const pageResult = await this.getBankTransactionsPage(
-        bankNo,
-        acctNo,
-        currency,
-        pageToken,
-      );
-      details.push(...pageResult.details);
-      if (pageResult.totalCount !== undefined)
-        expectedTotal = pageResult.totalCount;
-
-      console.log(
-        JSON.stringify({
-          event: "tdcc_bank_transactions_page",
-          bankId: bankNo,
-          account: maskAccountNumber(acctNo),
-          currency,
-          page,
-          records: pageResult.pageRecordCount,
-          totalCount: expectedTotal ?? null,
-        }),
-      );
-
-      if (expectedTotal !== undefined && details.length >= expectedTotal) break;
-
-      const nextPageToken = pageResult.nextPageToken ?? "";
-      if (!nextPageToken) {
-        if (expectedTotal !== undefined && details.length < expectedTotal) {
-          throw new EPassbookError(
-            "PAGINATION_INCOMPLETE",
-            `TSP007 returned ${details.length} of ${expectedTotal} transactions without a next page token.`,
-          );
-        }
-        break;
-      }
-      if (seenPageTokens.has(nextPageToken)) {
-        throw new EPassbookError(
-          "PAGINATION_LOOP",
-          "TSP007 returned a repeated page token.",
-        );
-      }
-      pageToken = nextPageToken;
-    }
-
-    const transactions = normalizeBankTransactionDetails(details);
-
-    return { transactions };
-  }
-
   /**
    * Fetch exactly one TSP007 page. The caller owns the cursor and can enqueue
    * the returned `nextPageToken` as a separate Queue message.
@@ -581,9 +505,4 @@ export function normalizeBankTransactionDetails(
       ...(memo ? { memo } : {}),
     };
   });
-}
-
-function maskAccountNumber(value: string) {
-  const suffix = value.slice(-4);
-  return suffix ? `***${suffix}` : "***";
 }

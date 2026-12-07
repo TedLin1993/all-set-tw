@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { activityCashAmountTwd } from "@taiwan-fin-hub/shared";
 import {
   activityAmountTwd,
-  activityCashAmountTwd,
   activityCashFlow,
   activityDisplayAmount,
   activityFlowTotalTwd,

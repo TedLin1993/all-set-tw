@@ -18,7 +18,6 @@
     "@taiwan-fin-hub/shared": "0.1.0",
     "@tanstack/svelte-query": "^6.3.5",
     "bits-ui": "^2.18.1",
-    "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "layerchart": "^2.0.1",
     "svelte": "^5.57.1",

@@ -1085,14 +1085,6 @@ export function deriveFubonPaymentState(
   return "unpaid";
 }
 
-/** 相容舊名稱：依繳款頁狀態判定本期帳單是否已繳。 */
-export function fubonBillPaidState(
-  status: Extract<FubonCardStatus, { hasCreditCard: true }>,
-  now = new Date(),
-): boolean | undefined {
-  return fubonPaymentStateToIsPaid(deriveFubonPaymentState(status, now));
-}
-
 /**
  * 較早期別沒有繳款頁：以下一期帳單的「前期應繳總額」與「繳(退)金額」推得。
  * 只有下一期的前期應繳總額等於本期應繳總額時才採用；繳(退)金額含退款，

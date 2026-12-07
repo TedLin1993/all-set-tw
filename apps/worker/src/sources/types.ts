@@ -1,4 +1,3 @@
-import type { ConnectorId } from "@taiwan-fin-hub/shared";
 import type {
   BankAccount,
   BankBalanceSnapshot,
@@ -25,10 +24,4 @@ export interface SyncResult<TResult> {
     Omit<InvestmentTransaction, "id" | "connectorId">
   >;
   netWorthHistory?: NetWorthHistoryPoint[];
-}
-
-export interface Connector<TConfig, TResult> {
-  id: ConnectorId;
-  name: string;
-  sync(config: TConfig, cursor?: string): Promise<SyncResult<TResult>>;
 }

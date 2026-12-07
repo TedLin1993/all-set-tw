@@ -185,19 +185,6 @@ async function decryptLDataCiphertext(
   ) as Record<string, unknown>;
 }
 
-/** AppCrypto.lDataEncrypt: random 16+16 seed, SHA-256 key, AES-GCM payload. */
-export async function encryptLoginData(data: Record<string, unknown>) {
-  let step = "json";
-  try {
-    step = "random";
-    return (await encryptLoginDataWithContext(data)).value;
-  } catch (error) {
-    throw new Error(
-      `新版電子發票登入封包建立失敗（${step}）：${error instanceof Error ? error.message : String(error)}`,
-    );
-  }
-}
-
 /** Decrypts the ldata response returned in the middle API payload. */
 export async function decryptLoginData(value: string) {
   const parts = value.split("|");
@@ -446,50 +433,6 @@ export class EInvoiceV2Client {
     }
   }
 
-  async loginToken(
-    session: Pick<EInvoiceV2Session, "ltoken"> & Partial<EInvoiceV2Session>,
-    options: EInvoiceV2Options = {},
-  ) {
-    if (!session.ltoken)
-      throw new Error(
-        "新版電子發票 session 沒有 ltoken，無法使用 token 登入。",
-      );
-    const androidId = options.androidId ?? "taiwan-fin-hub";
-    const inner = {
-      ltoken: session.ltoken,
-      ckey:
-        options.loginClientCode ??
-        session.clientCode ??
-        this.options.loginClientCode ??
-        randomAlphaNumeric(8),
-      device: {
-        os: "a",
-        os_version: options.osVersion ?? "15",
-        model: "Android",
-        pdid: `a:${androidId}`,
-        ptoken: options.ptoken ?? "",
-        appver: options.appVersion ?? DEFAULT_APP_VERSION,
-        appbn: options.appBuild ?? DEFAULT_APP_BUILD,
-        lang: options.language ?? "zh",
-        ccs: options.ccs ?? "tw",
-      },
-      ts: Math.floor(Date.now() / 1000),
-      pdid: `a:${androidId}`,
-    };
-    const encrypted = await encryptLoginDataWithContext(inner);
-    const body = await this.middleRequest(
-      "/mid/v1/logintoken",
-      {
-        ldata: encrypted.value,
-      },
-      options.signal,
-    );
-    return sessionFromLoginData(
-      await decodeMiddleBody(body, encrypted.context),
-      session,
-    );
-  }
-
   async queryCarrierInvoices(
     session: EInvoiceV2Session,
     startDate: string,
@@ -531,39 +474,6 @@ export class EInvoiceV2Client {
     };
     return this.bigRequest(
       "/einvoice/carriers/query-invoices-details",
-      await signInvoiceJwt(
-        request,
-        session,
-        correctedInvoiceTimestamp(session),
-      ),
-    );
-  }
-
-  async queryInvoiceDetail(
-    session: EInvoiceV2Session,
-    invNum: string,
-    invDate: string,
-    randomNumber = "",
-    invPeriod = "",
-    sellerID = "",
-    encrypt = "",
-    isQrCode = false,
-    isBuyerType = false,
-  ) {
-    const request = {
-      version: "1.0",
-      action: "qryInvDetail",
-      invNum,
-      invDate,
-      randomNumber,
-      type: randomNumber ? (isQrCode ? "QRCode" : "Barcode") : "NoRandomNumber",
-      invTerm: invPeriod,
-      sellerID,
-      encrypt,
-      isBuyerType: isBuyerType ? "Y" : "N",
-    };
-    return this.bigRequest(
-      "/einvoice/invoices/query-details",
       await signInvoiceJwt(
         request,
         session,

@@ -43,19 +43,6 @@ export function serializePublicConnectorConfig(
     : null;
 }
 
-export function restoreConfiguredPublicFields(
-  connectorId: ConnectorId,
-  effectiveConfig: Record<string, unknown>,
-  configuredConfig: Record<string, unknown>,
-) {
-  const persistedConfig = { ...effectiveConfig };
-  for (const key of connectorCatalog[connectorId].publicFields) {
-    if (configuredConfig[key] === undefined) delete persistedConfig[key];
-    else persistedConfig[key] = configuredConfig[key];
-  }
-  return persistedConfig;
-}
-
 export function splitConnectorCursorState(
   connectorId: ConnectorId,
   cursor: string,

@@ -45,7 +45,6 @@ const SYNC_USAGE =
 
 const ENDPOINT_NOTES: Record<string, string> = {
   "GET /runtime": "部署模式（是否為 Demo）。",
-  "GET /summary": "總覽頁摘要。",
   "GET /exchange-rates": "目前匯率。",
   "GET /exchange-rates/currencies": "已記錄的幣別。",
   "POST /exchange-rates/refresh": "立即更新匯率。",

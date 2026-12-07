@@ -4,18 +4,7 @@ import {
   einvoiceSyncRuns,
   einvoiceSyncRunItems,
 } from "../../db";
-import {
-  and,
-  asc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 // 讀取以明確 selection 維持 snake_case DTO；寫入的 claim、JSON merge、
 // 計數及 promotion 保留原生 statement composition 與原子邊界。
@@ -146,12 +135,6 @@ const ACTIVE_RUN_STATUSES: EinvoiceRunStatus[] = [
   "queued",
   "initializing",
   "processing",
-];
-
-const TERMINAL_RUN_STATUSES: EinvoiceRunStatus[] = [
-  "completed",
-  "failed",
-  "needs_user_action",
 ];
 
 /**
@@ -350,23 +333,6 @@ export async function transitionEinvoiceRunStatus(
       throw sanitizeDatabaseError(error);
     });
   return result.meta.changes === 1;
-}
-
-/** Durable merge of discovered invoice headers. Existing processing/done work is never reset. */
-export async function mergeEinvoiceRunItems(
-  db: D1Database,
-  runId: string,
-  items: MergeEinvoiceRunItemInput[],
-  now = new Date().toISOString(),
-) {
-  if (items.length === 0) {
-    await refreshEinvoiceRunCounts(db, runId, now);
-    return;
-  }
-  await db.batch([
-    mergeEinvoiceRunItemsStatement(db, runId, items, now),
-    refreshEinvoiceRunCountsStatement(db, runId, now),
-  ]);
 }
 
 /**
@@ -582,63 +548,6 @@ export async function claimEinvoiceRunItems(
 }
 
 /**
- * CAS completion: a stale retry cannot overwrite another worker's lease. The
- * item update and run-counter refresh execute in one D1 batch.
- */
-export async function markEinvoiceRunItemSucceeded(
-  db: D1Database,
-  input: {
-    runId: string;
-    invoiceSourceId: string;
-    claimToken: string;
-    detailItems: unknown[];
-    normalizedInvoice?: unknown;
-    now?: string;
-  },
-) {
-  const now = input.now ?? new Date().toISOString();
-  const result = await db.batch([
-    db
-      .prepare(
-        `UPDATE einvoice_sync_run_items
-         SET detail_items_json = ?,
-             normalized_invoice_json = CASE
-               WHEN ? IS NULL THEN normalized_invoice_json
-               ELSE ?
-             END,
-             line_item_count = ?,
-             status = 'done',
-             lease_token = NULL,
-             lease_expires_at = NULL,
-             last_error = NULL,
-             completed_at = ?,
-             updated_at = ?
-         WHERE run_id = ?
-           AND invoice_source_id = ?
-           AND status = 'processing'
-           AND lease_token = ?`,
-      )
-      .bind(
-        json(input.detailItems),
-        input.normalizedInvoice === undefined
-          ? null
-          : json(input.normalizedInvoice),
-        input.normalizedInvoice === undefined
-          ? null
-          : json(input.normalizedInvoice),
-        input.detailItems.length,
-        now,
-        now,
-        input.runId,
-        input.invoiceSourceId,
-        input.claimToken,
-      ),
-    refreshEinvoiceRunCountsStatement(db, input.runId, now),
-  ]);
-  return result[0]!.meta.changes === 1;
-}
-
-/**
  * Completes one whole provider chunk with one set-based D1 update. This keeps a
  * 35-detail Queue invocation below D1's Free-plan 50-query limit.
  */
@@ -699,44 +608,6 @@ export async function markEinvoiceRunItemsSucceeded(
     refreshEinvoiceRunCountsStatement(db, input.runId, now),
   ]);
   return results[0]!.meta.changes;
-}
-
-/** Releases a matching lease for retry while retaining the durable header and error. */
-export async function releaseEinvoiceRunItemForRetry(
-  db: D1Database,
-  input: {
-    runId: string;
-    invoiceSourceId: string;
-    claimToken: string;
-    error: string;
-    now?: string;
-  },
-) {
-  const now = input.now ?? new Date().toISOString();
-  const result = await db.batch([
-    db
-      .prepare(
-        `UPDATE einvoice_sync_run_items
-         SET status = 'pending',
-             lease_token = NULL,
-             lease_expires_at = NULL,
-             last_error = ?,
-             updated_at = ?
-         WHERE run_id = ?
-           AND invoice_source_id = ?
-           AND status = 'processing'
-           AND lease_token = ?`,
-      )
-      .bind(
-        input.error,
-        now,
-        input.runId,
-        input.invoiceSourceId,
-        input.claimToken,
-      ),
-    refreshEinvoiceRunCountsStatement(db, input.runId, now),
-  ]);
-  return result[0]!.meta.changes === 1;
 }
 
 /** Releases every remaining item owned by a failed chunk in one idempotent write. */
@@ -1004,52 +875,6 @@ export async function completeEinvoiceRun(
   return result.meta.changes === 1;
 }
 
-export async function listPendingEinvoiceRunItems(
-  db: D1Database,
-  runId: string,
-) {
-  return createDrizzle(db)
-    .select(itemSelection)
-    .from(einvoiceSyncRunItems)
-    .where(
-      and(
-        eq(einvoiceSyncRunItems.runId, runId),
-        ne(einvoiceSyncRunItems.status, "done"),
-      ),
-    )
-    .orderBy(
-      asc(einvoiceSyncRunItems.createdAt),
-      asc(einvoiceSyncRunItems.invoiceSourceId),
-    )
-    .all()
-    .catch((error) => {
-      throw sanitizeDatabaseError(error);
-    });
-}
-
-export async function listCompletedEinvoiceRunItems(
-  db: D1Database,
-  runId: string,
-) {
-  return createDrizzle(db)
-    .select(itemSelection)
-    .from(einvoiceSyncRunItems)
-    .where(
-      and(
-        eq(einvoiceSyncRunItems.runId, runId),
-        eq(einvoiceSyncRunItems.status, "done"),
-      ),
-    )
-    .orderBy(
-      asc(einvoiceSyncRunItems.createdAt),
-      asc(einvoiceSyncRunItems.invoiceSourceId),
-    )
-    .all()
-    .catch((error) => {
-      throw sanitizeDatabaseError(error);
-    });
-}
-
 function refreshEinvoiceRunCountsStatement(
   db: D1Database,
   runId: string,
@@ -1170,14 +995,6 @@ function mergeEinvoiceRunItemsStatement(
   return statement.bind(...bindings);
 }
 
-async function refreshEinvoiceRunCounts(
-  db: D1Database,
-  runId: string,
-  now: string,
-) {
-  await refreshEinvoiceRunCountsStatement(db, runId, now).run();
-}
-
 function json(value: unknown) {
   return JSON.stringify(value) ?? "null";
 }
@@ -1195,4 +1012,4 @@ function jsonRawPayloadExpression(document: string) {
   END`;
 }
 
-export { ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES };
+export { ACTIVE_RUN_STATUSES };

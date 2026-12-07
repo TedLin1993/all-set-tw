@@ -673,10 +673,6 @@ export const connectorCatalog = {
 
 export type ConnectorId = keyof typeof connectorCatalog;
 
-export type ConnectorFormFieldKey<TConnectorId extends ConnectorId> =
-  | (typeof connectorCatalog)[TConnectorId]["credentialFields"][number]["key"]
-  | (typeof connectorCatalog)[TConnectorId]["publicFields"][number];
-
 /** 依 catalog 宣告順序排列的資料來源清單，供前端直接列出。 */
 export const connectorList = Object.values(connectorCatalog);
 

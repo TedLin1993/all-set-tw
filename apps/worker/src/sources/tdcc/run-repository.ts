@@ -4,18 +4,7 @@ import {
   tdccSyncRuns,
   tdccSyncRunItems,
 } from "../../db";
-import {
-  and,
-  asc,
-  eq,
-  gt,
-  inArray,
-  isNull,
-  lt,
-  ne,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 /**
  * Durable state for TDCC's paginated provider work.
@@ -130,24 +119,6 @@ export type UpsertTdccRunItemInput = {
   now?: string;
 };
 
-export type UpdateTdccRunItemInput = {
-  runId: string;
-  itemId?: string;
-  taskType?: string;
-  taskKey?: string;
-  pageCursor?: string;
-  claimToken?: string;
-  status?: TdccRunItemStatus;
-  accountId?: string | null;
-  nextPageCursor?: string | null;
-  pageNumber?: number;
-  task?: unknown;
-  payload?: unknown;
-  error?: string | null;
-  completedAt?: string | null;
-  now?: string;
-};
-
 export type TdccRunLeaseInput = {
   runId: string;
   owner: string;
@@ -209,12 +180,6 @@ const ACTIVE_RUN_STATUSES: TdccRunStatus[] = [
   "initializing",
   "processing",
   "promoting",
-];
-
-const TERMINAL_RUN_STATUSES: TdccRunStatus[] = [
-  "completed",
-  "failed",
-  "needs_user_action",
 ];
 
 /** Creates the connector's only active run, or returns the existing one. */
@@ -343,14 +308,6 @@ export async function transitionTdccRun(
   return result.meta.changes === 1;
 }
 
-/** Alias matching the e-invoice repository's explicit function name. */
-export async function transitionTdccRunStatus(
-  db: D1Database,
-  input: Parameters<typeof transitionTdccRun>[1],
-) {
-  return transitionTdccRun(db, input);
-}
-
 /** Acquires a run lease; an expired delivery may safely take it over. */
 export async function acquireTdccRunLease(
   db: D1Database,
@@ -433,12 +390,6 @@ export async function releaseTdccRunLease(
   return result.meta.changes === 1;
 }
 
-// Keep the terminology used by the e-invoice Queue consumer available to
-// callers while using one TDCC run-level lease internally.
-export const acquireTdccRunChunkLease = acquireTdccRunLease;
-export const renewTdccRunChunkLease = renewTdccRunLease;
-export const releaseTdccRunChunkLease = releaseTdccRunLease;
-
 /** Writes encrypted state captured during initialization with a run guard. */
 export async function updateTdccRunState(
   db: D1Database,
@@ -470,36 +421,6 @@ export async function updateTdccRunState(
       updatedAt: input.now ?? new Date().toISOString(),
     })
     .where(eq(tdccSyncRuns.id, input.runId))
-    .run()
-    .catch((error) => {
-      throw sanitizeDatabaseError(error);
-    });
-  return result.meta.changes === 1;
-}
-
-export const updateTdccRunSession = updateTdccRunState;
-
-/** Bounds automatic session rebuilds so an expired TDCC session cannot loop. */
-export async function claimTdccRunSessionRefresh(
-  db: D1Database,
-  input: { runId: string; maxRefreshes?: number; now?: string },
-) {
-  const result = await createDrizzle(db)
-    .update(tdccSyncRuns)
-    .set({
-      sessionRefreshCount: sql`${tdccSyncRuns.sessionRefreshCount} + 1`,
-      updatedAt: input.now ?? new Date().toISOString(),
-    })
-    .where(
-      and(
-        eq(tdccSyncRuns.id, input.runId),
-        inArray(tdccSyncRuns.status, ACTIVE_RUN_STATUSES),
-        lt(
-          tdccSyncRuns.sessionRefreshCount,
-          Math.max(1, Math.floor(input.maxRefreshes ?? 1)),
-        ),
-      ),
-    )
     .run()
     .catch((error) => {
       throw sanitizeDatabaseError(error);
@@ -584,14 +505,6 @@ export async function upsertTdccRunItem(
   const item = await getTdccRunItem(db, runId, id, input);
   if (!item) throw new Error(`TDCC run item ${id} was not found after upsert`);
   return item;
-}
-
-export async function insertTdccRunItem(
-  db: D1Database,
-  runId: string,
-  input: UpsertTdccRunItemInput,
-) {
-  return upsertTdccRunItem(db, runId, input);
 }
 
 /** Inserts the next provider page; repeated Queue deliveries are idempotent. */
@@ -710,103 +623,6 @@ export async function claimTdccRunItems(
     });
 }
 
-/** Generic CAS item update for a page worker. */
-export async function updateTdccRunItem(
-  db: D1Database,
-  input: UpdateTdccRunItemInput,
-) {
-  if (
-    input.itemId === undefined &&
-    input.taskType === undefined &&
-    input.taskKey === undefined &&
-    input.pageCursor === undefined
-  ) {
-    return false;
-  }
-  const assignments: string[] = [];
-  const values: unknown[] = [];
-  if (input.status !== undefined) {
-    assignments.push("status = ?");
-    values.push(input.status);
-    if (input.status === "done") {
-      assignments.push(
-        "lease_token = NULL",
-        "lease_expires_at = NULL",
-        "last_error = NULL",
-      );
-      if (input.completedAt === undefined) {
-        assignments.push("completed_at = ?");
-        values.push(input.now ?? new Date().toISOString());
-      }
-    } else if (input.status !== "processing") {
-      assignments.push("lease_token = NULL", "lease_expires_at = NULL");
-    }
-  }
-  if (input.accountId !== undefined) {
-    assignments.push("account_id = ?");
-    values.push(input.accountId);
-  }
-  if (input.nextPageCursor !== undefined) {
-    assignments.push("next_page_cursor = ?");
-    values.push(input.nextPageCursor);
-  }
-  if (input.pageNumber !== undefined) {
-    assignments.push("page_number = ?");
-    values.push(Math.max(0, Math.floor(input.pageNumber)));
-  }
-  if (input.task !== undefined) {
-    assignments.push("task_json = ?");
-    values.push(json(input.task));
-  }
-  if (input.payload !== undefined) {
-    assignments.push("payload_json = ?");
-    values.push(json(input.payload));
-  }
-  if (input.error !== undefined) {
-    assignments.push("last_error = ?");
-    values.push(input.error);
-  }
-  if (input.completedAt !== undefined) {
-    assignments.push("completed_at = ?");
-    values.push(input.completedAt);
-  }
-  if (assignments.length === 0) return false;
-  const now = input.now ?? new Date().toISOString();
-  assignments.push("updated_at = ?");
-  values.push(now, input.runId);
-  const where: string[] = ["run_id = ?"];
-  if (input.itemId !== undefined) {
-    where.push("id = ?");
-    values.push(input.itemId);
-  }
-  if (input.taskType !== undefined) {
-    where.push("task_type = ?");
-    values.push(input.taskType);
-  }
-  if (input.taskKey !== undefined) {
-    where.push("task_key = ?");
-    values.push(input.taskKey);
-  }
-  if (input.pageCursor !== undefined) {
-    where.push("page_cursor = ?");
-    values.push(input.pageCursor);
-  }
-  if (input.claimToken !== undefined) {
-    where.push("status = 'processing'");
-    where.push("lease_token = ?");
-    values.push(input.claimToken);
-  }
-  const result = await db
-    .prepare(
-      `UPDATE tdcc_sync_run_items SET ${assignments.join(", ")}
-       WHERE ${where.join(" AND ")}`,
-    )
-    .bind(...values)
-    .run();
-  await refreshTdccRunCounts(db, input.runId, now);
-  return result.meta.changes === 1;
-}
-
 /** Completes a claimed page; a stale delivery cannot overwrite a new lease. */
 export async function markTdccRunItemSucceeded(
   db: D1Database,
@@ -876,8 +692,6 @@ export async function releaseTdccRunItemForRetry(
   return result.meta.changes === 1;
 }
 
-export const releaseTdccRunItem = releaseTdccRunItemForRetry;
-
 /** Terminal run transition. Completion is allowed only when every item is done. */
 export async function finalizeTdccRun(
   db: D1Database,
@@ -920,50 +734,6 @@ export async function finalizeTdccRun(
       throw sanitizeDatabaseError(error);
     });
   return result.meta.changes === 1;
-}
-
-export async function listPendingTdccRunItems(db: D1Database, runId: string) {
-  return createDrizzle(db)
-    .select(itemSelection)
-    .from(tdccSyncRunItems)
-    .where(
-      and(
-        eq(tdccSyncRunItems.runId, runId),
-        ne(tdccSyncRunItems.status, "done"),
-      ),
-    )
-    .orderBy(
-      asc(tdccSyncRunItems.createdAt),
-      asc(tdccSyncRunItems.taskType),
-      asc(tdccSyncRunItems.taskKey),
-      asc(tdccSyncRunItems.pageNumber),
-    )
-    .all()
-    .catch((error) => {
-      throw sanitizeDatabaseError(error);
-    });
-}
-
-export async function listCompletedTdccRunItems(db: D1Database, runId: string) {
-  return createDrizzle(db)
-    .select(itemSelection)
-    .from(tdccSyncRunItems)
-    .where(
-      and(
-        eq(tdccSyncRunItems.runId, runId),
-        eq(tdccSyncRunItems.status, "done"),
-      ),
-    )
-    .orderBy(
-      asc(tdccSyncRunItems.createdAt),
-      asc(tdccSyncRunItems.taskType),
-      asc(tdccSyncRunItems.taskKey),
-      asc(tdccSyncRunItems.pageNumber),
-    )
-    .all()
-    .catch((error) => {
-      throw sanitizeDatabaseError(error);
-    });
 }
 
 function refreshTdccRunCountsStatement(
@@ -1011,4 +781,4 @@ function json(value: unknown) {
   return JSON.stringify(value) ?? "null";
 }
 
-export { ACTIVE_RUN_STATUSES, TERMINAL_RUN_STATUSES };
+export { ACTIVE_RUN_STATUSES };

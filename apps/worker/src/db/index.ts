@@ -16,10 +16,6 @@ import { createDrizzle } from "./client";
 import { connectorSettings } from "./schema/settings";
 import { sanitizeDatabaseError } from "./errors";
 
-export type ConnectorSettingsRow = NonNullable<
-  Awaited<ReturnType<typeof getConnectorSettings>>
->;
-
 export async function getConnectorSettings(
   db: D1Database,
   connectorId: string,
@@ -71,34 +67,6 @@ export async function upsertConnectorSettings(
         updatedAt: input.now,
       },
     })
-    .run()
-    .catch(rethrowSettingsError);
-}
-
-export async function updateConnectorPublicConfig(
-  db: D1Database,
-  connectorId: string,
-  publicConfig: string,
-  now: string,
-) {
-  await createDrizzle(db)
-    .update(connectorSettings)
-    .set({ publicConfig, updatedAt: now })
-    .where(eq(connectorSettings.connectorId, connectorId))
-    .run()
-    .catch(rethrowSettingsError);
-}
-
-export async function updateConnectorCursor(
-  db: D1Database,
-  connectorId: string,
-  cursor: string,
-  now: string,
-) {
-  await createDrizzle(db)
-    .update(connectorSettings)
-    .set({ syncCursor: cursor, updatedAt: now })
-    .where(eq(connectorSettings.connectorId, connectorId))
     .run()
     .catch(rethrowSettingsError);
 }
