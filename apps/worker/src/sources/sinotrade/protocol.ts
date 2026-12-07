@@ -153,7 +153,7 @@ export function parseTaiwanUnrealizedResponse(
     resultKeys.length === 1 &&
     resultKeys[0] === "msg" &&
     typeof result.msg === "string" &&
-    result.msg.trim() === "查無資料"
+    result.msg === "查無資料"
   )
     return [];
   const unrealSums = result.unreal_sums;

@@ -183,6 +183,7 @@ describe("Sinotrade 持倉協定解析", () => {
 
     for (const result of [
       { msg: "系統忙碌" },
+      { msg: " 查無資料 " },
       { msg: "查無資料", extra: 1 },
       { msg: 1 },
       {},
