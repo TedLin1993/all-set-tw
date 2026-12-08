@@ -76,7 +76,7 @@ const cookieSchema = z.object({
   expires: z.number().optional(),
   httpOnly: z.boolean().optional(),
   secure: z.boolean().optional(),
-  sameSite: z.enum(["Strict", "Lax", "None"]).optional(),
+  sameSite: z.enum(["Strict", "Lax", "None", "Default"]).optional(),
 });
 const originStateSchema = z.object({
   authenticated: z.boolean().optional(),

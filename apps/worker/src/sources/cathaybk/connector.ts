@@ -619,7 +619,7 @@ export async function submitCathayOtp(
     );
   }
 
-  await page.click('[data-cathay-otp-input="true"]', { clickCount: 3 });
+  await page.click('[data-cathay-otp-input="true"]', { count: 3 });
   await page.type('[data-cathay-otp-input="true"]', normalizedOtp);
   const verificationResult = Promise.race([
     page
@@ -867,7 +867,7 @@ export async function completeCathayTrustedDeviceSetup(
     );
   }
 
-  await page.click('[data-cathay-trust-name="true"]', { clickCount: 3 });
+  await page.click('[data-cathay-trust-name="true"]', { count: 3 });
   await page.type('[data-cathay-trust-name="true"]', TRUSTED_DEVICE_NAME);
   await page.click('[data-cathay-trust-confirm="true"]');
   await page
@@ -951,12 +951,14 @@ function attachCathaySafeDiagnostics(
   ].filter((value): value is string => Boolean(value));
 
   page.on("pageerror", (error) => {
+    const errorType = error instanceof Error ? error.name : typeof error;
+    const errorMessage = error instanceof Error ? error.message : String(error);
     const diagnostic = JSON.stringify({
       event: "cathaybk_page_error",
-      errorType: error.name,
-      message: safeCathayDiagnosticMessage(error.message, secrets),
+      errorType,
+      message: safeCathayDiagnosticMessage(errorMessage, secrets),
     });
-    if (error.name === "ReferenceError" && error.message.includes("getMbox")) {
+    if (errorType === "ReferenceError" && errorMessage.includes("getMbox")) {
       console.warn(diagnostic);
       return;
     }
@@ -1196,11 +1198,11 @@ export async function loginCathay(
     await dismissCathaySystemMessageIfPresent(page);
     await page.waitForSelector("#CustID", { timeout: 15000 });
 
-    await page.click("#CustID", { clickCount: 3 });
+    await page.click("#CustID", { count: 3 });
     await page.type("#CustID", config.userId!.toUpperCase());
-    await page.click("#UserIdKeyin", { clickCount: 3 });
+    await page.click("#UserIdKeyin", { count: 3 });
     await page.type("#UserIdKeyin", config.account!);
-    await page.click("#PasswordKeyin", { clickCount: 3 });
+    await page.click("#PasswordKeyin", { count: 3 });
     await page.type("#PasswordKeyin", config.password!);
 
     console.log(`[cathaybk] submitting login form (attempt ${attempt}/3)`);
