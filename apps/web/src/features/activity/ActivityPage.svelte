@@ -1078,6 +1078,10 @@
 {:else}
   <div class="grid min-w-0 max-w-full gap-6 overflow-x-clip pt-3 md:pt-2">
     <form
+      data-block-auto-reload={search.trim().length > 0 ||
+      monthlySearch.trim().length > 0
+        ? ""
+        : undefined}
       class="flex min-w-0 gap-2"
       role="search"
       onsubmit={(event) => {

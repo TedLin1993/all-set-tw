@@ -388,7 +388,13 @@
                   />
                 </button>
                 {#if expanded}
-                  <div class="mt-2 rounded-lg bg-paper/70 p-3">
+                  <div
+                    data-block-auto-reload={historyValue.trim().length > 0 ||
+                    editingHistoryDate !== null
+                      ? ""
+                      : undefined}
+                    class="mt-2 rounded-lg bg-paper/70 p-3"
+                  >
                     {#if asset.note}
                       <p
                         class="mb-3 border-b border-ink/8 pb-3 text-sm leading-6 break-words whitespace-pre-line text-subtle"
