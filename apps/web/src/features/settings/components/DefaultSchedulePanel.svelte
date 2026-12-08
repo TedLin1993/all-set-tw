@@ -158,7 +158,12 @@
       </span>
     </div>
   </div>
-  <div class="flex flex-col gap-4 p-5 md:flex-row md:flex-wrap md:items-end">
+  <div
+    data-block-auto-reload={!demoMode && (isDirty || save.isPending)
+      ? ""
+      : undefined}
+    class="flex flex-col gap-4 p-5 md:flex-row md:flex-wrap md:items-end"
+  >
     <label class="grid gap-1.5 text-sm font-medium md:w-44">
       同步頻率
       <Select

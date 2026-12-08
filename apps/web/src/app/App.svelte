@@ -131,6 +131,7 @@
       view = next.view;
       connectorTarget = next.connectorId;
       connectorFromAddSource = false;
+      void versionReload.check();
       scrollToTop();
     };
     window.addEventListener("hashchange", handleHashChange);

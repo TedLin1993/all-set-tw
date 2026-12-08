@@ -6,6 +6,7 @@
 const STORAGE_KEY = "taiwan-fin-hub-version-reload";
 const MIN_CHECK_INTERVAL_MS = 15_000;
 const GUARD_WINDOW_MS = 60_000;
+const PENDING_RETRY_INTERVAL_MS = 2_000;
 
 interface ReloadGuardRecord {
   target: string;
@@ -23,6 +24,7 @@ export interface VersionReloadOptions {
   now?: () => number;
   minCheckIntervalMs?: number;
   guardWindowMs?: number;
+  pendingRetryIntervalMs?: number;
 }
 
 export interface VersionReloadController {
@@ -68,6 +70,7 @@ function isEditingElement(element: Element | null): boolean {
 function defaultCanReloadNow(): boolean {
   if (typeof document === "undefined") return true;
   if (isEditingElement(document.activeElement)) return false;
+  if (document.querySelector("[data-block-auto-reload]")) return false;
   if (
     document.querySelector(
       '[role="dialog"]:not([data-allow-auto-reload]), [role="alertdialog"]:not([data-allow-auto-reload])',
@@ -145,17 +148,47 @@ export function createVersionReload(
     now = () => Date.now(),
     minCheckIntervalMs = MIN_CHECK_INTERVAL_MS,
     guardWindowMs = GUARD_WINDOW_MS,
+    pendingRetryIntervalMs = PENDING_RETRY_INTERVAL_MS,
   } = options;
   const resolveStorage = () =>
     options.storage !== undefined ? options.storage : defaultStorage();
 
+  let started = false;
   let pendingTarget: string | null = null;
   let lastCheckedAt = -Infinity;
   let inFlight: Promise<boolean> | null = null;
+  let pendingRetryTimer: ReturnType<typeof setInterval> | undefined;
+
+  function stopPendingRetry() {
+    if (pendingRetryTimer === undefined) return;
+    clearInterval(pendingRetryTimer);
+    pendingRetryTimer = undefined;
+  }
+
+  function schedulePendingRetry() {
+    if (
+      !started ||
+      !enabled ||
+      !pendingTarget ||
+      pendingRetryTimer !== undefined ||
+      pendingRetryIntervalMs <= 0
+    ) {
+      return;
+    }
+    pendingRetryTimer = setInterval(() => {
+      flushPending();
+    }, pendingRetryIntervalMs);
+  }
 
   function flushPending(): boolean {
-    if (!enabled || !pendingTarget) return false;
-    if (isBusy() || !canReload()) return false;
+    if (!enabled || !pendingTarget) {
+      stopPendingRetry();
+      return false;
+    }
+    if (isBusy() || !canReload()) {
+      schedulePendingRetry();
+      return false;
+    }
 
     const target = pendingTarget;
     const timestamp = now();
@@ -167,14 +200,17 @@ export function createVersionReload(
         (previous.at > 0 && timestamp - previous.at < guardWindowMs))
     ) {
       pendingTarget = null;
+      stopPendingRetry();
       return false;
     }
     if (!writeGuard(storage, { target, at: timestamp })) {
       pendingTarget = null;
+      stopPendingRetry();
       return false;
     }
 
     pendingTarget = null;
+    stopPendingRetry();
     reload();
     return true;
   }
@@ -201,8 +237,11 @@ export function createVersionReload(
   }
 
   function start(): () => void {
-    if (!enabled || typeof window === "undefined") return () => {};
+    if (!enabled) return () => {};
+    started = true;
 
+    const hasDom =
+      typeof window !== "undefined" && typeof document !== "undefined";
     const onVisibilityChange = () => {
       if (document.visibilityState === "visible") void check();
     };
@@ -213,15 +252,21 @@ export function createVersionReload(
       if (event.persisted) void check({ force: true });
     };
 
-    document.addEventListener("visibilitychange", onVisibilityChange);
-    window.addEventListener("focus", onFocus);
-    window.addEventListener("pageshow", onPageShow);
+    if (hasDom) {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+      window.addEventListener("focus", onFocus);
+      window.addEventListener("pageshow", onPageShow);
+    }
     void check();
 
     return () => {
-      document.removeEventListener("visibilitychange", onVisibilityChange);
-      window.removeEventListener("focus", onFocus);
-      window.removeEventListener("pageshow", onPageShow);
+      started = false;
+      stopPendingRetry();
+      if (hasDom) {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+        window.removeEventListener("focus", onFocus);
+        window.removeEventListener("pageshow", onPageShow);
+      }
     };
   }
 

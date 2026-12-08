@@ -36,7 +36,7 @@ describe("自動偵測新版本重載", () => {
     expect(reload).toHaveBeenCalledTimes(1);
   });
 
-  it("操作中先暫緩，待閒置切頁時自動補重載", async () => {
+  it("操作中先暫緩，待閒置切頁或留在同頁閒置時自動補重載", async () => {
     const reload = vi.fn();
     const storage = createMemoryStorage();
     let busy = true;
@@ -57,6 +57,30 @@ describe("自動偵測新版本重載", () => {
     busy = false;
     expect(controller.flushPending()).toBe(true);
     expect(reload).toHaveBeenCalledTimes(1);
+
+    vi.useFakeTimers();
+    const idleReload = vi.fn();
+    let blocked = true;
+    const stop = createVersionReload({
+      currentBuiltAt: "2026-12-08T01:00:00.000Z",
+      fetchServerBuiltAt: async () => "2026-12-08T03:00:00.000Z",
+      canReload: () => !blocked,
+      storage: createMemoryStorage(),
+      reload: idleReload,
+      now: () => 2_000_000,
+      pendingRetryIntervalMs: 1_000,
+    }).start();
+    try {
+      await vi.advanceTimersByTimeAsync(1_500);
+      expect(idleReload).not.toHaveBeenCalled();
+
+      blocked = false;
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(idleReload).toHaveBeenCalledTimes(1);
+    } finally {
+      stop();
+      vi.useRealTimers();
+    }
   });
 
   it("同一個目標版本或儲存不可用時防止無限重整迴圈", async () => {
