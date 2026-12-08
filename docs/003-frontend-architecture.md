@@ -324,5 +324,7 @@ Vite 開發伺服器將 `/mcp` 轉到本機 Worker，讓頁面顯示的網址可
 
 `data/releases/queries.ts` 匯入根目錄的 `releases.json` 作為隨組建提供的紀錄。App 啟動時查詢上游的公開紀錄，所有入口使用同一份 TanStack Query 結果，成功結果保有六小時的查詢有效期。清單依版號數字由新到舊排序，每個版號只列一次，同版號優先採用上游摘要。離線或查詢失敗時仍可閱讀隨組建提供的紀錄。
 
+前端建置時由 `apps/web/vite.config.ts` 一併輸出 `version.json`（含該次建置的 `builtAt`），並透過 `apps/web/public/_headers` 設定 `/`、`/index.html` 的 `Cache-Control: no-cache` 與 `/version.json` 的 `Cache-Control: no-store`。正式建置在啟動、切回前景（`visibilitychange`）、重新取得焦點、bfcache 恢復與切頁（含瀏覽器上下頁）時（具 15 秒節流），由 `app/version-reload.ts` 比對伺服器端 `/version.json` 與本地 `__BUILD_INFO__.builtAt`；偵測到伺服器已部署新版本時自動重載，避免手機 PWA 長駐舊版 JS。正在輸入表單、有尚未儲存的草稿、搜尋或進行中的人工驗證（`data-block-auto-reload`）、送出請求或開啟操作型對話框時會先暫緩，並於閒置輪詢或切頁時自動補重載（更新紀錄對話框標記 `data-allow-auto-reload` 不阻擋重載），同時以 `sessionStorage` 記錄目標版本與冷卻期以防無限重整迴圈。
+
 桌面「設定 → 關於」與手機「更多 → 關於」皆開啟 `#/about`，直接顯示目前版本、上游 Commit 前七碼、分支與台灣組建時間（`Asia/Taipei`，UTC+8）。Vite 注入 `__BUILD_INFO__`，型別宣告位於 `src/vite-env.d.ts`。複製診斷資訊時包含版號、來源專案與完整上游 SHA。剪貼簿寫入失敗時提供唯讀文字框。
 資訊來源與本機開發時間的定義見部署文件。

@@ -87,6 +87,11 @@
   let showCategoryForm = $state(false);
   let categoryName = $state("");
   let editingRule = $state<EditableRule | undefined>();
+  const hasRuleDraft = $derived(
+    newRule.pattern.trim().length > 0 ||
+      categoryName.trim().length > 0 ||
+      editingRule !== undefined,
+  );
 
   function startEditing(rule: ClassificationRuleRow) {
     editingRule = {
@@ -283,7 +288,10 @@
       </section>
     {/if}
 
-    <div class="mb-3 flex flex-wrap items-start justify-between gap-3">
+    <div
+      data-block-auto-reload={hasRuleDraft ? "" : undefined}
+      class="mb-3 flex flex-wrap items-start justify-between gap-3"
+    >
       <div>
         <h3 class="text-base font-semibold">自訂分類規則</h3>
         <p class="mt-1 text-sm text-muted-foreground">

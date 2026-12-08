@@ -157,6 +157,29 @@
     ),
   );
   const syncBusy = $derived(Boolean(job?.running && job.phase !== "stalled"));
+  const hasUnsavedDraftOrVerification = $derived(
+    fields.some(
+      (field) =>
+        (values[field.key] ?? "") !==
+        String(settings.data?.publicConfig?.[field.key] ?? ""),
+    ) ||
+      Boolean(
+        bankCaptchaImage ||
+        bankCaptcha.trim() ||
+        megabankOtpStep ||
+        megabankOtp.trim() ||
+        otp.trim() ||
+        ctbcVerificationBusy ||
+        sinotradeVerificationBusy ||
+        sinotradeStartBusy ||
+        settings.data?.verificationPending ||
+        tdccSetupStep === "email" ||
+        tdccSetupStep === "sms" ||
+        cathayVerificationStep === "choose" ||
+        cathayVerificationStep === "email" ||
+        cathayVerificationStep === "sms",
+      ),
+  );
   const SYNC_PHASE_LABELS: Record<string, string> = {
     queued: "排隊中",
     login: "正在登入",
@@ -1188,7 +1211,10 @@
     ? "rounded-none border-0 bg-transparent p-0 shadow-none"
     : "p-4"}
 >
-  <div class="grid gap-3">
+  <div
+    data-block-auto-reload={hasUnsavedDraftOrVerification ? "" : undefined}
+    class="grid gap-3"
+  >
     <div>
       <h2 class="text-lg font-semibold">
         {embedded ? "連線與同步" : title}

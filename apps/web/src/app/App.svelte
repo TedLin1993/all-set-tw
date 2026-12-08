@@ -25,6 +25,7 @@
   } from "./navigation-config";
   import { parseRouteHash, routeHash } from "./navigation";
   import { recoverFromChunkLoadError } from "./chunk-reload";
+  import { createVersionReload } from "./version-reload";
   import { queryClient } from "./query-client";
   import type {
     MobileSettingsView,
@@ -51,6 +52,11 @@
   const pagePromises: Partial<Record<PageKey, Promise<LazyPageModule>>> = {};
 
   const api = createApiClient();
+  const versionReload = createVersionReload({
+    currentBuiltAt: __BUILD_INFO__.builtAt,
+    enabled: !import.meta.env.DEV,
+    isBusy: () => queryClient.isMutating() > 0,
+  });
   const releases = createQuery(
     () => releasesQuery,
     () => queryClient,
@@ -120,13 +126,16 @@
       if (!next) return;
       const nextHash = routeHash(next.view, next.connectorId);
       if (window.location.hash !== nextHash) replaceHash(nextHash);
+      if (versionReload.flushPending()) return;
       if (next.view === view && next.connectorId === connectorTarget) return;
       view = next.view;
       connectorTarget = next.connectorId;
       connectorFromAddSource = false;
+      void versionReload.check();
       scrollToTop();
     };
     window.addEventListener("hashchange", handleHashChange);
+    const stopVersionReload = versionReload.start();
 
     void api
       .get<RuntimeInfo>("/api/runtime")
@@ -134,7 +143,10 @@
       .catch(() => (runtime = { demoMode: false }));
     moneyState.hidden =
       localStorage.getItem("taiwan-fin-hub-money-hidden") === "true";
-    return () => window.removeEventListener("hashchange", handleHashChange);
+    return () => {
+      stopVersionReload();
+      window.removeEventListener("hashchange", handleHashChange);
+    };
   });
   function navigate(
     next: View,
@@ -157,6 +169,8 @@
         window.location.hash = nextHash;
       }
     }
+    if (versionReload.flushPending()) return;
+    void versionReload.check();
     scrollToTop();
   }
   function navigateBack() {
