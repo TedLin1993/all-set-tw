@@ -1053,7 +1053,7 @@ export async function submitSinotradeCredentials(
     try {
       await withinTimeout(
         (async () => {
-          await input.click({ clickCount: 3 });
+          await input.click({ count: 3 });
           await input.press("Backspace");
           await input.type(value);
         })(),

@@ -29,7 +29,7 @@
     "@tailwindcss/vite": "^4.3.2",
     "svelte-check": "^4.7.6",
     "tailwindcss": "^4.3.2",
-    "vite": "^8.1.4",
-    "vitest": "^4.1.10"
+    "vite": "^8.4.2",
+    "vitest": "^4.1.12"
   }
 }
