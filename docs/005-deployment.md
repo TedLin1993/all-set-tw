@@ -152,7 +152,7 @@ Build command `npm run build` 執行 `scripts/cloudflare-build.mjs`。在 Worker
 2. 保留部署 repository 的 Worker 名稱。部署時從該 Worker 的線上 bindings 取得 D1 與 Queue。
 3. 依新版的 lockfile 重新執行 `npm ci`，再執行新版的 `npm run build:app`。後續的 Deploy command `npm run deploy` 也使用新版檔案，並套用新版的 D1 migrations。
 
-有新版時，在網站的「更新紀錄」點 **前往 Cloudflare 更新**，即可前往產生目前版本的 Build Details。按 **Retry build**，等建置成功後重新整理網站。
+有新版時，在網站的「更新紀錄」點 **前往 Cloudflare 更新**，即可前往產生目前版本的 Build Details。按 **Retry build**，建置成功後回到網站會自動偵測並更新。
 
 網站以組建時間估算 Cloudflare 的 [90 天保留期限](https://developers.cloudflare.com/changelog/post/2026-10-28-workers-builds-90-day-retention/)。滿 90 天或缺少 `WORKERS_CI_BUILD_UUID` 時，按 **查看 Cloudflare 建置紀錄**，在最近一次正式分支的 build 右側點 **⋯ → Retry build**。若連結開啟 Workers & Pages 列表，先選擇 Worker，再開啟 **Deployments → View build history**。
 
@@ -235,7 +235,7 @@ workflow 只在官方 repository 建立 Release，已發布的版號會略過。
 ## 組建版本資訊
 
 桌面導覽與手機「更多」頁的「更新紀錄」可查閱所有版本的改動，有較新版時會顯示新版版號。「關於」頁顯示目前版本、`TedLin1993/all-set-tw` 的上游 Commit、追蹤分支 `main` 與本次部署的台灣組建時間（`Asia/Taipei`，UTC+8），並可一次複製診斷資訊。
-`scripts/build-info.mjs` 在 Vite 組建時辨識採用的上游版本，再由 `apps/web/vite.config.ts` 寫入前端產物。
+`scripts/build-info.mjs` 在 Vite 組建時辨識採用的上游版本，再由 `apps/web/vite.config.ts` 寫入前端產物，並同步輸出 `version.json` 供前端在切回前景或切頁時自動偵測已部署的新版本並重載。
 
 - 官方 repository 的 checkout 使用 `HEAD` 作為上游 Commit。
 - 重新部署時 build 已切換到官方 commit，`HEAD` 位於上游歷史，直接使用該 Commit。

@@ -73,6 +73,7 @@
   <Dialog.Portal>
     <Dialog.Overlay class="fixed inset-0 z-[70] bg-inverse/45" />
     <Dialog.Content
+      data-allow-auto-reload=""
       class="fixed inset-x-0 bottom-0 z-[70] flex h-[90dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-card text-card-foreground shadow-2xl outline-none md:inset-auto md:top-1/2 md:left-1/2 md:h-auto md:max-h-[80dvh] md:w-[calc(100%-3rem)] md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl"
     >
       <header
@@ -113,7 +114,7 @@
               在最近一次正式分支的 build 右側點 ⋯，選擇
             {/if}
             <strong class="font-semibold text-foreground">Retry build</strong>。
-            建置成功後，重新整理此頁。
+            建置成功後，回到此頁會自動更新。
           </p>
           <a
             href={target.url}
