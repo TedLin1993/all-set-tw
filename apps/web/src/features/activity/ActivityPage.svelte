@@ -307,6 +307,68 @@
       return;
     }
   }
+  function animateDetailEnter(node: HTMLElement) {
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const panel = node.querySelector<HTMLElement>("[data-detail-panel]");
+    const backdrop = node.querySelector<HTMLElement>("[data-detail-backdrop]");
+    if (!panel) return;
+
+    panel.style.willChange = "transform";
+    panel.style.transform = "translateX(100%)";
+    if (backdrop) {
+      backdrop.style.willChange = "opacity";
+      backdrop.style.opacity = "0";
+    }
+
+    let raf1 = 0;
+    let raf2 = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      panel.style.transition = "";
+      panel.style.transform = "";
+      panel.style.willChange = "";
+      if (backdrop) {
+        backdrop.style.transition = "";
+        backdrop.style.opacity = "";
+        backdrop.style.willChange = "";
+      }
+    };
+
+    const onTransitionEnd = (event: TransitionEvent) => {
+      if (event.target !== panel || event.propertyName !== "transform") return;
+      clearTimeout(timer);
+      panel.removeEventListener("transitionend", onTransitionEnd);
+      cleanup();
+    };
+
+    // 等明細 DOM 完成首幀排版與圖層建立後再同步啟動滑入，避免 mount 耗時吃掉前段幀數。
+    raf1 = requestAnimationFrame(() => {
+      raf2 = requestAnimationFrame(() => {
+        const timing = "280ms cubic-bezier(0.32, 0.72, 0, 1)";
+        panel.style.transition = `transform ${timing}`;
+        panel.style.transform = "translateX(0)";
+        if (backdrop) {
+          backdrop.style.transition = `opacity ${timing}`;
+          backdrop.style.opacity = "1";
+        }
+        panel.addEventListener("transitionend", onTransitionEnd);
+        timer = setTimeout(() => {
+          panel.removeEventListener("transitionend", onTransitionEnd);
+          cleanup();
+        }, 340);
+      });
+    });
+
+    return {
+      destroy() {
+        cancelAnimationFrame(raf1);
+        cancelAnimationFrame(raf2);
+        clearTimeout(timer);
+        panel.removeEventListener("transitionend", onTransitionEnd);
+      },
+    };
+  }
   function closeDetail() {
     if (window.history.state?.activityDetail) window.history.back();
     else detailKey = null;
@@ -1711,7 +1773,15 @@
       {@const amount = activityDisplayAmount(detailItem)}
       {@const transaction = transactionForItem(detailItem)}
       {@const invoice = invoiceForItem(detailItem)}
-      <div class="fixed inset-0 z-[60] bg-inverse/40 md:flex md:justify-end">
+      <div
+        class="fixed inset-0 z-[60] overflow-hidden md:flex md:justify-end"
+        use:animateDetailEnter
+      >
+        <div
+          aria-hidden="true"
+          data-detail-backdrop
+          class="pointer-events-none absolute inset-0 bg-inverse/15 md:bg-inverse/40"
+        ></div>
         <button
           aria-label="關閉活動明細"
           class="absolute inset-0 hidden md:block"
@@ -1720,7 +1790,8 @@
         <div
           aria-labelledby="activity-detail-title"
           aria-modal="true"
-          class="relative flex h-full w-full flex-col overflow-hidden bg-card shadow-2xl md:max-w-[32rem]"
+          data-detail-panel
+          class="relative flex h-full w-full flex-col overflow-hidden bg-card shadow-[-12px_0_32px_rgba(31,41,51,0.16)] md:max-w-[32rem] md:shadow-2xl"
           role="dialog"
         >
           <header
