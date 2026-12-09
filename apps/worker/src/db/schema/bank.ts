@@ -190,6 +190,7 @@ export const bankTransactions = sqliteTable(
       sql`updated_at DESC`,
       sql`id DESC`,
     ),
+    index("idx_bank_transactions_updated_at").on(table.updatedAt),
     index("idx_bank_transactions_posted_date").on(table.postedDate),
     index("idx_bank_transactions_account_posted_date").on(
       table.accountId,

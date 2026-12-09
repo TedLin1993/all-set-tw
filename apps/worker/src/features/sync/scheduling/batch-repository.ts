@@ -228,6 +228,45 @@ export async function claimCompletedDefaultScheduleBatch(
 ): Promise<SyncNotificationEvent[] | null> {
   await reconcileDefaultScheduleBatchMembers(db, batchId);
 
+  // 批次尚有未完成成員或已被結案時，提前短路以避免空跑全庫金融快照查詢。
+  const state = await db
+    .prepare(
+      `SELECT
+         completed_at,
+         notification_claimed_at,
+         EXISTS (
+           SELECT 1
+           FROM scheduled_sync_batch_results
+           WHERE batch_id = scheduled_sync_batches.id
+         ) AS has_members,
+         EXISTS (
+           SELECT 1
+           FROM scheduled_sync_batch_results
+           WHERE batch_id = scheduled_sync_batches.id AND completed_at IS NULL
+         ) AS has_pending
+       FROM scheduled_sync_batches
+       WHERE id = ?`,
+    )
+    .bind(batchId)
+    .first<{
+      completed_at: string | null;
+      notification_claimed_at: string | null;
+      has_members: number;
+      has_pending: number;
+    }>();
+  if (!state) return null;
+  if (state.completed_at !== null) {
+    await safelyMaterializeActivityReport(db, batchId);
+    return null;
+  }
+  if (
+    state.notification_claimed_at !== null ||
+    state.has_members !== 1 ||
+    state.has_pending !== 0
+  ) {
+    return null;
+  }
+
   const now = new Date().toISOString();
   const snapshot = await calculateCurrentFinancialSnapshot(db);
   const claim = await db

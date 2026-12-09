@@ -4,7 +4,18 @@ import {
   tdccSyncRuns,
   tdccSyncRunItems,
 } from "../../db";
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 
 /**
  * Durable state for TDCC's paginated provider work.
@@ -180,6 +191,12 @@ const ACTIVE_RUN_STATUSES: TdccRunStatus[] = [
   "initializing",
   "processing",
   "promoting",
+];
+
+const FINISHED_RUN_STATUSES: TdccRunStatus[] = [
+  "completed",
+  "failed",
+  "needs_user_action",
 ];
 
 /** Creates the connector's only active run, or returns the existing one. */
@@ -779,6 +796,25 @@ async function refreshTdccRunCounts(
 
 function json(value: unknown) {
   return JSON.stringify(value) ?? "null";
+}
+
+/** 清除保留期以外已結案的 run；對應的 items 由外鍵 ON DELETE CASCADE 級聯刪除。 */
+export async function deleteFinishedTdccRuns(
+  db: D1Database,
+  completedBefore: string,
+) {
+  await createDrizzle(db)
+    .delete(tdccSyncRuns)
+    .where(
+      and(
+        lte(tdccSyncRuns.completedAt, completedBefore),
+        inArray(tdccSyncRuns.status, FINISHED_RUN_STATUSES),
+      ),
+    )
+    .run()
+    .catch((error) => {
+      throw sanitizeDatabaseError(error);
+    });
 }
 
 export { ACTIVE_RUN_STATUSES };

@@ -7,8 +7,14 @@ import {
   syncJobs,
 } from "../../../db";
 import type { Env } from "../../../platform/env";
-import { getActiveEinvoiceRun } from "../../../sources/einvoice/run-repository";
-import { getActiveTdccRun } from "../../../sources/tdcc/run-repository";
+import {
+  deleteFinishedEinvoiceRuns,
+  getActiveEinvoiceRun,
+} from "../../../sources/einvoice/run-repository";
+import {
+  deleteFinishedTdccRuns,
+  getActiveTdccRun,
+} from "../../../sources/tdcc/run-repository";
 import { failEinvoiceSyncRun } from "../../../sources/einvoice/sync";
 import { failTdccSyncRun } from "../../../sources/tdcc/sync";
 import { durableRunState } from "../run-state";
@@ -21,8 +27,8 @@ import {
   failInterruptedManualSyncRuns,
 } from "../manual-run-repository";
 
-/** 前端只需要最近一次結果；舊的背景手動同步紀錄定期清除。 */
-const MANUAL_SYNC_RUN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
+/** 前端只需要最近一次結果；舊的背景手動與分段同步紀錄定期清除。 */
+const FINISHED_SYNC_RUN_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 /** Cron 補送無有效 chunk 租約且停止更新的 run；逾時者結案，並關閉中斷或排隊逾時的背景手動同步。 */
 export async function recoverStalledSyncRuns(env: Env) {
@@ -91,12 +97,26 @@ export async function recoverStalledSyncRuns(env: Env) {
     });
     await deleteFinishedManualSyncRuns(
       env.DB,
-      new Date(Date.now() - MANUAL_SYNC_RUN_RETENTION_MS).toISOString(),
+      new Date(Date.now() - FINISHED_SYNC_RUN_RETENTION_MS).toISOString(),
     );
   } catch (error) {
     console.error(
       JSON.stringify({
         event: "manual_sync_recovery_failed",
+        error: safeErrorMessage(error),
+      }),
+    );
+  }
+  try {
+    const durableCutoff = new Date(
+      Date.now() - FINISHED_SYNC_RUN_RETENTION_MS,
+    ).toISOString();
+    await deleteFinishedEinvoiceRuns(env.DB, durableCutoff);
+    await deleteFinishedTdccRuns(env.DB, durableCutoff);
+  } catch (error) {
+    console.error(
+      JSON.stringify({
+        event: "durable_sync_run_cleanup_failed",
         error: safeErrorMessage(error),
       }),
     );

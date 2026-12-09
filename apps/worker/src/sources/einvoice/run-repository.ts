@@ -4,7 +4,18 @@ import {
   einvoiceSyncRuns,
   einvoiceSyncRunItems,
 } from "../../db";
-import { and, asc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  eq,
+  gt,
+  inArray,
+  isNull,
+  lt,
+  lte,
+  or,
+  sql,
+} from "drizzle-orm";
 
 // 讀取以明確 selection 維持 snake_case DTO；寫入的 claim、JSON merge、
 // 計數及 promotion 保留原生 statement composition 與原子邊界。
@@ -135,6 +146,12 @@ const ACTIVE_RUN_STATUSES: EinvoiceRunStatus[] = [
   "queued",
   "initializing",
   "processing",
+];
+
+const FINISHED_RUN_STATUSES: EinvoiceRunStatus[] = [
+  "completed",
+  "failed",
+  "needs_user_action",
 ];
 
 /**
@@ -1010,6 +1027,25 @@ function jsonRawPayloadExpression(document: string) {
     WHEN 'array' THEN json_extract(${document}, '$.raw')
     ELSE ${document}
   END`;
+}
+
+/** 清除保留期以外已結案的 run；對應的 items 由外鍵 ON DELETE CASCADE 級聯刪除。 */
+export async function deleteFinishedEinvoiceRuns(
+  db: D1Database,
+  completedBefore: string,
+) {
+  await createDrizzle(db)
+    .delete(einvoiceSyncRuns)
+    .where(
+      and(
+        lte(einvoiceSyncRuns.completedAt, completedBefore),
+        inArray(einvoiceSyncRuns.status, FINISHED_RUN_STATUSES),
+      ),
+    )
+    .run()
+    .catch((error) => {
+      throw sanitizeDatabaseError(error);
+    });
 }
 
 export { ACTIVE_RUN_STATUSES };

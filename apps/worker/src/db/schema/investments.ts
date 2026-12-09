@@ -59,6 +59,9 @@ export const investmentPositions = sqliteTable(
     ),
     index("idx_investment_positions_asset_type").on(table.assetType),
     index("idx_investment_positions_as_of_date").on(table.asOfDate),
+    index("idx_investment_positions_cost_connectors")
+      .on(table.connectorId)
+      .where(sql`cost_basis IS NOT NULL`),
     unique().on(table.connectorId, table.sourceId, table.asOfDate),
     check(
       "investment_positions_check_1",
