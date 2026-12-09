@@ -22,6 +22,7 @@ import * as dbApi from "../../../src/db";
 import { findSyncJob } from "../../../src/features/sync/scheduling/repository";
 import { getSyncJobs } from "../../../src/features/sync/scheduling/service";
 import {
+  claimCompletedDefaultScheduleBatch,
   ensureDefaultScheduleBatch,
   findNextDefaultScheduleBatchJob,
 } from "../../../src/features/sync/scheduling/batch-repository";
@@ -1057,6 +1058,231 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
         )
         .first(),
     ).toEqual({ public_config: "{}", sync_cursor: "new" });
+  });
+
+  it("批次仍有未完成成員時 claimCompletedDefaultScheduleBatch 短路跳過金融快照查詢", async () => {
+    const db = harness.binding;
+    await db.batch([
+      db.prepare("DELETE FROM scheduled_sync_batch_results"),
+      db.prepare("DELETE FROM scheduled_sync_batches"),
+      db
+        .prepare(
+          `INSERT INTO connector_settings (id, connector_id, encrypted_config, created_at, updated_at)
+           VALUES ('esun', 'esun', 'cfg', ?, ?), ('sinopac', 'sinopac', 'cfg', ?, ?)`,
+        )
+        .bind(now, now, now, now),
+      db
+        .prepare(
+          `INSERT INTO sync_jobs (id, connector_id, scope, enabled, schedule_mode, interval_minutes, next_run_at, created_at, updated_at)
+           VALUES ('esun:all', 'esun', 'all', 1, 'inherit', 1440, ?, ?, ?),
+                  ('sinopac:all', 'sinopac', 'all', 1, 'inherit', 1440, ?, ?, ?)`,
+        )
+        .bind(now, now, now, now, now, now),
+      db
+        .prepare(
+          `INSERT INTO scheduled_sync_batches (id, schedule_key, created_at, is_baseline)
+           VALUES ('batch-short-circuit', 'default', ?, 0)`,
+        )
+        .bind(now),
+      db
+        .prepare(
+          `INSERT INTO scheduled_sync_batch_results (batch_id, job_id, connector_id, status, completed_at)
+           VALUES ('batch-short-circuit', 'esun:all', 'esun', 'success', ?),
+                  ('batch-short-circuit', 'sinopac:all', 'sinopac', NULL, NULL)`,
+        )
+        .bind(now),
+    ]);
+
+    const executedSql: string[] = [];
+    const trackedDb = new Proxy(db, {
+      get(target, prop, receiver) {
+        if (prop === "prepare") {
+          return (query: string) => {
+            executedSql.push(query);
+            return target.prepare(query);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+
+    expect(
+      await claimCompletedDefaultScheduleBatch(
+        trackedDb,
+        "batch-short-circuit",
+      ),
+    ).toBeNull();
+    expect(
+      executedSql.some((query) => query.includes("bank_balance_snapshots")),
+    ).toBe(false);
+
+    await db
+      .prepare(
+        `UPDATE scheduled_sync_batch_results
+         SET status = 'success', completed_at = ?
+         WHERE batch_id = 'batch-short-circuit' AND job_id = 'sinopac:all'`,
+      )
+      .bind(now)
+      .run();
+
+    executedSql.length = 0;
+    const notifications = await claimCompletedDefaultScheduleBatch(
+      trackedDb,
+      "batch-short-circuit",
+    );
+    expect(notifications).toEqual([
+      { connectorId: "esun", status: "success" },
+      { connectorId: "sinopac", status: "success" },
+    ]);
+    expect(
+      executedSql.some((query) => query.includes("bank_balance_snapshots")),
+    ).toBe(true);
+
+    await db.prepare("DELETE FROM scheduled_sync_batches").run();
+  });
+
+  it("recoverStalledSyncRuns 清除超過保留期的已結案分段同步 run 並級聯刪除 items", async () => {
+    const db = harness.binding;
+    const oldCompleted = new Date(
+      Date.now() - 8 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    const recentCompleted = new Date(
+      Date.now() - 2 * 24 * 60 * 60 * 1000,
+    ).toISOString();
+    const activeCreated = new Date().toISOString();
+
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO einvoice_sync_runs (id, trigger, status, created_at, updated_at, completed_at)
+           VALUES ('einvoice-old', 'scheduled', 'completed', ?, ?, ?),
+                  ('einvoice-recent', 'scheduled', 'failed', ?, ?, ?),
+                  ('einvoice-active', 'manual', 'processing', ?, ?, NULL)`,
+        )
+        .bind(
+          oldCompleted,
+          oldCompleted,
+          oldCompleted,
+          recentCompleted,
+          recentCompleted,
+          recentCompleted,
+          activeCreated,
+          activeCreated,
+        ),
+      db
+        .prepare(
+          `INSERT INTO einvoice_sync_run_items (id, run_id, invoice_source_id, header_json, normalized_invoice_json, status, created_at, updated_at)
+           VALUES ('einvoice-old:1', 'einvoice-old', 'inv-1', '{}', '{}', 'done', ?, ?),
+                  ('einvoice-recent:1', 'einvoice-recent', 'inv-2', '{}', '{}', 'done', ?, ?),
+                  ('einvoice-active:1', 'einvoice-active', 'inv-3', '{}', '{}', 'pending', ?, ?)`,
+        )
+        .bind(
+          oldCompleted,
+          oldCompleted,
+          recentCompleted,
+          recentCompleted,
+          activeCreated,
+          activeCreated,
+        ),
+      db
+        .prepare(
+          `INSERT INTO tdcc_sync_runs (id, trigger, scope, phase, status, created_at, updated_at, completed_at)
+           VALUES ('tdcc-old', 'scheduled', 'all', 'finalize', 'completed', ?, ?, ?),
+                  ('tdcc-recent', 'scheduled', 'all', 'finalize', 'needs_user_action', ?, ?, ?),
+                  ('tdcc-active', 'manual', 'all', 'bank', 'processing', ?, ?, NULL)`,
+        )
+        .bind(
+          oldCompleted,
+          oldCompleted,
+          oldCompleted,
+          recentCompleted,
+          recentCompleted,
+          recentCompleted,
+          activeCreated,
+          activeCreated,
+        ),
+      db
+        .prepare(
+          `INSERT INTO tdcc_sync_run_items (id, run_id, task_type, task_key, page_cursor, task_json, status, created_at, updated_at)
+           VALUES ('tdcc-old:1', 'tdcc-old', 'bank', 'k1', '', '{}', 'done', ?, ?),
+                  ('tdcc-recent:1', 'tdcc-recent', 'bank', 'k2', '', '{}', 'done', ?, ?),
+                  ('tdcc-active:1', 'tdcc-active', 'bank', 'k3', '', '{}', 'pending', ?, ?)`,
+        )
+        .bind(
+          oldCompleted,
+          oldCompleted,
+          recentCompleted,
+          recentCompleted,
+          activeCreated,
+          activeCreated,
+        ),
+    ]);
+
+    const send = vi.fn().mockResolvedValue(undefined);
+    await recoverStalledSyncRuns({
+      DB: db,
+      SYNC_QUEUE: { send },
+    } as unknown as Env);
+
+    expect(
+      (
+        await db
+          .prepare("SELECT id FROM einvoice_sync_runs ORDER BY id")
+          .all<{ id: string }>()
+      ).results.map((r) => r.id),
+    ).toEqual(["einvoice-active", "einvoice-recent"]);
+    expect(
+      (
+        await db
+          .prepare("SELECT id FROM einvoice_sync_run_items ORDER BY id")
+          .all<{ id: string }>()
+      ).results.map((r) => r.id),
+    ).toEqual(["einvoice-active:1", "einvoice-recent:1"]);
+    expect(
+      (
+        await db
+          .prepare("SELECT id FROM tdcc_sync_runs ORDER BY id")
+          .all<{ id: string }>()
+      ).results.map((r) => r.id),
+    ).toEqual(["tdcc-active", "tdcc-recent"]);
+    expect(
+      (
+        await db
+          .prepare("SELECT id FROM tdcc_sync_run_items ORDER BY id")
+          .all<{ id: string }>()
+      ).results.map((r) => r.id),
+    ).toEqual(["tdcc-active:1", "tdcc-recent:1"]);
+  });
+
+  it("AI 水印與股票成本查詢皆命中 D1 索引", async () => {
+    const db = harness.binding;
+    const planDetails = async (query: string) =>
+      (
+        await db
+          .prepare(`EXPLAIN QUERY PLAN ${query}`)
+          .all<{ detail: string }>()
+      ).results
+        .map((row) => row.detail)
+        .join("\n");
+
+    expect(
+      await planDetails(
+        `SELECT
+           COALESCE((SELECT MAX(updated_at) FROM bank_transactions), '') || '|' ||
+           COALESCE((SELECT MAX(updated_at) FROM invoices), '') || '|' ||
+           COALESCE((SELECT MAX(updated_at) FROM invoice_transaction_preferences), '')`,
+      ),
+    ).toEqual(
+      expect.stringMatching(
+        /idx_bank_transactions_updated_at[\s\S]*idx_invoices_updated_at[\s\S]*idx_invoice_transaction_preferences_updated_at/,
+      ),
+    );
+    expect(
+      await planDetails(
+        "SELECT DISTINCT connector_id FROM investment_positions WHERE cost_basis IS NOT NULL",
+      ),
+    ).toContain("idx_investment_positions_cost_connectors");
   });
 });
 

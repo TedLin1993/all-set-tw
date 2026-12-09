@@ -12,6 +12,7 @@ import {
 import { eq, lt } from "drizzle-orm";
 import type { ConnectorId, SyncNewRecordCounts } from "@taiwan-fin-hub/shared";
 import { reportSyncProgress } from "../../sources/sync-progress";
+import { ConnectorSettingsChangedError } from "./errors";
 
 export type SyncEntityType =
   | "invoice"
@@ -451,16 +452,16 @@ export async function promoteStagedSyncWrite(
   const beforePromoteStatements = [
     ...(input.settingsGuard
       ? [
+          // 以無效 JSON 中止整批原子 D1 batch，避免設定變更後靜默寫入 0 筆卻回報成功，
+          // 或讓 afterPromoteStatements / finalizeStatements 繼續執行。
           db
             .prepare(
-              `DELETE FROM sync_write_staging
-               WHERE run_id = ? AND NOT EXISTS (
+              `SELECT CASE WHEN EXISTS (
                  SELECT 1 FROM connector_settings
                  WHERE connector_id = ? AND encrypted_config = ?
-               )`,
+               ) THEN 1 ELSE json('connector settings changed') END AS valid`,
             )
             .bind(
-              input.runId,
               input.settingsGuard.connectorId,
               input.settingsGuard.encryptedConfig,
             ),
@@ -478,30 +479,56 @@ export async function promoteStagedSyncWrite(
   const countResultOffset = beforePromoteStatements.length;
   // 保留整組原生 D1 batch：跨檔案 factories、計數 offset、promotion、
   // lifecycle reconciliation、finalize/cursor 與 cleanup 必須維持順序及同一原子邊界。
-  const batchResults = await db.batch([
-    ...beforePromoteStatements,
-    ...newRecordCountStatements.map(({ statement }) => statement),
-    ...captureStagedActivityBefore(
-      db,
-      input.runId,
-      Object.keys(NEW_RECORD_ENTITIES)
-        .filter((entityType) => entityTypes.has(entityType as SyncEntityType))
-        .map((entityType) => ({
-          entityType,
-          ...ENTITY_CONFIG[entityType as SyncEntityType],
-        })),
-    ),
-    ...promotionStatements,
-    ...(input.afterPromoteStatements ?? []),
-    ...captureStagedActivityAfter(db, input.runId),
-    ...(entityTypes.has("investment_transaction")
-      ? removeDuplicateTdccReportActivity(db)
-      : []),
-    ...(input.finalizeStatements ?? []),
-    db
-      .prepare("DELETE FROM sync_write_staging WHERE run_id = ?")
-      .bind(input.runId),
-  ]);
+  let batchResults: D1Result[];
+  try {
+    batchResults = await db.batch([
+      ...beforePromoteStatements,
+      ...newRecordCountStatements.map(({ statement }) => statement),
+      ...captureStagedActivityBefore(
+        db,
+        input.runId,
+        Object.keys(NEW_RECORD_ENTITIES)
+          .filter((entityType) => entityTypes.has(entityType as SyncEntityType))
+          .map((entityType) => ({
+            entityType,
+            ...ENTITY_CONFIG[entityType as SyncEntityType],
+          })),
+      ),
+      ...promotionStatements,
+      ...(input.afterPromoteStatements ?? []),
+      ...captureStagedActivityAfter(db, input.runId),
+      ...(entityTypes.has("investment_transaction")
+        ? removeDuplicateTdccReportActivity(db)
+        : []),
+      ...(input.finalizeStatements ?? []),
+      db
+        .prepare("DELETE FROM sync_write_staging WHERE run_id = ?")
+        .bind(input.runId),
+    ]);
+  } catch (error) {
+    if (input.settingsGuard) {
+      const current = await db
+        .prepare(
+          `SELECT 1 AS valid FROM connector_settings
+           WHERE connector_id = ? AND encrypted_config = ?`,
+        )
+        .bind(
+          input.settingsGuard.connectorId,
+          input.settingsGuard.encryptedConfig,
+        )
+        .first<{ valid: number }>()
+        .catch(() => null);
+      if (!current) {
+        await db
+          .prepare("DELETE FROM sync_write_staging WHERE run_id = ?")
+          .bind(input.runId)
+          .run()
+          .catch(() => undefined);
+        throw new ConnectorSettingsChangedError();
+      }
+    }
+    throw error;
+  }
   const newRecords = emptySyncNewRecordCounts();
   for (const [index, { resultKey }] of newRecordCountStatements.entries()) {
     const result = batchResults[countResultOffset + index] as

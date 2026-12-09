@@ -22,19 +22,23 @@ const env = {
 } as Env;
 let keys: CryptoKeyPair;
 let jwk: JsonWebKey;
+let rotatedKeys: CryptoKeyPair;
+let rotatedJwk: JsonWebKey;
 
 beforeAll(async () => {
-  keys = await crypto.subtle.generateKey(
-    {
-      name: "RSASSA-PKCS1-v1_5",
-      modulusLength: 2048,
-      publicExponent: new Uint8Array([1, 0, 1]),
-      hash: "SHA-256",
-    },
-    true,
-    ["sign", "verify"],
-  );
+  const algorithm = {
+    name: "RSASSA-PKCS1-v1_5",
+    modulusLength: 2048,
+    publicExponent: new Uint8Array([1, 0, 1]),
+    hash: "SHA-256",
+  };
+  keys = await crypto.subtle.generateKey(algorithm, true, ["sign", "verify"]);
   jwk = await crypto.subtle.exportKey("jwk", keys.publicKey);
+  rotatedKeys = await crypto.subtle.generateKey(algorithm, true, [
+    "sign",
+    "verify",
+  ]);
+  rotatedJwk = await crypto.subtle.exportKey("jwk", rotatedKeys.publicKey);
 });
 beforeEach(() => {
   vi.stubGlobal(
@@ -43,16 +47,24 @@ beforeEach(() => {
   );
 });
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
-async function token(state: string) {
+async function token(
+  state: string,
+  options?: {
+    issuer?: string;
+    kid?: string;
+    privateKey?: CryptoKey;
+  },
+) {
   const header = Buffer.from(
-    JSON.stringify({ alg: "RS256", kid: "test-key" }),
+    JSON.stringify({ alg: "RS256", kid: options?.kid ?? "test-key" }),
   ).toString("base64url");
   const payload = Buffer.from(
     JSON.stringify({
-      iss: issuer,
+      iss: options?.issuer ?? issuer,
       aud: state === "wrong-audience" ? "other-application" : audience,
       email: "owner@example.com",
       exp: Math.floor(Date.now() / 1000) + (state === "expired" ? -60 : 3600),
@@ -62,7 +74,7 @@ async function token(state: string) {
   const signature = new Uint8Array(
     await crypto.subtle.sign(
       "RSASSA-PKCS1-v1_5",
-      keys.privateKey,
+      options?.privateKey ?? keys.privateKey,
       new TextEncoder().encode(data),
     ),
   );
@@ -115,16 +127,160 @@ describe("外部請求的授權邊界", () => {
     );
     vi.stubGlobal("fetch", fetchMock);
     const { api, mutation } = app();
+    const stalledDomain = "https://stalled-access.cloudflareaccess.com";
     const response = await api.request(
       "https://example.com/resource",
       {
         method: "POST",
-        headers: { "Cf-Access-Jwt-Assertion": await token("valid") },
+        headers: {
+          "Cf-Access-Jwt-Assertion": await token("valid", {
+            issuer: stalledDomain,
+          }),
+        },
       },
-      { ...env, TEAM_DOMAIN: "https://stalled-access.cloudflareaccess.com" },
+      { ...env, TEAM_DOMAIN: stalledDomain },
     );
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal);
+    expect(response.status).toBe(401);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
+  it("JWKS 輪替遇到未知 kid 時在冷卻後自動重抓，冷卻內與無效 claims 不重複請求", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T00:00:00.000Z"));
+    const rotationDomain = "https://rotation-access.cloudflareaccess.com";
+    const rotationEnv = { ...env, TEAM_DOMAIN: rotationDomain };
+    let currentKeys: Array<JsonWebKey & { kid: string }> = [
+      { ...jwk, kid: "key-v1" },
+    ];
+    const fetchMock = vi.fn(async () => Response.json({ keys: currentKeys }));
+    vi.stubGlobal("fetch", fetchMock);
+    const { api, mutation } = app();
+
+    // 1. 過期與錯誤 issuer 不會觸發 JWKS fetch。
+    expect(
+      (
+        await api.request(
+          "https://example.com/resource",
+          {
+            method: "POST",
+            headers: {
+              "Cf-Access-Jwt-Assertion": await token("expired", {
+                issuer: rotationDomain,
+                kid: "key-v1",
+              }),
+            },
+          },
+          rotationEnv,
+        )
+      ).status,
+    ).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+
+    // 2. 首次有效請求抓取 key-v1 並快取。
+    expect(
+      (
+        await api.request(
+          "https://example.com/resource",
+          {
+            method: "POST",
+            headers: {
+              "Cf-Access-Jwt-Assertion": await token("valid", {
+                issuer: rotationDomain,
+                kid: "key-v1",
+              }),
+            },
+          },
+          rotationEnv,
+        )
+      ).status,
+    ).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 3. 剛抓完 60 秒內出現未知 kid，受冷卻節流不重打上游。
+    currentKeys = [{ ...rotatedJwk, kid: "key-v2" }];
+    const rotatedToken = await token("valid", {
+      issuer: rotationDomain,
+      kid: "key-v2",
+      privateKey: rotatedKeys.privateKey,
+    });
+    expect(
+      (
+        await api.request(
+          "https://example.com/resource",
+          {
+            method: "POST",
+            headers: { "Cf-Access-Jwt-Assertion": rotatedToken },
+          },
+          rotationEnv,
+        )
+      ).status,
+    ).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    // 4. 過 60 秒冷卻（仍在 1 小時快取 TTL 內），自動強制重抓並驗過 key-v2。
+    vi.advanceTimersByTime(60_000);
+    expect(
+      (
+        await api.request(
+          "https://example.com/resource",
+          {
+            method: "POST",
+            headers: { "Cf-Access-Jwt-Assertion": rotatedToken },
+          },
+          rotationEnv,
+        )
+      ).status,
+    ).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(mutation).toHaveBeenCalledTimes(2);
+  });
+
+  it("等待 JWKS 期間若 JWT 已過期，驗簽後仍會拒絕請求", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T01:00:00.000Z"));
+    const slowDomain = "https://slow-jwks-access.cloudflareaccess.com";
+    const slowEnv = { ...env, TEAM_DOMAIN: slowDomain };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        // 模擬 JWKS 請求耗時 2 秒，跨過 token 原本剩餘的 1 秒效期。
+        vi.advanceTimersByTime(2_000);
+        return Response.json({ keys: [{ ...jwk, kid: "slow-key" }] });
+      }),
+    );
+
+    const header = Buffer.from(
+      JSON.stringify({ alg: "RS256", kid: "slow-key" }),
+    ).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: slowDomain,
+        aud: audience,
+        email: "owner@example.com",
+        exp: Math.floor(Date.now() / 1000) + 1,
+      }),
+    ).toString("base64url");
+    const data = `${header}.${payload}`;
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5",
+        keys.privateKey,
+        new TextEncoder().encode(data),
+      ),
+    );
+    const shortLivedToken = `${data}.${Buffer.from(signature).toString("base64url")}`;
+
+    const { api, mutation } = app();
+    const response = await api.request(
+      "https://example.com/resource",
+      {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": shortLivedToken },
+      },
+      slowEnv,
+    );
     expect(response.status).toBe(401);
     expect(mutation).not.toHaveBeenCalled();
   });

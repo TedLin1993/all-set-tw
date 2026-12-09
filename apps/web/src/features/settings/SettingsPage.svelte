@@ -1,5 +1,6 @@
 <script lang="ts">
   import { tick } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { createQuery } from "@tanstack/svelte-query";
   import { Plus } from "@lucide/svelte";
   import type { ApiClient } from "@/shared/api/client";
@@ -22,21 +23,72 @@
   import type { Release } from "@/data/releases/queries";
   import AboutPanel from "./components/AboutPanel.svelte";
   import AppearancePanel from "./components/AppearancePanel.svelte";
-  import ClassificationRulesPanel from "./components/ClassificationRulesPanel.svelte";
-  import AiClassificationPanel from "./components/AiClassificationPanel.svelte";
-  import DefaultSchedulePanel from "./components/DefaultSchedulePanel.svelte";
-  import ExchangeRatesPanel from "./components/ExchangeRatesPanel.svelte";
-  import McpPanel from "./components/McpPanel.svelte";
   import MobileMore from "./components/MobileMore.svelte";
-  import NotificationPanel from "./components/NotificationPanel.svelte";
   import AddSourceDialog from "./components/AddSourceDialog.svelte";
   import SourceRow from "./components/SourceRow.svelte";
-  import ConnectorPanel from "./connectors/ConnectorPanel.svelte";
   import { formatSyncSchedule } from "./model/schedule";
   import {
     groupSourcesByStatus,
     sourceCapabilitySummary,
   } from "./model/sources";
+
+  type LazyPanelLoaders = {
+    connector: () => Promise<
+      typeof import("./connectors/ConnectorPanel.svelte")
+    >;
+    mcp: () => Promise<typeof import("./components/McpPanel.svelte")>;
+    schedule: () => Promise<
+      typeof import("./components/DefaultSchedulePanel.svelte")
+    >;
+    notifications: () => Promise<
+      typeof import("./components/NotificationPanel.svelte")
+    >;
+    exchangeRates: () => Promise<
+      typeof import("./components/ExchangeRatesPanel.svelte")
+    >;
+    aiClassification: () => Promise<
+      typeof import("./components/AiClassificationPanel.svelte")
+    >;
+    classificationRules: () => Promise<
+      typeof import("./components/ClassificationRulesPanel.svelte")
+    >;
+  };
+  type LazyPanelKey = keyof LazyPanelLoaders;
+
+  const panelLoaders: LazyPanelLoaders = {
+    connector: () => import("./connectors/ConnectorPanel.svelte"),
+    mcp: () => import("./components/McpPanel.svelte"),
+    schedule: () => import("./components/DefaultSchedulePanel.svelte"),
+    notifications: () => import("./components/NotificationPanel.svelte"),
+    exchangeRates: () => import("./components/ExchangeRatesPanel.svelte"),
+    aiClassification: () => import("./components/AiClassificationPanel.svelte"),
+    classificationRules: () =>
+      import("./components/ClassificationRulesPanel.svelte"),
+  };
+  const panelPromises = new Map<LazyPanelKey, Promise<unknown>>();
+
+  function loadPanel<K extends LazyPanelKey>(
+    key: K,
+  ): ReturnType<LazyPanelLoaders[K]> {
+    let pending = panelPromises.get(key);
+    if (!pending) {
+      pending = panelLoaders[key]().catch((error) => {
+        panelPromises.delete(key);
+        throw error;
+      });
+      panelPromises.set(key, pending);
+    }
+    return pending as ReturnType<LazyPanelLoaders[K]>;
+  }
+
+  function retryPanel() {
+    window.location.reload();
+  }
+
+  const isDesktop = new MediaQuery("(min-width: 768px)");
+  const panelVariant = $derived<"default" | "desktop">(
+    isDesktop.current ? "desktop" : "default",
+  );
   let {
     api,
     history,
@@ -183,6 +235,24 @@
   }
 </script>
 
+{#snippet panelLoading()}
+  <div
+    class="rounded-xl border border-border bg-card p-6 text-center text-sm text-muted-foreground"
+  >
+    載入設定面板中…
+  </div>
+{/snippet}
+
+{#snippet panelError()}
+  <div
+    class="flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card p-6 text-center"
+    role="alert"
+  >
+    <p class="text-sm text-muted-foreground">無法載入設定面板。</p>
+    <Button size="sm" variant="outline" onclick={retryPanel}>重新載入</Button>
+  </div>
+{/snippet}
+
 <div class={addSourcePreview ? "hidden" : "grid min-w-0 gap-5"}>
   <nav
     aria-label="設定分類"
@@ -217,7 +287,14 @@
           用 MCP 讓 AI 助理回答「這個月餐飲花多少」，也能代你分類交易與同步。
         </p>
       </section>
-      <McpPanel {demoMode} />
+      {#await loadPanel("mcp")}
+        {@render panelLoading()}
+      {:then module}
+        {@const McpPanel = module.default}
+        <McpPanel {demoMode} />
+      {:catch}
+        {@render panelError()}
+      {/await}
     </div>
   {:else if mobileView === "about"}
     <div class="grid min-w-0 gap-4">
@@ -319,77 +396,73 @@
           {/if}
         </section>
 
-        <section
-          aria-label="連接器詳情"
-          class="hidden min-h-[520px] min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs md:block"
-        >
-          {#if activeConnector}
-            {@const selectedSource = sources.find(
-              (source) => source.id === activeConnector,
-            )}
-            <div class="mb-4 flex items-start justify-between gap-3">
-              <div>
-                <h2
-                  bind:this={desktopDetailHeading}
-                  class="text-lg font-bold outline-none"
-                  tabindex="-1"
-                >
-                  {selectedSource?.title}
-                </h2>
-                <p class="mt-1 text-sm text-muted-foreground">
-                  {selectedSource && sourceCapabilitySummary(selectedSource)}
-                </p>
-              </div>
-              <button
-                class="text-sm font-semibold text-muted-foreground hover:text-foreground"
-                onclick={() => navigate("data-sources")}>關閉</button
-              >
-            </div>
-            {#key activeConnector}<ConnectorPanel
-                {api}
-                connectorId={activeConnector}
-                {demoMode}
-                title={selectedSource?.title ?? "連接器"}
-                embedded
-                onUnlinked={() => navigate("data-sources")}
-              />{/key}
-          {:else}
-            <div class="grid min-h-[480px] place-items-center text-center">
-              <div>
-                <p class="text-base font-semibold">選擇一個資料來源</p>
-                <p class="mt-1 text-sm text-muted-foreground">
-                  查看連線狀態、同步範圍與驗證設定。
-                </p>
-              </div>
-            </div>
-          {/if}
-        </section>
-
-        {#if activeConnector}
-          {@const mobileSource = sources.find(
-            (source) => source.id === activeConnector,
-          )}
+        {#if activeConnector || isDesktop.current}
+          {@const selectedSource = activeConnector
+            ? sources.find((source) => source.id === activeConnector)
+            : undefined}
           <section
-            aria-label="連接器設定"
-            class="grid min-w-0 gap-4 pt-3 md:hidden"
-            data-connector-settings={activeConnector}
+            aria-label={isDesktop.current ? "連接器詳情" : "連接器設定"}
+            class={isDesktop.current
+              ? "min-h-[520px] min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
+              : "grid min-w-0 gap-4 pt-3"}
+            data-connector-settings={!isDesktop.current && activeConnector
+              ? activeConnector
+              : undefined}
           >
-            <!-- 連接器名稱在 App 頁首；能力摘要比照清單頁，放在頁首下方當副標。 -->
-            <p class="text-sm text-muted-foreground">
-              {mobileSource && sourceCapabilitySummary(mobileSource)}
-            </p>
-            <div
-              class="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs"
-            >
-              {#key activeConnector}<ConnectorPanel
-                  {api}
-                  connectorId={activeConnector}
-                  {demoMode}
-                  title={mobileSource?.title ?? "連接器"}
-                  embedded
-                  onUnlinked={() => navigate("data-sources")}
-                />{/key}
-            </div>
+            {#if activeConnector}
+              <div
+                class="mb-4 hidden items-start justify-between gap-3 md:flex"
+              >
+                <div>
+                  <h2
+                    bind:this={desktopDetailHeading}
+                    class="text-lg font-bold outline-none"
+                    tabindex="-1"
+                  >
+                    {selectedSource?.title}
+                  </h2>
+                  <p class="mt-1 text-sm text-muted-foreground">
+                    {selectedSource && sourceCapabilitySummary(selectedSource)}
+                  </p>
+                </div>
+                <button
+                  class="text-sm font-semibold text-muted-foreground hover:text-foreground"
+                  onclick={() => navigate("data-sources")}>關閉</button
+                >
+              </div>
+              <!-- 連接器名稱在 App 頁首；能力摘要比照清單頁，放在頁首下方當副標。 -->
+              <p class="text-sm text-muted-foreground md:hidden">
+                {selectedSource && sourceCapabilitySummary(selectedSource)}
+              </p>
+              <div
+                class="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none"
+              >
+                {#await loadPanel("connector")}
+                  {@render panelLoading()}
+                {:then module}
+                  {@const ConnectorPanel = module.default}
+                  {#key activeConnector}<ConnectorPanel
+                      {api}
+                      connectorId={activeConnector}
+                      {demoMode}
+                      title={selectedSource?.title ?? "連接器"}
+                      embedded
+                      onUnlinked={() => navigate("data-sources")}
+                    />{/key}
+                {:catch}
+                  {@render panelError()}
+                {/await}
+              </div>
+            {:else}
+              <div class="grid min-h-[480px] place-items-center text-center">
+                <div>
+                  <p class="text-base font-semibold">選擇一個資料來源</p>
+                  <p class="mt-1 text-sm text-muted-foreground">
+                    查看連線狀態、同步範圍與驗證設定。
+                  </p>
+                </div>
+              </div>
+            {/if}
           </section>
         {/if}
       </div>
@@ -404,15 +477,29 @@
       </section>
 
       <div
-        class="hidden gap-4 md:grid lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]"
+        class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]"
       >
-        <DefaultSchedulePanel
-          {api}
-          {demoMode}
-          jobs={jobs.data ?? []}
-          variant="desktop"
-        />
-        <NotificationPanel {api} {demoMode} variant="desktop" />
+        {#await loadPanel("schedule")}
+          {@render panelLoading()}
+        {:then module}
+          {@const DefaultSchedulePanel = module.default}
+          <DefaultSchedulePanel
+            {api}
+            {demoMode}
+            jobs={jobs.data ?? []}
+            variant={panelVariant}
+          />
+        {:catch}
+          {@render panelError()}
+        {/await}
+        {#await loadPanel("notifications")}
+          {@render panelLoading()}
+        {:then module}
+          {@const NotificationPanel = module.default}
+          <NotificationPanel {api} {demoMode} variant={panelVariant} />
+        {:catch}
+          {@render panelError()}
+        {/await}
       </div>
 
       <section
@@ -432,7 +519,9 @@
             </p>
           </div>
           <div class="rounded-lg bg-coral/5 px-3 py-2.5">
-            <p class="text-sm font-bold text-coral">{needsAction} 個需要處理</p>
+            <p class="text-sm font-bold text-coral">
+              {needsAction} 個需要處理
+            </p>
           </div>
           <div class="rounded-lg bg-muted px-3 py-2.5">
             <p class="text-sm font-semibold">
@@ -441,11 +530,6 @@
           </div>
         </div>
       </section>
-
-      <div class="grid min-w-0 gap-4 md:hidden">
-        <DefaultSchedulePanel {api} {demoMode} jobs={jobs.data ?? []} />
-        <NotificationPanel {api} {demoMode} />
-      </div>
     </div>
   {:else if mobileView === "exchange-rates"}
     <div class="grid min-w-0 gap-4">
@@ -482,17 +566,21 @@
         </div>
       </section>
 
-      <div class="hidden md:block">
-        <ExchangeRatesPanel {api} {demoMode} variant="desktop" />
+      <div>
+        {#await loadPanel("exchangeRates")}
+          {@render panelLoading()}
+        {:then module}
+          {@const ExchangeRatesPanel = module.default}
+          <ExchangeRatesPanel {api} {demoMode} variant={panelVariant} />
+        {:catch}
+          {@render panelError()}
+        {/await}
       </div>
       <aside
         class="hidden rounded-lg bg-muted p-3 text-sm text-muted-foreground md:block"
       >
         匯率僅用於資產總覽與統計換算，不會變更原始交易幣別或金額。
       </aside>
-      <div class="md:hidden">
-        <ExchangeRatesPanel {api} {demoMode} />
-      </div>
     </div>
   {:else if mobileView === "classification-rules"}
     <div class="grid min-w-0 gap-4">
@@ -521,14 +609,28 @@
       </section>
 
       <div
-        class="hidden gap-4 md:grid lg:grid-cols-[minmax(0,690px)_minmax(0,1fr)]"
+        class="grid w-full min-w-0 gap-4 lg:grid-cols-[minmax(0,690px)_minmax(0,1fr)]"
       >
         <div class="grid min-w-0 content-start gap-4">
-          <AiClassificationPanel {api} {demoMode} />
-          <ClassificationRulesPanel {api} />
+          {#await loadPanel("aiClassification")}
+            {@render panelLoading()}
+          {:then module}
+            {@const AiClassificationPanel = module.default}
+            <AiClassificationPanel {api} {demoMode} />
+          {:catch}
+            {@render panelError()}
+          {/await}
+          {#await loadPanel("classificationRules")}
+            {@render panelLoading()}
+          {:then module}
+            {@const ClassificationRulesPanel = module.default}
+            <ClassificationRulesPanel {api} />
+          {:catch}
+            {@render panelError()}
+          {/await}
         </div>
         <aside
-          class="min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
+          class="hidden min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs md:block"
           aria-label="規則如何運作"
         >
           <h2 class="text-base font-bold">規則如何運作</h2>
@@ -549,10 +651,6 @@
             判斷；手動分類與規則仍優先。
           </p>
         </aside>
-      </div>
-      <div class="grid w-full min-w-0 gap-4 md:hidden">
-        <AiClassificationPanel {api} {demoMode} />
-        <ClassificationRulesPanel {api} />
       </div>
     </div>
   {:else}

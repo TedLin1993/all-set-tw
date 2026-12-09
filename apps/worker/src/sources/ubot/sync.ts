@@ -103,13 +103,12 @@ export async function syncUbot(
   } as const;
 
   let persistedCursor: string | undefined;
-  let persistedEncryptedConfig: string | undefined;
   const finalizeStatements: D1PreparedStatement[] = [];
   if (result.cursor) {
     const cursorState = splitConnectorCursorState(connectorId, result.cursor);
     persistedCursor = cursorState.safeCursor;
     const persistedConfig = { ...config, ...cursorState.secretState };
-    persistedEncryptedConfig = await encryptConnectorConfig(
+    const persistedEncryptedConfig = await encryptConnectorConfig(
       env,
       connectorId,
       persistedConfig,
@@ -158,16 +157,6 @@ export async function syncUbot(
     ],
     finalizeStatements,
   });
-
-  if (
-    persistedEncryptedConfig &&
-    (await requireConnectorSettings(env.DB, connectorId)).encrypted_config !==
-      persistedEncryptedConfig
-  ) {
-    throw new NeedsUserActionError(
-      "聯邦 New New Bank 設定在同步期間已變更，請重新同步。",
-    );
-  }
 
   if (
     bankBalanceSnapshots.some((snapshot) =>

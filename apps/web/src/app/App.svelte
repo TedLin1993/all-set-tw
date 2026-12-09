@@ -89,7 +89,15 @@
   }
 
   function getPagePromise(key: PageKey) {
-    return (pagePromises[key] ??= pageLoaders[key]());
+    let pending = pagePromises[key];
+    if (!pending) {
+      pending = pageLoaders[key]().catch((error) => {
+        delete pagePromises[key];
+        throw error;
+      });
+      pagePromises[key] = pending;
+    }
+    return pending;
   }
 
   const pagePromise = $derived.by(() => {
@@ -98,6 +106,7 @@
   });
 
   function retryPage() {
+    // 保留完整重整作為備援：避免舊瀏覽器模組 map 快取失敗項目或新版部署後舊 chunk URL 無法恢復。
     window.location.reload();
   }
 

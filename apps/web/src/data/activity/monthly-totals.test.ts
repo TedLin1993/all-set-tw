@@ -5,6 +5,7 @@ import type {
   InvoiceTransactionPreference,
 } from "@/data/invoices/types";
 import { calculateMonthlyActivityTotals } from "./monthly-totals";
+import { todayStr } from "@/shared/format/financial";
 
 function transaction(
   input: Partial<BankTransactionRow> &
@@ -189,5 +190,32 @@ describe("calculateMonthlyActivityTotals", () => {
         {},
       ),
     ).toEqual({ income: 10_000, expense: 100 });
+  });
+
+  it("缺少匯率的外幣交易不計入收支，有匯率時依匯率換算", () => {
+    const bank: BankData = {
+      accounts: [],
+      transactions: [
+        transaction({ id: "twd-income", amount: 5_000, currency: "TWD" }),
+        transaction({ id: "usd-expense", amount: -100, currency: "USD" }),
+        transaction({ id: "jpy-expense", amount: -10_000, currency: "JPY" }),
+      ],
+    };
+
+    expect(calculateMonthlyActivityTotals(bank, [], [], { USD: 32 })).toEqual({
+      income: 5_000,
+      expense: 3_200,
+    });
+    expect(calculateMonthlyActivityTotals(bank, [], [], {})).toEqual({
+      income: 5_000,
+      expense: 0,
+    });
+  });
+});
+
+describe("todayStr", () => {
+  it("以台北時區計算日期，不在凌晨 00:00–08:00 退回前一天", () => {
+    expect(todayStr(new Date("2026-07-02T16:30:00.000Z"))).toBe("2026-07-03");
+    expect(todayStr(new Date("2026-07-02T15:59:59.000Z"))).toBe("2026-07-02");
   });
 });

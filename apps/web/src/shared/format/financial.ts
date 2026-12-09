@@ -78,8 +78,15 @@ export function parseValidDate(value?: string) {
   return Number.isNaN(fallback.getTime()) ? undefined : fallback;
 }
 
-export function todayStr() {
-  return new Date().toISOString().slice(0, 10);
+const taipeiDateFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: "Asia/Taipei",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+
+export function todayStr(now: Date = new Date()) {
+  return taipeiDateFormatter.format(now);
 }
 
 /** 帳戶沒有名稱時的顯示；存款末碼已由 Worker 依 sourceId 整理進 `accountName`，前端不另行解析。 */
@@ -120,10 +127,15 @@ export function missingExchangeRateCurrencies(
   ].sort();
 }
 
+/** 以台幣計的交易金額；外幣缺少合法匯率時回傳 undefined，與活動頁口徑一致。 */
 export function transactionValueTwd(
   transaction: CurrencyAmount,
-  rates: Record<string, number>,
-) {
+  rates: Readonly<Record<string, number>>,
+): number | undefined {
+  if (transaction.amount === 0) return 0;
   if (transaction.currency === "TWD") return transaction.amount;
-  return transaction.amount * (rates[transaction.currency] ?? 1);
+  const rate = rates[transaction.currency];
+  return rate != null && Number.isFinite(rate) && rate > 0
+    ? transaction.amount * rate
+    : undefined;
 }

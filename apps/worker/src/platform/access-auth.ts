@@ -25,13 +25,16 @@ type AccessJwks = {
 };
 
 const JWKS_CACHE_TTL_MS = 60 * 60 * 1000;
+const JWKS_MIN_REFRESH_INTERVAL_MS = 60 * 1000;
 const JWKS_FETCH_TIMEOUT_MS = 10_000;
 
 // Per-isolate only: the Cache API is unavailable to Workers behind Access.
 // Share settled values only. A pending fetch belongs to the request that
 // started it and may never settle if that request is cancelled.
 let cachedJwks:
-  { url: string; expiresAt: number; value: AccessJwks } | undefined;
+  | { url: string; fetchedAt: number; expiresAt: number; value: AccessJwks }
+  | undefined;
+let lastForcedRefresh: { url: string; at: number } | undefined;
 const verifyKeys = new Map<string, CryptoKey>();
 
 export async function verifyAccessIdentity(
@@ -90,15 +93,6 @@ async function verifyAccessJwt(token: string, env: AccessAuthEnv) {
     throw new Error("Unsupported JWT header.");
 
   const teamDomain = normalizeTeamDomain(env.TEAM_DOMAIN);
-  const key = await getVerifyKey(teamDomain, header.kid);
-  const signatureValid = await crypto.subtle.verify(
-    { name: "RSASSA-PKCS1-v1_5" },
-    key,
-    decodeBase64UrlToBytes(encodedSignature),
-    new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
-  );
-  if (!signatureValid) throw new Error("Invalid JWT signature.");
-
   const now = Math.floor(Date.now() / 1000);
   if (payload.iss !== teamDomain) throw new Error("Invalid JWT issuer.");
   if (!audienceMatches(payload.aud, acceptedAudiences(env)))
@@ -108,16 +102,31 @@ async function verifyAccessJwt(token: string, env: AccessAuthEnv) {
   if (typeof payload.nbf === "number" && payload.nbf > now)
     throw new Error("JWT not valid yet.");
 
+  const key = await getVerifyKey(teamDomain, header.kid);
+  const signatureValid = await crypto.subtle.verify(
+    { name: "RSASSA-PKCS1-v1_5" },
+    key,
+    decodeBase64UrlToBytes(encodedSignature),
+    new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
+  );
+  if (!signatureValid) throw new Error("Invalid JWT signature.");
+  if (payload.exp <= Math.floor(Date.now() / 1000))
+    throw new Error("Expired JWT.");
+
   return payload;
 }
 
 async function getVerifyKey(teamDomain: string, kid: string) {
-  const jwks = await getAccessJwks(teamDomain);
+  let { jwks, fromCache } = await getAccessJwks(teamDomain);
   const cacheKey = `${teamDomain}\u0000${kid}`;
   const cached = verifyKeys.get(cacheKey);
   if (cached) return cached;
 
-  const jwk = jwks.keys.find((candidate) => candidate.kid === kid);
+  let jwk = jwks.keys.find((candidate) => candidate.kid === kid);
+  if (!jwk && fromCache && canForceRefreshJwks(teamDomain)) {
+    ({ jwks } = await getAccessJwks(teamDomain, { forceRefresh: true }));
+    jwk = jwks.keys.find((candidate) => candidate.kid === kid);
+  }
   if (!jwk) throw new Error("JWT signing key not found.");
   const key = await crypto.subtle.importKey(
     "jwk",
@@ -131,11 +140,39 @@ async function getVerifyKey(teamDomain: string, kid: string) {
   return key;
 }
 
-async function getAccessJwks(teamDomain: string) {
+function canForceRefreshJwks(teamDomain: string) {
   const url = `${teamDomain}/cdn-cgi/access/certs`;
   const now = Date.now();
-  if (cachedJwks?.url === url && cachedJwks.expiresAt > now) {
-    return cachedJwks.value;
+  if (
+    cachedJwks?.url === url &&
+    now - cachedJwks.fetchedAt < JWKS_MIN_REFRESH_INTERVAL_MS
+  ) {
+    return false;
+  }
+  if (
+    lastForcedRefresh?.url === url &&
+    now - lastForcedRefresh.at < JWKS_MIN_REFRESH_INTERVAL_MS
+  ) {
+    return false;
+  }
+  return true;
+}
+
+async function getAccessJwks(
+  teamDomain: string,
+  options?: { forceRefresh?: boolean },
+) {
+  const url = `${teamDomain}/cdn-cgi/access/certs`;
+  const now = Date.now();
+  if (
+    !options?.forceRefresh &&
+    cachedJwks?.url === url &&
+    cachedJwks.expiresAt > now
+  ) {
+    return { jwks: cachedJwks.value, fromCache: true };
+  }
+  if (options?.forceRefresh) {
+    lastForcedRefresh = { url, at: now };
   }
 
   const response = await fetch(url, {
@@ -145,10 +182,16 @@ async function getAccessJwks(teamDomain: string) {
     throw new Error("Could not fetch Cloudflare Access signing keys.");
 
   const value = await response.json<AccessJwks>();
-  cachedJwks = { url, expiresAt: Date.now() + JWKS_CACHE_TTL_MS, value };
+  const fetchedAt = Date.now();
+  cachedJwks = {
+    url,
+    fetchedAt,
+    expiresAt: fetchedAt + JWKS_CACHE_TTL_MS,
+    value,
+  };
   // Imported keys belong to the previous JWKS response.
   verifyKeys.clear();
-  return value;
+  return { jwks: value, fromCache: false };
 }
 
 function normalizeTeamDomain(value: string) {

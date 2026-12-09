@@ -9,9 +9,9 @@
 ## 目錄
 
 - Tables：36
-- Explicit indexes：48
+- Explicit indexes：52
 - Other objects：0
-- Migrations：80
+- Migrations：81
 
 ## Tables
 
@@ -23,7 +23,7 @@
 | [`bank_accounts`](#bank_accounts) | 各銀行與信用卡連接器同步回來的帳戶主檔；同一個實體帳戶可能同時存在多個來源記錄。 | 24 | 1 | 1 |
 | [`bank_balance_snapshots`](#bank_balance_snapshots) | 帳戶在特定時間點的餘額快照，供資產總值與歷史圖表計算。 | 19 | 1 | 2 |
 | [`bank_transaction_preferences`](#bank_transaction_preferences) | 使用者對銀行交易的個別偏好：是否排除計算，以及交易備註。 | 5 | 1 | 1 |
-| [`bank_transactions`](#bank_transactions) | 銀行帳戶、信用卡與其他存款型連接器同步回來的交易明細。 | 19 | 3 | 7 |
+| [`bank_transactions`](#bank_transactions) | 銀行帳戶、信用卡與其他存款型連接器同步回來的交易明細。 | 19 | 3 | 8 |
 | [`classification_categories`](#classification_categories) | 交易與發票使用的分類字典，包含系統預設分類與使用者分類。 | 6 | 0 | 1 |
 | [`classification_overrides`](#classification_overrides) | 使用者對單筆目標資料指定的分類覆寫。 | 6 | 1 | 1 |
 | [`classification_rules`](#classification_rules) | 以文字條件自動判斷交易或其他資料分類的規則。 | 14 | 1 | 2 |
@@ -32,12 +32,12 @@
 | [`einvoice_sync_run_items`](#einvoice_sync_run_items) | 電子發票持久化同步中，每張發票的明細擷取工作與待寫入資料。 | 17 | 1 | 1 |
 | [`einvoice_sync_runs`](#einvoice_sync_runs) | 電子發票跨 Queue invocation 執行的持久化同步記錄。 | 21 | 2 | 2 |
 | [`exchange_rates`](#exchange_rates) | 將外幣換算為新台幣時使用的最新匯率。 | 3 | 0 | 0 |
-| [`investment_positions`](#investment_positions) | 投資帳戶在特定日期的持倉、成本、損益與資產市值快照。 | 19 | 0 | 5 |
+| [`investment_positions`](#investment_positions) | 投資帳戶在特定日期的持倉、成本、損益與資產市值快照。 | 19 | 0 | 6 |
 | [`investment_transactions`](#investment_transactions) | 投資帳戶的買賣、配息或其他證券交易明細。 | 23 | 0 | 3 |
 | [`invoice_line_items`](#invoice_line_items) | 電子發票底下的商品或服務明細。 | 13 | 1 | 2 |
 | [`invoice_matching_rules`](#invoice_matching_rules) | 使用者在手動配對時建立的部分金額發票配對規則。 | 3 | 0 | 0 |
-| [`invoice_transaction_preferences`](#invoice_transaction_preferences) | 使用者對電子發票與銀行交易是否關聯的決策。 | 5 | 2 | 2 |
-| [`invoices`](#invoices) | 電子發票的抬頭與總額主檔。 | 11 | 0 | 2 |
+| [`invoice_transaction_preferences`](#invoice_transaction_preferences) | 使用者對電子發票與銀行交易是否關聯的決策。 | 5 | 2 | 3 |
+| [`invoices`](#invoices) | 電子發票的抬頭與總額主檔。 | 11 | 0 | 3 |
 | [`manual_assets`](#manual_assets) | 使用者手動登錄、無法由銀行或投資連接器同步的資產。 | 6 | 0 | 0 |
 | [`manual_sync_runs`](#manual_sync_runs) | 使用者按下同步後交由 Queue consumer 執行的背景手動同步，讓前端離開或重新整理不影響同步。 | 11 | 0 | 2 |
 | [`net_worth_history`](#net_worth_history) | 按日期保存的淨資產或資產類別歷史數值，用於圖表與歷史查詢。 | 6 | 0 | 2 |
@@ -419,6 +419,7 @@ CREATE TABLE "bank_transaction_preferences" (
 
 | Index | Unique | Partial | 欄位 | 定義 |
 | --- | :---: | :---: | --- | --- |
+| `idx_bank_transactions_updated_at` | 否 | 否 | `updated_at` | `CREATE INDEX idx_bank_transactions_updated_at<br>  ON bank_transactions (updated_at)` |
 | `idx_bank_transactions_transfer_peer` | 否 | 否 | `transfer_peer_id` | `CREATE INDEX idx_bank_transactions_transfer_peer ON bank_transactions (transfer_peer_id)` |
 | `idx_bank_transactions_account_posted_date` | 否 | 否 | `account_id`, `posted_date` | `CREATE INDEX idx_bank_transactions_account_posted_date<br>  ON bank_transactions (account_id, posted_date)` |
 | `idx_bank_transactions_posted_date` | 否 | 否 | `posted_date` | `CREATE INDEX idx_bank_transactions_posted_date<br>  ON bank_transactions (posted_date)` |
@@ -898,6 +899,7 @@ CREATE TABLE "exchange_rates" (
 
 | Index | Unique | Partial | 欄位 | 定義 |
 | --- | :---: | :---: | --- | --- |
+| `idx_investment_positions_cost_connectors` | 否 | 是 | `connector_id` | `CREATE INDEX idx_investment_positions_cost_connectors<br>  ON investment_positions (connector_id)<br>  WHERE cost_basis IS NOT NULL` |
 | `idx_investment_positions_as_of_date` | 否 | 否 | `as_of_date` | `CREATE INDEX idx_investment_positions_as_of_date<br>  ON investment_positions (as_of_date)` |
 | `idx_investment_positions_asset_type` | 否 | 否 | `asset_type` | `CREATE INDEX idx_investment_positions_asset_type<br>  ON investment_positions (asset_type)` |
 | `idx_investment_positions_identity_scope` | 否 | 否 | `broker_no`, `broker_account`, `market`, `as_of_date`, `updated_at` | `CREATE INDEX idx_investment_positions_identity_scope<br>  ON investment_positions (broker_no, broker_account, market, as_of_date DESC, updated_at DESC)` |
@@ -1120,6 +1122,7 @@ CREATE TABLE invoice_matching_rules (
 
 | Index | Unique | Partial | 欄位 | 定義 |
 | --- | :---: | :---: | --- | --- |
+| `idx_invoice_transaction_preferences_updated_at` | 否 | 否 | `updated_at` | `CREATE INDEX idx_invoice_transaction_preferences_updated_at<br>  ON invoice_transaction_preferences (updated_at)` |
 | `idx_invoice_transaction_preferences_transaction` | 否 | 否 | `transaction_id` | `CREATE INDEX idx_invoice_transaction_preferences_transaction<br>  ON invoice_transaction_preferences (transaction_id)` |
 | `idx_invoice_transaction_preferences_linked_transaction` | 是 | 是 | `transaction_id` | `CREATE UNIQUE INDEX idx_invoice_transaction_preferences_linked_transaction<br>  ON invoice_transaction_preferences (transaction_id)<br>  WHERE decision = 'linked'` |
 
@@ -1168,6 +1171,7 @@ CREATE TABLE "invoice_transaction_preferences" (
 
 | Index | Unique | Partial | 欄位 | 定義 |
 | --- | :---: | :---: | --- | --- |
+| `idx_invoices_updated_at` | 否 | 否 | `updated_at` | `CREATE INDEX idx_invoices_updated_at<br>  ON invoices (updated_at)` |
 | `idx_invoices_invoice_date` | 否 | 否 | `invoice_date` | `CREATE INDEX idx_invoices_invoice_date<br>  ON invoices (invoice_date)` |
 | `idx_invoices_page` | 否 | 否 | `invoice_date`, `updated_at`, `id` | `CREATE INDEX idx_invoices_page<br>  ON invoices (invoice_date DESC, updated_at DESC, id DESC)` |
 
@@ -1988,6 +1992,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0080_investment_keyword_etf_boundary.sql`](../apps/worker/migrations/0080_investment_keyword_etf_boundary.sql)
 - [`0081_unify_unbilled_card_posted.sql`](../apps/worker/migrations/0081_unify_unbilled_card_posted.sql)
 - [`0082_invoice_matching_rules.sql`](../apps/worker/migrations/0082_invoice_matching_rules.sql)
+- [`0083_d1_query_indexes.sql`](../apps/worker/migrations/0083_d1_query_indexes.sql)
 
 ## 程式碼導覽
 

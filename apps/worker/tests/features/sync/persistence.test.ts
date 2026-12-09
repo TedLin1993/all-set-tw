@@ -7,6 +7,10 @@ import {
   type SyncWriteRecord,
 } from "../../../src/features/sync/persistence";
 import {
+  ConnectorSettingsChangedError,
+  isUserActionError,
+} from "../../../src/features/sync/errors";
+import {
   connectorStateStatement,
   updateConnectorEncryptedConfigIfCurrent,
   linkCanonicalBankAccountsStatement,
@@ -2744,11 +2748,13 @@ describe("同步資料完整性（隔離 D1）", () => {
       loans: { generalLoanSuccess: true, generalLoanData: [loan] },
     });
     expect(await loanState()).toEqual([null]);
-    // 同步期間設定已變更：暫存資料被丟棄，也不停用貸款。
-    await write(
-      { loans: { generalLoanSuccess: true, generalLoanData: [] } },
-      "changed",
-    );
+    // 同步期間設定已變更：中止 batch 並拋出 ConnectorSettingsChangedError，暫存資料被清除，也不停用貸款。
+    await expect(
+      write(
+        { loans: { generalLoanSuccess: true, generalLoanData: [] } },
+        "changed",
+      ),
+    ).rejects.toBeInstanceOf(ConnectorSettingsChangedError);
     expect(await loanState()).toEqual([null]);
   });
 
@@ -2816,12 +2822,14 @@ describe("同步資料完整性（隔離 D1）", () => {
         "UPDATE connector_settings SET encrypted_config = 'changed' WHERE connector_id = 'taishin'",
       )
       .run();
-    await persistStagedSyncWrite(db, {
-      records: stale.records,
-      settingsGuard: { connectorId: "taishin", encryptedConfig: "config" },
-      afterPromoteStatements: stale.afterPromoteStatements,
-      finalizeStatements: [finalize],
-    });
+    await expect(
+      persistStagedSyncWrite(db, {
+        records: stale.records,
+        settingsGuard: { connectorId: "taishin", encryptedConfig: "config" },
+        afterPromoteStatements: stale.afterPromoteStatements,
+        finalizeStatements: [finalize],
+      }),
+    ).rejects.toBeInstanceOf(ConnectorSettingsChangedError);
     expect(
       await db
         .prepare(
@@ -3289,12 +3297,21 @@ describe("同步資料完整性（隔離 D1）", () => {
       now,
       "old-config",
     );
-    await promoteStagedSyncWrite(db, {
+    const stalePromotion = promoteStagedSyncWrite(db, {
       runId: "stale-run",
       entityTypes: ["bank_account", "bank_transaction"],
       settingsGuard: { connectorId: "sinopac", encryptedConfig: "old-config" },
       finalizeStatements: [staleState],
     });
+    await expect(stalePromotion).rejects.toBeInstanceOf(
+      ConnectorSettingsChangedError,
+    );
+    expect(isUserActionError(new ConnectorSettingsChangedError())).toBe(false);
+    expect(
+      await db
+        .prepare("SELECT COUNT(*) AS n FROM sync_write_staging")
+        .first("n"),
+    ).toBe(0);
     expect(
       await db.prepare("SELECT COUNT(*) AS n FROM bank_accounts").first("n"),
     ).toBe(0);

@@ -55,7 +55,6 @@
     missingExchangeRateCurrencies,
     rateMap,
   } from "@/shared/format/financial";
-  import NetWorthHistoryChart from "./components/NetWorthHistoryChart.svelte";
   import LatestSyncReportCard from "./components/LatestSyncReportCard.svelte";
   import {
     PAYMENT_REMINDER_DAYS,
@@ -64,6 +63,24 @@
     describeDueDay,
   } from "@taiwan-fin-hub/shared";
   import type { PaymentReminder } from "@taiwan-fin-hub/shared";
+
+  type NetWorthChartModule =
+    typeof import("./components/NetWorthHistoryChart.svelte");
+  let chartPromiseCache: Promise<NetWorthChartModule> | undefined;
+  function loadNetWorthChart() {
+    if (!chartPromiseCache) {
+      chartPromiseCache =
+        import("./components/NetWorthHistoryChart.svelte").catch((error) => {
+          chartPromiseCache = undefined;
+          throw error;
+        });
+    }
+    return chartPromiseCache;
+  }
+  const chartPromise = $derived.by(() => loadNetWorthChart());
+  function retryChart() {
+    window.location.reload();
+  }
 
   type InsightTone = "coral" | "amber" | "moss" | "steel";
   type InsightIcon = "sync" | "card" | "cashflow";
@@ -663,10 +680,29 @@
     </section>
 
     <div class="min-w-0 border-t border-ink/10 pt-6">
-      <NetWorthHistoryChart
-        data={history.data ?? []}
-        loading={history.isPending}
-      />
+      {#await chartPromise}
+        <div
+          class="flex h-[300px] items-center justify-center rounded-xl border border-ink/8 bg-paper text-sm text-subtle"
+        >
+          載入資產走勢圖中…
+        </div>
+      {:then chartModule}
+        {@const NetWorthHistoryChart = chartModule.default}
+        <NetWorthHistoryChart
+          data={history.data ?? []}
+          loading={history.isPending}
+        />
+      {:catch}
+        <div
+          class="flex h-[300px] flex-col items-center justify-center gap-3 rounded-xl border border-ink/8 bg-paper text-center"
+          role="alert"
+        >
+          <p class="text-sm text-subtle">無法載入資產走勢圖。</p>
+          <Button size="sm" variant="outline" onclick={retryChart}
+            >重新載入</Button
+          >
+        </div>
+      {/await}
     </div>
 
     <section class="min-w-0 border-t border-ink/10 pt-5" aria-label="本月收支">

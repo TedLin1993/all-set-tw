@@ -50,6 +50,7 @@ export const invoices = sqliteTable(
       sql`id DESC`,
     ),
     index("idx_invoices_invoice_date").on(table.invoiceDate),
+    index("idx_invoices_updated_at").on(table.updatedAt),
     unique().on(table.connectorId, table.sourceId),
     check("invoices_check_1", sql`excluded_from_calculation IN (0, 1)`),
   ],
@@ -109,6 +110,7 @@ export const invoiceTransactionPreferences = sqliteTable(
     index("idx_invoice_transaction_preferences_transaction").on(
       table.transactionId,
     ),
+    index("idx_invoice_transaction_preferences_updated_at").on(table.updatedAt),
     uniqueIndex("idx_invoice_transaction_preferences_linked_transaction")
       .on(table.transactionId)
       .where(sql`decision = 'linked'`),
