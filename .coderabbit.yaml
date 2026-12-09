@@ -1,14 +1,81 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: zh-TW
 tone_instructions: "請使用臺灣正體中文；技術名詞、檔名與程式碼可保留英文。留言簡短、具體。"
 reviews:
   profile: quiet
   enable_prompt_for_ai_agents: false
+  high_level_summary: false
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  assess_linked_issues: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  in_progress_fortune: false
+  poem: false
   pre_merge_checks:
-    docstrings:
+    title:
       mode: "off"
+    description:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+  path_filters:
+    - "!docs/database-schema.md"
+    - "!package-lock.json"
+    - "!skills-lock.json"
+    - "!releases.json"
+    - "!images/**"
+    - "!apps/worker/tests/**/fixtures/**"
+    - "!apps/worker/seeds/**"
   path_instructions:
     - path: "**/*"
       instructions: |
         只對高可信、會造成實際功能錯誤、資料遺失或安全問題的變更留言。
         說明具體觸發條件與影響；略過風格偏好、可選重構、純猜測，
         以及已有 CI 檢查的格式問題。同一根因只留一則留言。
+  tools:
+    # 避免等待 GitHub Actions CI 完成才結束 review
+    github-checks:
+      enabled: false
+    # CI 已有 oxlint 與 Prettier，關閉重複或專案未使用的檢查工具
+    oxc:
+      enabled: false
+    biome:
+      enabled: false
+    eslint:
+      enabled: false
+    stylelint:
+      enabled: false
+    htmlhint:
+      enabled: false
+    yamllint:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    vale:
+      enabled: false
+    sqlfluff:
+      enabled: false
+    squawk:
+      enabled: false
+    # 保留 gitleaks 偵測密鑰外洩；關閉重複或較重的靜態／弱點掃描器
+    trufflehog:
+      enabled: false
+    ast-grep:
+      enabled: false
+    opengrep:
+      enabled: false
+    semgrep:
+      enabled: false
+    osvScanner:
+      enabled: false
+    trivy:
+      enabled: false
+knowledge_base:
+  web_search:
+    enabled: false
