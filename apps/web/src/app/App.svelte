@@ -89,15 +89,30 @@
   }
 
   function getPagePromise(key: PageKey) {
-    return (pagePromises[key] ??= pageLoaders[key]());
+    let pending = pagePromises[key];
+    if (!pending) {
+      pending = pageLoaders[key]().catch((error) => {
+        delete pagePromises[key];
+        throw error;
+      });
+      pagePromises[key] = pending;
+    }
+    return pending;
   }
 
+  let pageRetryToken = $state(0);
   const pagePromise = $derived.by(() => {
+    void pageRetryToken;
     if (view === "overview") return Promise.resolve(undefined);
     return getPagePromise(pageKey(view as LazyView));
   });
 
   function retryPage() {
+    if (view !== "overview") {
+      delete pagePromises[pageKey(view as LazyView)];
+      pageRetryToken += 1;
+      return;
+    }
     window.location.reload();
   }
 

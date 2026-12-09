@@ -5,6 +5,7 @@
     STALE_CARD_AUTHORIZATION_MAX_DAYS,
   } from "@taiwan-fin-hub/shared";
   import { onMount, tick } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import {
     createMutation,
     createInfiniteQuery,
@@ -112,6 +113,7 @@
   } from "@/shared/format/financial";
   import { recentMonthRange, recentMonthKeys } from "@/shared/date-range";
   let { api }: { api: ApiClient } = $props();
+  const isDesktop = new MediaQuery("(min-width: 768px)");
   const initialSelectedMonth = currentActivityMonthKey();
   // Keep API ranges and month options anchored to the same Taipei month key.
   const activityMonthAnchor = new Date(
@@ -1020,17 +1022,36 @@
     transactionId: string,
     excludedFromCalculation: boolean,
   ) {
-    qc.setQueryData<BankData>(queryKeys.bank, (current) =>
-      current
+    const markTransaction = <T extends { id: string }>(transaction: T) =>
+      transaction.id === transactionId
+        ? { ...transaction, excludedFromCalculation }
+        : transaction;
+    qc.setQueriesData<BankData>({ queryKey: ["bank", "range"] }, (current) =>
+      current && Array.isArray(current.transactions)
         ? {
             ...current,
-            transactions: current.transactions.map((transaction) =>
-              transaction.id === transactionId
-                ? { ...transaction, excludedFromCalculation }
-                : transaction,
-            ),
+            transactions: current.transactions.map(markTransaction),
           }
         : current,
+    );
+    qc.setQueriesData<InfiniteData<ActivitySearchPage>>(
+      { queryKey: ["bank", "activity-search"] },
+      (current) =>
+        current && {
+          ...current,
+          pages: current.pages.map((page) => ({
+            ...page,
+            items: page.items.map((item) =>
+              item.transactionId === transactionId
+                ? { ...item, excludedFromCalculation }
+                : item,
+            ),
+            bank: {
+              ...page.bank,
+              transactions: page.bank.transactions.map(markTransaction),
+            },
+          })),
+        },
     );
   }
   function updateMappingPreference(preference: InvoiceTransactionPreference) {
@@ -1476,181 +1497,48 @@
           </p>{/if}
       </header>
       <div class="min-w-0">
-        <div class="min-w-0" class:md:hidden={!hasProductMatches}>
-          {#if filteredGroups.length === 0}<p
-              class="p-8 text-center text-sm text-subtle"
-            >
-              {searching && invalidSearchDates
-                ? "請調整搜尋日期。"
-                : fillingSearchBatch
-                  ? "搜尋活動中…"
-                  : activityDataStatus.hasFailure
-                    ? "部分資料目前無法顯示，請重試後再查看。"
-                    : "沒有符合條件的活動。"}
-            </p>{:else}
-            {#each filteredGroups as group (group.dateKey)}<div
-                class="flex items-center justify-between border-t border-ink/8 py-2.5 text-caption"
+        {#if !isDesktop.current || hasProductMatches}
+          <div class="min-w-0">
+            {#if filteredGroups.length === 0}<p
+                class="p-8 text-center text-sm text-subtle"
               >
-                <span class="font-medium text-subtle"
-                  >{searching
-                    ? `${group.dateKey.slice(0, 4)} 年 `
-                    : ""}{formatActivityDateGroup(group.dateKey)}</span
-                ><span class="text-subtle">{group.items.length} 筆</span>
-              </div>
-              <div class="divide-y divide-ink/8">
-                {#each group.items as item (item.source + "-" + item.id)}{@const amount =
-                    activityDisplayAmount(item)}{@const time =
-                    formatActivityTime(item)}
-                  <button
-                    aria-label={item.matchedInvoiceLines?.length
-                      ? undefined
-                      : `查看 ${item.title} 活動詳情`}
-                    class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3.5 text-left transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
-                    onclick={() => openDetail(item)}
-                  >
-                    {#if item.matchedInvoiceLines?.length}
-                      {@render invoiceLineMatches(item)}
-                    {/if}
-                    <div class="min-w-0">
-                      <p
-                        class={item.matchedInvoiceLines?.length
-                          ? "truncate text-caption text-subtle"
-                          : "truncate text-sm font-semibold"}
-                      >
-                        <SearchHighlight
-                          text={item.title}
-                          query={submittedSearch}
-                        />
-                      </p>
-                      {#if searching && item.searchText
-                          ?.toLowerCase()
-                          .includes(submittedSearch.toLowerCase()) && !item.title
-                          .toLowerCase()
-                          .includes(submittedSearch.toLowerCase())}
-                        <p class="mt-1 truncate text-caption text-subtle">
-                          <SearchHighlight
-                            text={item.searchText}
-                            query={submittedSearch}
-                          />
-                        </p>
+                {searching && invalidSearchDates
+                  ? "請調整搜尋日期。"
+                  : fillingSearchBatch
+                    ? "搜尋活動中…"
+                    : activityDataStatus.hasFailure
+                      ? "部分資料目前無法顯示，請重試後再查看。"
+                      : "沒有符合條件的活動。"}
+              </p>{:else}
+              {#each filteredGroups as group (group.dateKey)}<div
+                  class="flex items-center justify-between border-t border-ink/8 py-2.5 text-caption"
+                >
+                  <span class="font-medium text-subtle"
+                    >{searching
+                      ? `${group.dateKey.slice(0, 4)} 年 `
+                      : ""}{formatActivityDateGroup(group.dateKey)}</span
+                  ><span class="text-subtle">{group.items.length} 筆</span>
+                </div>
+                <div class="divide-y divide-ink/8">
+                  {#each group.items as item (item.source + "-" + item.id)}{@const amount =
+                      activityDisplayAmount(item)}{@const time =
+                      formatActivityTime(item)}
+                    <button
+                      aria-label={item.matchedInvoiceLines?.length
+                        ? undefined
+                        : `查看 ${item.title} 活動詳情`}
+                      class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3.5 text-left transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
+                      onclick={() => openDetail(item)}
+                    >
+                      {#if item.matchedInvoiceLines?.length}
+                        {@render invoiceLineMatches(item)}
                       {/if}
-                      {#if item.note}<p
-                          class="mt-1 flex min-w-0 items-center gap-1 text-caption text-subtle"
-                        >
-                          <StickyNote
-                            aria-label="備註"
-                            class="size-3.5 shrink-0"
-                          /><span class="truncate"
-                            ><SearchHighlight
-                              text={item.note}
-                              query={submittedSearch}
-                            /></span
-                          >
-                        </p>{/if}
-                      {#if time || item.category}<div
-                          class="mt-1 flex items-center gap-2 text-xs font-medium tabular-nums text-subtle"
-                        >
-                          {#if time}<span class="shrink-0">{time}</span>{/if}
-                          {#if item.category}<CategoryBadge
-                              label={item.category}
-                              categoryId={item.categoryId}
-                              ai={item.classificationSource === "ai"}
-                              class="py-0 pr-2 font-medium"
-                            />{/if}
-                        </div>{/if}
-                      <p class="mt-1 truncate text-xs text-subtle">
-                        <span class="font-medium"
-                          >{item.institutionName ?? sourceLabel(item)}</span
-                        >{item.accountName ? ` · ${item.accountName}` : ""}
-                      </p>
-                    </div>
-                    <div class="flex shrink-0 items-center gap-1.5">
-                      <div class="max-w-[40vw] text-right">
+                      <div class="min-w-0">
                         <p
                           class={item.matchedInvoiceLines?.length
-                            ? "flex flex-wrap justify-end gap-x-1 text-caption text-subtle tabular-nums"
-                            : `truncate text-sm font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                            ? "truncate text-caption text-subtle"
+                            : "truncate text-sm font-semibold"}
                         >
-                          {#if item.matchedInvoiceLines?.length}<span
-                              >活動總額</span
-                            >{/if}
-                          <ActivityAmount
-                            {item}
-                            rates={rateValues}
-                            exchangeRates={rates.data}
-                          />
-                        </p>
-                        <p class="mt-1 text-xs text-subtle">
-                          {activityStatusLabel(item)}
-                        </p>
-                      </div>
-                      <ChevronRight class="size-4 text-subtle" />
-                    </div>
-                  </button>{/each}
-              </div>{/each}{/if}
-        </div>
-        <div class="hidden overflow-x-auto" class:md:block={!hasProductMatches}>
-          {#if filteredGroups.length === 0}<p
-              class="p-8 text-center text-sm text-subtle"
-            >
-              {searching && invalidSearchDates
-                ? "請調整搜尋日期。"
-                : fillingSearchBatch
-                  ? "搜尋活動中…"
-                  : activityDataStatus.hasFailure
-                    ? "部分資料目前無法顯示，請重試後再查看。"
-                    : "沒有符合條件的活動。"}
-            </p>{:else}<table
-              class="w-full min-w-[760px] table-fixed text-left text-sm"
-            >
-              <colgroup
-                ><col /><col class="w-56" /><col class="w-36" /><col
-                  class="w-44"
-                /></colgroup
-              >
-              <thead
-                class="border-b border-ink/8 text-caption font-semibold text-subtle"
-                ><tr
-                  ><th class="py-2.5 pr-4">商家／說明</th><th
-                    class="px-4 py-2.5">銀行／帳戶</th
-                  ><th class="px-4 py-2.5">分類</th><th
-                    class="py-2.5 pl-4 text-right">金額</th
-                  ></tr
-                ></thead
-              >
-            </table>
-            {#each filteredGroups as group (group.dateKey)}<div
-                class="flex min-w-[760px] items-center justify-between border-t border-ink/8 py-2.5 text-caption"
-              >
-                <span class="font-medium text-subtle"
-                  >{searching
-                    ? `${group.dateKey.slice(0, 4)} 年 `
-                    : ""}{formatActivityDateGroup(group.dateKey)}</span
-                ><span class="text-subtle">{group.items.length} 筆</span>
-              </div>
-              <table class="w-full min-w-[760px] table-fixed text-left text-sm">
-                <colgroup
-                  ><col /><col class="w-56" /><col class="w-36" /><col
-                    class="w-44"
-                  /></colgroup
-                >
-                <tbody class="divide-y divide-ink/8"
-                  >{#each group.items as item (item.source + "-" + item.id)}{@const amount =
-                      activityDisplayAmount(item)}{@const time =
-                      formatActivityTime(item)}<tr
-                      aria-label={`查看 ${item.title} 活動詳情`}
-                      class={`cursor-pointer transition hover:bg-ink/3 focus-visible:outline-2 focus-visible:outline-steel ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
-                      onclick={() => openDetail(item)}
-                      onkeydown={(event) => {
-                        if (event.key === "Enter" || event.key === " ") {
-                          event.preventDefault();
-                          openDetail(item);
-                        }
-                      }}
-                      role="button"
-                      tabindex="0"
-                      ><td class="min-w-0 py-3.5 pr-4"
-                        ><p class="truncate font-semibold">
                           <SearchHighlight
                             text={item.title}
                             query={submittedSearch}
@@ -1681,56 +1569,194 @@
                               /></span
                             >
                           </p>{/if}
-                        {#if time}<p
-                            class="mt-1 text-caption font-medium tabular-nums text-subtle"
+                        {#if time || item.category}<div
+                            class="mt-1 flex items-center gap-2 text-xs font-medium tabular-nums text-subtle"
                           >
-                            {time}
-                          </p>{/if}
-                        {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
-                            variant="secondary"
-                            class="mt-1 bg-amber-50 text-amber-800"
-                            >差額 {formatCurrency(
-                              itemMappingDifference(item),
-                            )}</Badge
-                          >{/if}</td
-                      ><td class="px-4 py-3.5"
-                        ><p class="truncate font-medium text-subtle">
-                          {item.institutionName ?? sourceLabel(item)}
+                            {#if time}<span class="shrink-0">{time}</span>{/if}
+                            {#if item.category}<CategoryBadge
+                                label={item.category}
+                                categoryId={item.categoryId}
+                                ai={item.classificationSource === "ai"}
+                                class="py-0 pr-2 font-medium"
+                              />{/if}
+                          </div>{/if}
+                        <p class="mt-1 truncate text-xs text-subtle">
+                          <span class="font-medium"
+                            >{item.institutionName ?? sourceLabel(item)}</span
+                          >{item.accountName ? ` · ${item.accountName}` : ""}
                         </p>
-                        {#if item.accountName}<p
-                            class="mt-1 truncate text-caption text-subtle"
+                      </div>
+                      <div class="flex shrink-0 items-center gap-1.5">
+                        <div class="max-w-[40vw] text-right">
+                          <p
+                            class={item.matchedInvoiceLines?.length
+                              ? "flex flex-wrap justify-end gap-x-1 text-caption text-subtle tabular-nums"
+                              : `truncate text-sm font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
                           >
-                            {item.accountName}
-                          </p>{/if}</td
-                      ><td class="px-4 py-3.5"
-                        ><CategoryBadge
-                          label={item.category}
-                          categoryId={item.categoryId}
-                          ai={item.classificationSource === "ai"}
-                        /></td
-                      ><td class="py-3.5 pl-4"
-                        ><div class="flex items-center justify-end gap-2">
-                          <div class="min-w-0 text-right">
-                            <p
-                              class={`truncate whitespace-nowrap font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
-                            >
-                              <ActivityAmount
-                                {item}
-                                rates={rateValues}
-                                exchangeRates={rates.data}
+                            {#if item.matchedInvoiceLines?.length}<span
+                                >活動總額</span
+                              >{/if}
+                            <ActivityAmount
+                              {item}
+                              rates={rateValues}
+                              exchangeRates={rates.data}
+                            />
+                          </p>
+                          <p class="mt-1 text-xs text-subtle">
+                            {activityStatusLabel(item)}
+                          </p>
+                        </div>
+                        <ChevronRight class="size-4 text-subtle" />
+                      </div>
+                    </button>{/each}
+                </div>{/each}{/if}
+          </div>
+        {:else}
+          <div class="overflow-x-auto">
+            {#if filteredGroups.length === 0}<p
+                class="p-8 text-center text-sm text-subtle"
+              >
+                {searching && invalidSearchDates
+                  ? "請調整搜尋日期。"
+                  : fillingSearchBatch
+                    ? "搜尋活動中…"
+                    : activityDataStatus.hasFailure
+                      ? "部分資料目前無法顯示，請重試後再查看。"
+                      : "沒有符合條件的活動。"}
+              </p>{:else}<table
+                class="w-full min-w-[760px] table-fixed text-left text-sm"
+              >
+                <colgroup
+                  ><col /><col class="w-56" /><col class="w-36" /><col
+                    class="w-44"
+                  /></colgroup
+                >
+                <thead
+                  class="border-b border-ink/8 text-caption font-semibold text-subtle"
+                  ><tr
+                    ><th class="py-2.5 pr-4">商家／說明</th><th
+                      class="px-4 py-2.5">銀行／帳戶</th
+                    ><th class="px-4 py-2.5">分類</th><th
+                      class="py-2.5 pl-4 text-right">金額</th
+                    ></tr
+                  ></thead
+                >
+              </table>
+              {#each filteredGroups as group (group.dateKey)}<div
+                  class="flex min-w-[760px] items-center justify-between border-t border-ink/8 py-2.5 text-caption"
+                >
+                  <span class="font-medium text-subtle"
+                    >{searching
+                      ? `${group.dateKey.slice(0, 4)} 年 `
+                      : ""}{formatActivityDateGroup(group.dateKey)}</span
+                  ><span class="text-subtle">{group.items.length} 筆</span>
+                </div>
+                <table
+                  class="w-full min-w-[760px] table-fixed text-left text-sm"
+                >
+                  <colgroup
+                    ><col /><col class="w-56" /><col class="w-36" /><col
+                      class="w-44"
+                    /></colgroup
+                  >
+                  <tbody class="divide-y divide-ink/8"
+                    >{#each group.items as item (item.source + "-" + item.id)}{@const amount =
+                        activityDisplayAmount(item)}{@const time =
+                        formatActivityTime(item)}<tr
+                        aria-label={`查看 ${item.title} 活動詳情`}
+                        class={`cursor-pointer transition hover:bg-ink/3 focus-visible:outline-2 focus-visible:outline-steel ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
+                        onclick={() => openDetail(item)}
+                        onkeydown={(event) => {
+                          if (event.key === "Enter" || event.key === " ") {
+                            event.preventDefault();
+                            openDetail(item);
+                          }
+                        }}
+                        role="button"
+                        tabindex="0"
+                        ><td class="min-w-0 py-3.5 pr-4"
+                          ><p class="truncate font-semibold">
+                            <SearchHighlight
+                              text={item.title}
+                              query={submittedSearch}
+                            />
+                          </p>
+                          {#if searching && item.searchText
+                              ?.toLowerCase()
+                              .includes(submittedSearch.toLowerCase()) && !item.title
+                              .toLowerCase()
+                              .includes(submittedSearch.toLowerCase())}
+                            <p class="mt-1 truncate text-caption text-subtle">
+                              <SearchHighlight
+                                text={item.searchText}
+                                query={submittedSearch}
                               />
                             </p>
-                            <p class="mt-1 text-caption text-subtle">
-                              {activityStatusLabel(item)}
-                            </p>
-                          </div>
-                          <ChevronRight class="size-4 shrink-0 text-subtle" />
-                        </div></td
-                      ></tr
-                    >{/each}</tbody
-                >
-              </table>{/each}{/if}
-        </div>
+                          {/if}
+                          {#if item.note}<p
+                              class="mt-1 flex min-w-0 items-center gap-1 text-caption text-subtle"
+                            >
+                              <StickyNote
+                                aria-label="備註"
+                                class="size-3.5 shrink-0"
+                              /><span class="truncate"
+                                ><SearchHighlight
+                                  text={item.note}
+                                  query={submittedSearch}
+                                /></span
+                              >
+                            </p>{/if}
+                          {#if time}<p
+                              class="mt-1 text-caption font-medium tabular-nums text-subtle"
+                            >
+                              {time}
+                            </p>{/if}
+                          {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
+                              variant="secondary"
+                              class="mt-1 bg-amber-50 text-amber-800"
+                              >差額 {formatCurrency(
+                                itemMappingDifference(item),
+                              )}</Badge
+                            >{/if}</td
+                        ><td class="px-4 py-3.5"
+                          ><p class="truncate font-medium text-subtle">
+                            {item.institutionName ?? sourceLabel(item)}
+                          </p>
+                          {#if item.accountName}<p
+                              class="mt-1 truncate text-caption text-subtle"
+                            >
+                              {item.accountName}
+                            </p>{/if}</td
+                        ><td class="px-4 py-3.5"
+                          ><CategoryBadge
+                            label={item.category}
+                            categoryId={item.categoryId}
+                            ai={item.classificationSource === "ai"}
+                          /></td
+                        ><td class="py-3.5 pl-4"
+                          ><div class="flex items-center justify-end gap-2">
+                            <div class="min-w-0 text-right">
+                              <p
+                                class={`truncate whitespace-nowrap font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                              >
+                                <ActivityAmount
+                                  {item}
+                                  rates={rateValues}
+                                  exchangeRates={rates.data}
+                                />
+                              </p>
+                              <p class="mt-1 text-caption text-subtle">
+                                {activityStatusLabel(item)}
+                              </p>
+                            </div>
+                            <ChevronRight class="size-4 shrink-0 text-subtle" />
+                          </div></td
+                        ></tr
+                      >{/each}</tbody
+                  >
+                </table>{/each}{/if}
+          </div>
+        {/if}
       </div>
     </section>
     {#if searching && searchResults.hasNextPage && !invalidSearchDates}
