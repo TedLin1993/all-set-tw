@@ -50,6 +50,7 @@ export function calculateMonthlyActivityTotals(
     (result, transaction) => {
       if (transaction.excludedFromCalculation) return result;
       const amount = transactionValueTwd(transaction, rates);
+      if (amount == null) return result;
       // A merchant refund reduces spending instead of counting as income.
       if (amount > 0 && transaction.classification?.refund)
         result.expense -= amount;

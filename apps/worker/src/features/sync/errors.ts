@@ -13,6 +13,14 @@ export class NeedsUserActionError extends Error {
   }
 }
 
+/** 同步期間連線設定已變更；屬一般失敗而非 needs_user_action，讓下次排程可直接以新設定重試。 */
+export class ConnectorSettingsChangedError extends Error {
+  constructor(message = "連線設定在同步期間已變更，請重新同步。") {
+    super(message);
+    this.name = "ConnectorSettingsChangedError";
+  }
+}
+
 /** 自動辨識驗證碼失敗，前端應直接改走人工驗證碼流程。 */
 export class ManualCaptchaRequiredError extends NeedsUserActionError {}
 
