@@ -77,14 +77,9 @@
     }
     return chartPromiseCache;
   }
-  let chartRetryToken = $state(0);
-  const chartPromise = $derived.by(() => {
-    void chartRetryToken;
-    return loadNetWorthChart();
-  });
+  const chartPromise = $derived.by(() => loadNetWorthChart());
   function retryChart() {
-    chartPromiseCache = undefined;
-    chartRetryToken += 1;
+    window.location.reload();
   }
 
   type InsightTone = "coral" | "amber" | "moss" | "steel";

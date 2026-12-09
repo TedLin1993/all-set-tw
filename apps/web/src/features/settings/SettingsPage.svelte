@@ -66,12 +66,10 @@
       import("./components/ClassificationRulesPanel.svelte"),
   };
   const panelPromises = new Map<LazyPanelKey, Promise<unknown>>();
-  let panelRetryToken = $state(0);
 
   function loadPanel<K extends LazyPanelKey>(
     key: K,
   ): ReturnType<LazyPanelLoaders[K]> {
-    void panelRetryToken;
     let pending = panelPromises.get(key);
     if (!pending) {
       pending = panelLoaders[key]().catch((error) => {
@@ -83,12 +81,14 @@
     return pending as ReturnType<LazyPanelLoaders[K]>;
   }
 
-  function retryPanel(key: LazyPanelKey) {
-    panelPromises.delete(key);
-    panelRetryToken += 1;
+  function retryPanel() {
+    window.location.reload();
   }
 
   const isDesktop = new MediaQuery("(min-width: 768px)");
+  const panelVariant = $derived<"default" | "desktop">(
+    isDesktop.current ? "desktop" : "default",
+  );
   let {
     api,
     history,
@@ -243,15 +243,13 @@
   </div>
 {/snippet}
 
-{#snippet panelError(key: LazyPanelKey)}
+{#snippet panelError()}
   <div
     class="flex flex-col items-center justify-center gap-3 rounded-xl border border-border bg-card p-6 text-center"
     role="alert"
   >
     <p class="text-sm text-muted-foreground">無法載入設定面板。</p>
-    <Button size="sm" variant="outline" onclick={() => retryPanel(key)}
-      >重新載入</Button
-    >
+    <Button size="sm" variant="outline" onclick={retryPanel}>重新載入</Button>
   </div>
 {/snippet}
 
@@ -295,7 +293,7 @@
         {@const McpPanel = module.default}
         <McpPanel {demoMode} />
       {:catch}
-        {@render panelError("mcp")}
+        {@render panelError()}
       {/await}
     </div>
   {:else if mobileView === "about"}
@@ -398,16 +396,23 @@
           {/if}
         </section>
 
-        {#if isDesktop.current}
+        {#if activeConnector || isDesktop.current}
+          {@const selectedSource = activeConnector
+            ? sources.find((source) => source.id === activeConnector)
+            : undefined}
           <section
-            aria-label="連接器詳情"
-            class="min-h-[520px] min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
+            aria-label={isDesktop.current ? "連接器詳情" : "連接器設定"}
+            class={isDesktop.current
+              ? "min-h-[520px] min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
+              : "grid min-w-0 gap-4 pt-3"}
+            data-connector-settings={!isDesktop.current && activeConnector
+              ? activeConnector
+              : undefined}
           >
             {#if activeConnector}
-              {@const selectedSource = sources.find(
-                (source) => source.id === activeConnector,
-              )}
-              <div class="mb-4 flex items-start justify-between gap-3">
+              <div
+                class="mb-4 hidden items-start justify-between gap-3 md:flex"
+              >
                 <div>
                   <h2
                     bind:this={desktopDetailHeading}
@@ -425,21 +430,29 @@
                   onclick={() => navigate("data-sources")}>關閉</button
                 >
               </div>
-              {#await loadPanel("connector")}
-                {@render panelLoading()}
-              {:then module}
-                {@const ConnectorPanel = module.default}
-                {#key activeConnector}<ConnectorPanel
-                    {api}
-                    connectorId={activeConnector}
-                    {demoMode}
-                    title={selectedSource?.title ?? "連接器"}
-                    embedded
-                    onUnlinked={() => navigate("data-sources")}
-                  />{/key}
-              {:catch}
-                {@render panelError("connector")}
-              {/await}
+              <!-- 連接器名稱在 App 頁首；能力摘要比照清單頁，放在頁首下方當副標。 -->
+              <p class="text-sm text-muted-foreground md:hidden">
+                {selectedSource && sourceCapabilitySummary(selectedSource)}
+              </p>
+              <div
+                class="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none"
+              >
+                {#await loadPanel("connector")}
+                  {@render panelLoading()}
+                {:then module}
+                  {@const ConnectorPanel = module.default}
+                  {#key activeConnector}<ConnectorPanel
+                      {api}
+                      connectorId={activeConnector}
+                      {demoMode}
+                      title={selectedSource?.title ?? "連接器"}
+                      embedded
+                      onUnlinked={() => navigate("data-sources")}
+                    />{/key}
+                {:catch}
+                  {@render panelError()}
+                {/await}
+              </div>
             {:else}
               <div class="grid min-h-[480px] place-items-center text-center">
                 <div>
@@ -450,39 +463,6 @@
                 </div>
               </div>
             {/if}
-          </section>
-        {:else if activeConnector}
-          {@const mobileSource = sources.find(
-            (source) => source.id === activeConnector,
-          )}
-          <section
-            aria-label="連接器設定"
-            class="grid min-w-0 gap-4 pt-3"
-            data-connector-settings={activeConnector}
-          >
-            <!-- 連接器名稱在 App 頁首；能力摘要比照清單頁，放在頁首下方當副標。 -->
-            <p class="text-sm text-muted-foreground">
-              {mobileSource && sourceCapabilitySummary(mobileSource)}
-            </p>
-            <div
-              class="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs"
-            >
-              {#await loadPanel("connector")}
-                {@render panelLoading()}
-              {:then module}
-                {@const ConnectorPanel = module.default}
-                {#key activeConnector}<ConnectorPanel
-                    {api}
-                    connectorId={activeConnector}
-                    {demoMode}
-                    title={mobileSource?.title ?? "連接器"}
-                    embedded
-                    onUnlinked={() => navigate("data-sources")}
-                  />{/key}
-              {:catch}
-                {@render panelError("connector")}
-              {/await}
-            </div>
           </section>
         {/if}
       </div>
@@ -496,79 +476,60 @@
         </p>
       </section>
 
-      {#if isDesktop.current}
-        <div class="grid gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]">
-          {#await loadPanel("schedule")}
-            {@render panelLoading()}
-          {:then module}
-            {@const DefaultSchedulePanel = module.default}
-            <DefaultSchedulePanel
-              {api}
-              {demoMode}
-              jobs={jobs.data ?? []}
-              variant="desktop"
-            />
-          {:catch}
-            {@render panelError("schedule")}
-          {/await}
-          {#await loadPanel("notifications")}
-            {@render panelLoading()}
-          {:then module}
-            {@const NotificationPanel = module.default}
-            <NotificationPanel {api} {demoMode} variant="desktop" />
-          {:catch}
-            {@render panelError("notifications")}
-          {/await}
-        </div>
+      <div
+        class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,1fr)]"
+      >
+        {#await loadPanel("schedule")}
+          {@render panelLoading()}
+        {:then module}
+          {@const DefaultSchedulePanel = module.default}
+          <DefaultSchedulePanel
+            {api}
+            {demoMode}
+            jobs={jobs.data ?? []}
+            variant={panelVariant}
+          />
+        {:catch}
+          {@render panelError()}
+        {/await}
+        {#await loadPanel("notifications")}
+          {@render panelLoading()}
+        {:then module}
+          {@const NotificationPanel = module.default}
+          <NotificationPanel {api} {demoMode} variant={panelVariant} />
+        {:catch}
+          {@render panelError()}
+        {/await}
+      </div>
 
-        <section
-          aria-label="最近排程"
-          class="min-w-0 rounded-xl border border-border bg-card p-[18px] shadow-xs"
-        >
-          <div class="flex items-center justify-between gap-3">
-            <h2 class="text-base font-bold">最近一次排程</h2>
-            <span class="text-sm text-muted-foreground">
-              {latestSuccessAt ? formatDateTime(latestSuccessAt) : "尚無紀錄"}
-            </span>
-          </div>
-          <div class="mt-3 grid gap-3 sm:grid-cols-3">
-            <div class="rounded-lg bg-muted px-3 py-2.5">
-              <p class="text-sm font-bold text-moss">
-                {recentSuccessCount} 個成功
-              </p>
-            </div>
-            <div class="rounded-lg bg-coral/5 px-3 py-2.5">
-              <p class="text-sm font-bold text-coral">
-                {needsAction} 個需要處理
-              </p>
-            </div>
-            <div class="rounded-lg bg-muted px-3 py-2.5">
-              <p class="text-sm font-semibold">
-                下次：{nextRunAt ? formatDateTime(nextRunAt) : "尚未排程"}
-              </p>
-            </div>
-          </div>
-        </section>
-      {:else}
-        <div class="grid min-w-0 gap-4">
-          {#await loadPanel("schedule")}
-            {@render panelLoading()}
-          {:then module}
-            {@const DefaultSchedulePanel = module.default}
-            <DefaultSchedulePanel {api} {demoMode} jobs={jobs.data ?? []} />
-          {:catch}
-            {@render panelError("schedule")}
-          {/await}
-          {#await loadPanel("notifications")}
-            {@render panelLoading()}
-          {:then module}
-            {@const NotificationPanel = module.default}
-            <NotificationPanel {api} {demoMode} />
-          {:catch}
-            {@render panelError("notifications")}
-          {/await}
+      <section
+        aria-label="最近排程"
+        class="hidden min-w-0 rounded-xl border border-border bg-card p-[18px] shadow-xs md:block"
+      >
+        <div class="flex items-center justify-between gap-3">
+          <h2 class="text-base font-bold">最近一次排程</h2>
+          <span class="text-sm text-muted-foreground">
+            {latestSuccessAt ? formatDateTime(latestSuccessAt) : "尚無紀錄"}
+          </span>
         </div>
-      {/if}
+        <div class="mt-3 grid gap-3 sm:grid-cols-3">
+          <div class="rounded-lg bg-muted px-3 py-2.5">
+            <p class="text-sm font-bold text-moss">
+              {recentSuccessCount} 個成功
+            </p>
+          </div>
+          <div class="rounded-lg bg-coral/5 px-3 py-2.5">
+            <p class="text-sm font-bold text-coral">
+              {needsAction} 個需要處理
+            </p>
+          </div>
+          <div class="rounded-lg bg-muted px-3 py-2.5">
+            <p class="text-sm font-semibold">
+              下次：{nextRunAt ? formatDateTime(nextRunAt) : "尚未排程"}
+            </p>
+          </div>
+        </div>
+      </section>
     </div>
   {:else if mobileView === "exchange-rates"}
     <div class="grid min-w-0 gap-4">
@@ -605,32 +566,21 @@
         </div>
       </section>
 
-      {#if isDesktop.current}
-        <div>
-          {#await loadPanel("exchangeRates")}
-            {@render panelLoading()}
-          {:then module}
-            {@const ExchangeRatesPanel = module.default}
-            <ExchangeRatesPanel {api} {demoMode} variant="desktop" />
-          {:catch}
-            {@render panelError("exchangeRates")}
-          {/await}
-        </div>
-        <aside class="rounded-lg bg-muted p-3 text-sm text-muted-foreground">
-          匯率僅用於資產總覽與統計換算，不會變更原始交易幣別或金額。
-        </aside>
-      {:else}
-        <div>
-          {#await loadPanel("exchangeRates")}
-            {@render panelLoading()}
-          {:then module}
-            {@const ExchangeRatesPanel = module.default}
-            <ExchangeRatesPanel {api} {demoMode} />
-          {:catch}
-            {@render panelError("exchangeRates")}
-          {/await}
-        </div>
-      {/if}
+      <div>
+        {#await loadPanel("exchangeRates")}
+          {@render panelLoading()}
+        {:then module}
+          {@const ExchangeRatesPanel = module.default}
+          <ExchangeRatesPanel {api} {demoMode} variant={panelVariant} />
+        {:catch}
+          {@render panelError()}
+        {/await}
+      </div>
+      <aside
+        class="hidden rounded-lg bg-muted p-3 text-sm text-muted-foreground md:block"
+      >
+        匯率僅用於資產總覽與統計換算，不會變更原始交易幣別或金額。
+      </aside>
     </div>
   {:else if mobileView === "classification-rules"}
     <div class="grid min-w-0 gap-4">
@@ -658,58 +608,17 @@
         </div>
       </section>
 
-      {#if isDesktop.current}
-        <div class="grid gap-4 lg:grid-cols-[minmax(0,690px)_minmax(0,1fr)]">
-          <div class="grid min-w-0 content-start gap-4">
-            {#await loadPanel("aiClassification")}
-              {@render panelLoading()}
-            {:then module}
-              {@const AiClassificationPanel = module.default}
-              <AiClassificationPanel {api} {demoMode} />
-            {:catch}
-              {@render panelError("aiClassification")}
-            {/await}
-            {#await loadPanel("classificationRules")}
-              {@render panelLoading()}
-            {:then module}
-              {@const ClassificationRulesPanel = module.default}
-              <ClassificationRulesPanel {api} />
-            {:catch}
-              {@render panelError("classificationRules")}
-            {/await}
-          </div>
-          <aside
-            class="min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
-            aria-label="規則如何運作"
-          >
-            <h2 class="text-base font-bold">規則如何運作</h2>
-            <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
-              同步完成後，系統由上到下檢查規則。第一個符合條件的規則會套用到交易。
-            </p>
-            <div class="mt-5 rounded-lg bg-muted p-3">
-              <p class="text-sm font-bold">優先順序很重要</p>
-              <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
-                將條件較精確的規則放在前面；可在下方調整規則順序。
-              </p>
-            </div>
-            <p class="mt-5 text-sm leading-relaxed text-muted-foreground">
-              儲存規則後，交易資料重新載入時會依目前順序重新判定；已手動分類的交易仍以手動覆寫為準。
-            </p>
-            <p class="mt-3 text-sm leading-relaxed text-muted-foreground">
-              規則都不符合時，若已啟用 AI 自動分類，會交由 AI
-              判斷；手動分類與規則仍優先。
-            </p>
-          </aside>
-        </div>
-      {:else}
-        <div class="grid w-full min-w-0 gap-4">
+      <div
+        class="grid w-full min-w-0 gap-4 lg:grid-cols-[minmax(0,690px)_minmax(0,1fr)]"
+      >
+        <div class="grid min-w-0 content-start gap-4">
           {#await loadPanel("aiClassification")}
             {@render panelLoading()}
           {:then module}
             {@const AiClassificationPanel = module.default}
             <AiClassificationPanel {api} {demoMode} />
           {:catch}
-            {@render panelError("aiClassification")}
+            {@render panelError()}
           {/await}
           {#await loadPanel("classificationRules")}
             {@render panelLoading()}
@@ -717,10 +626,32 @@
             {@const ClassificationRulesPanel = module.default}
             <ClassificationRulesPanel {api} />
           {:catch}
-            {@render panelError("classificationRules")}
+            {@render panelError()}
           {/await}
         </div>
-      {/if}
+        <aside
+          class="hidden min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs md:block"
+          aria-label="規則如何運作"
+        >
+          <h2 class="text-base font-bold">規則如何運作</h2>
+          <p class="mt-2 text-sm leading-relaxed text-muted-foreground">
+            同步完成後，系統由上到下檢查規則。第一個符合條件的規則會套用到交易。
+          </p>
+          <div class="mt-5 rounded-lg bg-muted p-3">
+            <p class="text-sm font-bold">優先順序很重要</p>
+            <p class="mt-1 text-sm leading-relaxed text-muted-foreground">
+              將條件較精確的規則放在前面；可在下方調整規則順序。
+            </p>
+          </div>
+          <p class="mt-5 text-sm leading-relaxed text-muted-foreground">
+            儲存規則後，交易資料重新載入時會依目前順序重新判定；已手動分類的交易仍以手動覆寫為準。
+          </p>
+          <p class="mt-3 text-sm leading-relaxed text-muted-foreground">
+            規則都不符合時，若已啟用 AI 自動分類，會交由 AI
+            判斷；手動分類與規則仍優先。
+          </p>
+        </aside>
+      </div>
     </div>
   {:else}
     <div class="grid min-w-0 gap-4">

@@ -237,6 +237,54 @@ describe("外部請求的授權邊界", () => {
     expect(mutation).toHaveBeenCalledTimes(2);
   });
 
+  it("等待 JWKS 期間若 JWT 已過期，驗簽後仍會拒絕請求", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-09T01:00:00.000Z"));
+    const slowDomain = "https://slow-jwks-access.cloudflareaccess.com";
+    const slowEnv = { ...env, TEAM_DOMAIN: slowDomain };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        // 模擬 JWKS 請求耗時 2 秒，跨過 token 原本剩餘的 1 秒效期。
+        vi.advanceTimersByTime(2_000);
+        return Response.json({ keys: [{ ...jwk, kid: "slow-key" }] });
+      }),
+    );
+
+    const header = Buffer.from(
+      JSON.stringify({ alg: "RS256", kid: "slow-key" }),
+    ).toString("base64url");
+    const payload = Buffer.from(
+      JSON.stringify({
+        iss: slowDomain,
+        aud: audience,
+        email: "owner@example.com",
+        exp: Math.floor(Date.now() / 1000) + 1,
+      }),
+    ).toString("base64url");
+    const data = `${header}.${payload}`;
+    const signature = new Uint8Array(
+      await crypto.subtle.sign(
+        "RSASSA-PKCS1-v1_5",
+        keys.privateKey,
+        new TextEncoder().encode(data),
+      ),
+    );
+    const shortLivedToken = `${data}.${Buffer.from(signature).toString("base64url")}`;
+
+    const { api, mutation } = app();
+    const response = await api.request(
+      "https://example.com/resource",
+      {
+        method: "POST",
+        headers: { "Cf-Access-Jwt-Assertion": shortLivedToken },
+      },
+      slowEnv,
+    );
+    expect(response.status).toBe(401);
+    expect(mutation).not.toHaveBeenCalled();
+  });
+
   it("本機跳過登入必須明確啟用", async () => {
     const { api, mutation } = app();
     expect(

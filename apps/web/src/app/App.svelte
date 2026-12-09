@@ -100,19 +100,13 @@
     return pending;
   }
 
-  let pageRetryToken = $state(0);
   const pagePromise = $derived.by(() => {
-    void pageRetryToken;
     if (view === "overview") return Promise.resolve(undefined);
     return getPagePromise(pageKey(view as LazyView));
   });
 
   function retryPage() {
-    if (view !== "overview") {
-      delete pagePromises[pageKey(view as LazyView)];
-      pageRetryToken += 1;
-      return;
-    }
+    // 保留完整重整作為備援：避免舊瀏覽器模組 map 快取失敗項目或新版部署後舊 chunk URL 無法恢復。
     window.location.reload();
   }
 

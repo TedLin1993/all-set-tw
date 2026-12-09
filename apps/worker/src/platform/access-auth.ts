@@ -110,6 +110,8 @@ async function verifyAccessJwt(token: string, env: AccessAuthEnv) {
     new TextEncoder().encode(`${encodedHeader}.${encodedPayload}`),
   );
   if (!signatureValid) throw new Error("Invalid JWT signature.");
+  if (payload.exp <= Math.floor(Date.now() / 1000))
+    throw new Error("Expired JWT.");
 
   return payload;
 }
