@@ -134,4 +134,62 @@ describe("PWA App Icon 紅點（Badging API）", () => {
 
     stop();
   });
+
+  it("背景重抓帳戶失敗進入 error 狀態時仍保留有效快取的繳款提醒紅點", async () => {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const setBadge = vi.fn();
+    const now = () => new Date("2026-12-10T02:00:00.000Z");
+
+    const badgeSync = createAppBadgeSync(queryClient, {
+      isDemoMode: () => false,
+      setBadge,
+      now,
+    });
+    const stop = badgeSync.start();
+
+    queryClient.setQueryData(queryKeys.syncJobs, []);
+    queryClient.setQueryData(queryKeys.bankAccounts, [
+      {
+        id: "card-1",
+        connectorId: "esun",
+        sourceId: "card-source-1",
+        institutionName: "測試銀行",
+        accountName: "信用卡",
+        accountType: "credit",
+        currency: "TWD",
+        balance: -5000,
+        paymentDueDate: "2026-12-11",
+        updatedAt: "2026-12-10T00:00:00.000Z",
+      },
+    ]);
+    queryClient.setQueryData(queryKeys.bills, [
+      {
+        id: "bill-1",
+        connectorId: "esun",
+        accountId: "card-1",
+        sourceId: "bill-source-1",
+        currency: "TWD",
+        paymentDueDate: "2026-12-11",
+        statementBalance: 5000,
+        paidAmount: 0,
+        paymentStatus: "unpaid",
+      },
+    ]);
+    expect(setBadge).toHaveBeenLastCalledWith(1);
+
+    await queryClient
+      .fetchQuery({
+        queryKey: queryKeys.bankAccounts,
+        queryFn: async () => {
+          throw new Error("offline");
+        },
+      })
+      .catch(() => {});
+
+    expect(setBadge).toHaveBeenLastCalledWith(1);
+
+    stop();
+  });
 });

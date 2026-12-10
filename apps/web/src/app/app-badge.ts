@@ -24,7 +24,7 @@ function readCachedAccounts(queryClient: QueryClient): BankAccountRow[] | null {
   for (const query of queryClient
     .getQueryCache()
     .findAll({ queryKey: queryKeys.bank })) {
-    if (query.state.status !== "success" || query.state.data === undefined) {
+    if (query.state.data === undefined || query.state.dataUpdatedAt <= 0) {
       continue;
     }
     let accounts: BankAccountRow[] | null = null;
@@ -56,7 +56,7 @@ function readCachedBills(queryClient: QueryClient): CreditCardBillRow[] | null {
     .findAll({ queryKey: queryKeys.bills })) {
     const data = query.state.data as CreditCardBillRow[] | undefined;
     if (
-      query.state.status === "success" &&
+      query.state.dataUpdatedAt > 0 &&
       Array.isArray(data) &&
       (!freshest || query.state.dataUpdatedAt > freshest.updatedAt)
     ) {
