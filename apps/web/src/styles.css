@@ -212,3 +212,16 @@ html.is-standalone #root {
   overflow-y: auto;
   overscroll-behavior: none;
 }
+
+/* Standalone 模式下避免長按或滑動誤觸系統選字與連結預覽，保留頁面正文與輸入框可正常選取複製。 */
+html.is-standalone header,
+html.is-standalone nav,
+html.is-standalone button {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+html.is-standalone a {
+  -webkit-touch-callout: none;
+}

@@ -1,7 +1,14 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, tick } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
-  import { Ellipsis, Eye, EyeOff } from "@lucide/svelte";
+  import {
+    Ellipsis,
+    Eye,
+    EyeOff,
+    RefreshCw,
+    Smartphone,
+    X,
+  } from "@lucide/svelte";
   import { createQuery, QueryClientProvider } from "@tanstack/svelte-query";
   import { connectorList } from "@taiwan-fin-hub/shared";
   import Overview from "@/features/overview/OverviewPage.svelte";
@@ -13,7 +20,15 @@
     releasesQuery,
   } from "@/data/releases/queries";
   import { createApiClient } from "@/shared/api/client";
+  import { pullToRefresh } from "@/shared/actions/pull-to-refresh";
   import { swipeBack } from "@/shared/actions/swipe-back";
+  import InstallGuideDialog from "@/shared/pwa/InstallGuideDialog.svelte";
+  import {
+    canOfferInstallGuide,
+    dismissInstallBanner,
+    installState,
+    triggerInstallAction,
+  } from "@/shared/pwa/install-state.svelte";
   import { moneyState } from "@/shared/state/money-visibility.svelte";
   import Button from "@/shared/ui/Button.svelte";
   import EmptyState from "@/shared/ui/EmptyState.svelte";
@@ -24,9 +39,10 @@
     navItems,
   } from "./navigation-config";
   import { parseRouteHash, routeHash } from "./navigation";
+  import { createAppBadgeSync } from "./app-badge";
   import { recoverFromChunkLoadError } from "./chunk-reload";
   import { createVersionReload } from "./version-reload";
-  import { queryClient } from "./query-client";
+  import { queryClient, queryPersistence } from "./query-client";
   import type {
     MobileSettingsView,
     PrimaryView,
@@ -50,8 +66,23 @@
     settings: () => import("@/features/settings/SettingsPage.svelte"),
   } satisfies Record<PageKey, () => Promise<LazyPageModule>>;
   const pagePromises: Partial<Record<PageKey, Promise<LazyPageModule>>> = {};
+  const loadedPages = $state<Partial<Record<PageKey, LazyPageModule>>>({});
 
-  const api = createApiClient();
+  let sessionExpired = $state(false);
+  let sessionBannerDismissed = $state(false);
+  const api = createApiClient({
+    onSessionExpired: () => {
+      sessionExpired = true;
+      sessionBannerDismissed = false;
+    },
+    onSessionValid: () => {
+      sessionExpired = false;
+      sessionBannerDismissed = false;
+    },
+  });
+  function reloadToAuthenticate() {
+    window.location.reload();
+  }
   const versionReload = createVersionReload({
     currentBuiltAt: __BUILD_INFO__.builtAt,
     enabled: !import.meta.env.DEV,
@@ -75,6 +106,14 @@
   let connectorFromAddSource = $state(false);
   let addSourceOpen = $state(false);
   let runtime = $state<RuntimeInfo>({ demoMode: false });
+  let runtimeResolved = $state(false);
+  const showInstallBanner = $derived(
+    view === "overview" &&
+      runtimeResolved &&
+      !runtime.demoMode &&
+      !installState.dismissed &&
+      canOfferInstallGuide(),
+  );
   const isMobileSetting = (v: View): v is MobileSettingsView =>
     Object.hasOwn(mobileSettingsLabels, v);
   const primaryViewOf = (v: View): PrimaryView =>
@@ -91,18 +130,34 @@
   function getPagePromise(key: PageKey) {
     let pending = pagePromises[key];
     if (!pending) {
-      pending = pageLoaders[key]().catch((error) => {
-        delete pagePromises[key];
-        throw error;
-      });
+      pending = pageLoaders[key]()
+        .then((module) => {
+          loadedPages[key] = module;
+          return module;
+        })
+        .catch((error) => {
+          delete pagePromises[key];
+          throw error;
+        });
       pagePromises[key] = pending;
     }
     return pending;
   }
 
+  function preloadView(target: View) {
+    if (target === "overview") return;
+    void getPagePromise(pageKey(target)).catch(() => {});
+  }
+
+  const activeLazyKey = $derived<PageKey | null>(
+    view === "overview" ? null : pageKey(view as LazyView),
+  );
+  const loadedPageModule = $derived(
+    activeLazyKey ? loadedPages[activeLazyKey] : undefined,
+  );
   const pagePromise = $derived.by(() => {
-    if (view === "overview") return Promise.resolve(undefined);
-    return getPagePromise(pageKey(view as LazyView));
+    if (!activeLazyKey) return Promise.resolve(undefined);
+    return getPagePromise(activeLazyKey);
   });
 
   function retryPage() {
@@ -112,10 +167,81 @@
 
   const isStandalone = () =>
     document.documentElement.classList.contains("is-standalone");
-  function scrollToTop() {
-    const options: ScrollToOptions = { top: 0, behavior: "smooth" };
+  function getScrollTop(): number {
+    if (isStandalone()) return document.getElementById("root")?.scrollTop ?? 0;
+    return window.scrollY;
+  }
+  function setScrollTop(top: number, behavior: ScrollBehavior = "instant") {
+    const options: ScrollToOptions = { top, behavior };
     if (isStandalone()) document.getElementById("root")?.scrollTo(options);
     else window.scrollTo(options);
+  }
+  function scrollToTop() {
+    setScrollTop(0, "smooth");
+  }
+
+  const scrollPositions = new Map<string, number>();
+  function scrollKeyFor(
+    targetView: View,
+    targetConnector: ConnectorId | null,
+  ): string | null {
+    if (
+      targetView === "overview" ||
+      targetView === "assets" ||
+      targetView === "activity" ||
+      targetView === "settings" ||
+      targetView === "more"
+    ) {
+      return targetView;
+    }
+    if (targetView === "data-sources" && !targetConnector) {
+      return "data-sources";
+    }
+    return null;
+  }
+  function saveCurrentScroll() {
+    const key = scrollKeyFor(view, connectorTarget);
+    if (key) scrollPositions.set(key, getScrollTop());
+  }
+  function restoreScrollFor(
+    targetView: View,
+    targetConnector: ConnectorId | null,
+    resetScroll = false,
+  ) {
+    const key = resetScroll ? null : scrollKeyFor(targetView, targetConnector);
+    const saved = key ? (scrollPositions.get(key) ?? 0) : 0;
+    void tick().then(() => setScrollTop(saved, "instant"));
+  }
+
+  const PULL_REFRESH_MIN_MS = 450;
+  let pullDistance = $state(0);
+  let pullReady = $state(false);
+  let pullRefreshing = $state(false);
+  const pullVisible = $derived(pullDistance > 0 || pullRefreshing);
+  const pullOffsetY = $derived(
+    pullRefreshing ? 16 : Math.round(Math.min(72, pullDistance * 0.72) - 20),
+  );
+  const pullOpacity = $derived(
+    pullRefreshing ? 1 : Math.min(1, pullDistance / 36),
+  );
+  async function handlePullRefresh() {
+    pullRefreshing = true;
+    pullDistance = 56;
+    pullReady = false;
+    const startedAt = Date.now();
+    try {
+      await Promise.allSettled([
+        queryClient.invalidateQueries({ refetchType: "active" }),
+        versionReload.check({ force: true }),
+      ]);
+    } finally {
+      const remaining = PULL_REFRESH_MIN_MS - (Date.now() - startedAt);
+      if (remaining > 0) {
+        await new Promise((resolve) => setTimeout(resolve, remaining));
+      }
+      pullRefreshing = false;
+      pullDistance = 0;
+    }
   }
 
   onMount(() => {
@@ -137,22 +263,59 @@
       if (window.location.hash !== nextHash) replaceHash(nextHash);
       if (versionReload.flushPending()) return;
       if (next.view === view && next.connectorId === connectorTarget) return;
+      saveCurrentScroll();
       view = next.view;
       connectorTarget = next.connectorId;
       connectorFromAddSource = false;
       void versionReload.check();
-      scrollToTop();
+      restoreScrollFor(next.view, next.connectorId);
     };
     window.addEventListener("hashchange", handleHashChange);
     const stopVersionReload = versionReload.start();
+    const appBadge = createAppBadgeSync(queryClient, {
+      isDemoMode: () => runtime.demoMode,
+    });
+    const stopAppBadge = appBadge.start();
+
+    // 首頁載入後利用空閒時間背景預載其餘分頁 chunk，避免切換分頁時出現載入中閃爍。
+    const connection = (
+      navigator as Navigator & { connection?: { saveData?: boolean } }
+    ).connection;
+    let cancelIdlePreload: (() => void) | undefined;
+    if (!connection?.saveData) {
+      const preloadLazyPages = () => {
+        for (const key of ["assets", "activity", "settings"] as const) {
+          void getPagePromise(key).catch(() => {});
+        }
+      };
+      if (typeof window.requestIdleCallback === "function") {
+        const handle = window.requestIdleCallback(preloadLazyPages, {
+          timeout: 2000,
+        });
+        cancelIdlePreload = () => window.cancelIdleCallback(handle);
+      } else {
+        const timer = setTimeout(preloadLazyPages, 1200);
+        cancelIdlePreload = () => clearTimeout(timer);
+      }
+    }
 
     void api
       .get<RuntimeInfo>("/api/runtime")
-      .then((info) => (runtime = info))
-      .catch(() => (runtime = { demoMode: false }));
+      .then((info) => {
+        runtime = info;
+        runtimeResolved = true;
+        appBadge.sync();
+        void queryPersistence.reconcileDemoMode(info.demoMode);
+      })
+      .catch(() => {
+        runtime = { demoMode: false };
+        runtimeResolved = true;
+      });
     moneyState.hidden =
       localStorage.getItem("taiwan-fin-hub-money-hidden") === "true";
     return () => {
+      cancelIdlePreload?.();
+      stopAppBadge();
       stopVersionReload();
       window.removeEventListener("hashchange", handleHashChange);
     };
@@ -160,11 +323,20 @@
   function navigate(
     next: View,
     targetConnector?: ConnectorId,
-    options?: { fromAddSource?: boolean },
+    options?: { fromAddSource?: boolean; resetScroll?: boolean },
   ) {
-    view = next;
-    connectorTarget =
+    const nextConnector =
       next === "data-sources" ? (targetConnector ?? null) : null;
+    if (next === view && nextConnector === connectorTarget) {
+      scrollToTop();
+      return;
+    }
+    const enteringSubpage =
+      isMobileSetting(next) &&
+      !(view === "data-sources" && connectorTarget && next === "data-sources");
+    saveCurrentScroll();
+    view = next;
+    connectorTarget = nextConnector;
     connectorFromAddSource = Boolean(connectorTarget && options?.fromAddSource);
     const nextHash = routeHash(next, connectorTarget);
     if (window.location.hash !== nextHash) {
@@ -180,12 +352,16 @@
     }
     if (versionReload.flushPending()) return;
     void versionReload.check();
-    scrollToTop();
+    restoreScrollFor(
+      next,
+      connectorTarget,
+      Boolean(options?.resetScroll || enteringSubpage),
+    );
   }
-  function navigateBack() {
+  function navigateBack(resetScroll = false) {
     if (!backTarget) return;
     const reopenAddSource = backTarget.addSource;
-    navigate(backTarget.view);
+    navigate(backTarget.view, undefined, { resetScroll });
     if (reopenAddSource) addSourceOpen = true;
   }
   // 手機設定子頁的返回目標：連接器詳情回到資料來源清單；若是從「新增資料來源」選進來，
@@ -230,7 +406,7 @@
         if (commit) {
           // 底層頁面顯示在頂端；先瞬間捲回頂端，換頁後才不會看到平滑捲動。
           document.getElementById("root")?.scrollTo({ top: 0 });
-          navigateBack();
+          navigateBack(true);
         }
         pageSwipe = null;
       },
@@ -257,7 +433,7 @@
       ? connectorList.find((source) => source.id === headerConnector)?.title
       : undefined}
   <header
-    class="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 backdrop-blur-sm xl:static xl:bg-transparent xl:backdrop-blur-0"
+    class="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm xl:static xl:bg-transparent xl:pt-0 xl:backdrop-blur-0"
   >
     <div
       class="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6 xl:px-8 xl:py-6"
@@ -272,8 +448,8 @@
                     ? "返回新增資料來源"
                     : "返回資料來源清單"
                   : "返回更多"}
-                class="flex size-10 shrink-0 items-center justify-center rounded-full text-xl text-ink hover:bg-ink/5 md:hidden"
-                onclick={navigateBack}>←</button
+                class="flex size-10 shrink-0 items-center justify-center rounded-full text-xl text-ink transition-transform hover:bg-ink/5 active:scale-95 motion-reduce:active:scale-100 md:hidden"
+                onclick={() => navigateBack()}>←</button
               >
               <h1
                 class="truncate text-2xl font-semibold tracking-tight outline-none xl:text-3xl"
@@ -330,14 +506,54 @@
   </header>
 {/snippet}
 
+{#snippet lazyPageContent(module: LazyPageModule)}
+  {#if view === "assets"}
+    {@const Page =
+      module.default as typeof import("@/features/assets/AssetsPage.svelte").default}
+    <Page {api} />
+  {:else if view === "activity"}
+    {@const Page =
+      module.default as typeof import("@/features/activity/ActivityPage.svelte").default}
+    <Page {api} />
+  {:else}
+    {@const Page =
+      module.default as typeof import("@/features/settings/SettingsPage.svelte").default}
+    <Page
+      {api}
+      history={versions}
+      demoMode={runtime.demoMode}
+      {connectorTarget}
+      mobileView={view === "more"
+        ? "more"
+        : isMobileSetting(view)
+          ? view
+          : undefined}
+      {navigate}
+      bind:addSourceOpen
+    />
+  {/if}
+{/snippet}
+
 <QueryClientProvider client={queryClient}>
   <div
     class="min-h-screen bg-paper text-ink xl:grid xl:grid-cols-[240px_minmax(0,1fr)]"
     use:swipeBack={{
       enabled: isStandalone() && backTarget !== null,
-      onBack: mobileLayout.current ? () => settlePage(true) : navigateBack,
+      onBack: mobileLayout.current
+        ? () => settlePage(true)
+        : () => navigateBack(),
       onDrag: mobileLayout.current ? dragPage : undefined,
       onCancel: () => settlePage(false),
+    }}
+    use:pullToRefresh={{
+      enabled: isStandalone() && !pageSwipe,
+      getScrollTop,
+      avoidLeftEdge: backTarget !== null,
+      onPull: (distance, ready) => {
+        pullDistance = distance;
+        pullReady = ready;
+      },
+      onRefresh: handlePullRefresh,
     }}
   >
     <aside
@@ -357,6 +573,7 @@
           <button
             class={`flex min-h-11 items-center gap-3 rounded-lg px-3 text-left text-sm font-medium transition ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65 hover:bg-white/5 hover:text-white"}`}
             aria-current={primaryView === item.view ? "page" : undefined}
+            onpointerdown={() => preloadView(item.view)}
             onclick={() => navigate(item.view)}
           >
             <NavIcon class="size-[22px] shrink-0 stroke-[1.8]" />{item.label}
@@ -425,49 +642,121 @@
           {@const NavIcon = item.icon}
           <button
             class={`flex min-h-10 items-center gap-2 rounded-lg px-3 text-sm font-medium ${primaryView === item.view ? "bg-inverse text-white" : "text-subtle hover:bg-ink/5"}`}
+            onpointerdown={() => preloadView(item.view)}
             onclick={() => navigate(item.view)}
             ><NavIcon class="size-4" />{item.label}</button
           >
         {/each}
         <ReleaseHistoryDialog history={versions} class="ml-auto shrink-0" />
       </div>
+      {#if pullVisible}
+        <div
+          aria-live="polite"
+          class={`pointer-events-none fixed inset-x-0 top-0 z-40 flex justify-center pt-[env(safe-area-inset-top)] ${pullRefreshing ? "transition-[transform,opacity] duration-200 ease-out motion-reduce:transition-none" : ""}`}
+          style:opacity={pullOpacity}
+          style:transform={`translateY(${pullOffsetY}px) scale(${pullReady || pullRefreshing ? 1 : 0.94})`}
+        >
+          <span
+            class={`inline-flex items-center gap-2 rounded-full border bg-card/95 px-3.5 py-1.5 text-xs font-medium shadow-md backdrop-blur-sm ${pullReady || pullRefreshing ? "border-steel/35 text-ink" : "border-ink/10 text-subtle"}`}
+          >
+            <RefreshCw
+              class={`size-3.5 ${pullRefreshing ? "animate-spin text-steel" : pullReady ? "text-steel" : ""}`}
+              style={!pullRefreshing
+                ? `transform: rotate(${Math.min(360, pullDistance * 4)}deg)`
+                : undefined}
+            />
+            {pullRefreshing
+              ? "正在更新資料…"
+              : pullReady
+                ? "放開立即更新"
+                : "下拉更新資料"}
+          </span>
+        </div>
+      {/if}
       {@render pageHeader(view, connectorTarget)}
+      {#if sessionExpired && !sessionBannerDismissed}
+        <div
+          class="border-b border-amber-200 bg-amber-50 text-amber-900"
+          role="alert"
+        >
+          <div
+            class="mx-auto flex max-w-[1440px] flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-sm sm:px-6 xl:px-8"
+          >
+            <p class="min-w-0 flex-1">
+              登入工作階段已過期，請重新登入以更新最新資料。
+            </p>
+            <div class="flex shrink-0 items-center gap-2">
+              <Button onclick={reloadToAuthenticate} size="sm" variant="default"
+                >重新登入</Button
+              >
+              <button
+                aria-label="關閉登入過期提示"
+                class="flex size-8 items-center justify-center rounded-full text-amber-800 hover:bg-amber-200/50"
+                onclick={() => (sessionBannerDismissed = true)}
+                type="button"
+              >
+                <X class="size-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+      {/if}
+
+      {#if showInstallBanner}
+        <section
+          aria-label="加入主畫面引導"
+          class="mx-auto mt-3 max-w-[1440px] px-4 sm:px-6 xl:px-8"
+        >
+          <div
+            class="flex items-center justify-between gap-3 rounded-xl border border-ink/10 bg-card px-3.5 py-3 shadow-xs"
+          >
+            <div class="flex min-w-0 items-center gap-3">
+              <span
+                class="flex size-9 shrink-0 items-center justify-center rounded-xl bg-steel/10 text-steel"
+              >
+                <Smartphone aria-hidden="true" class="size-5" />
+              </span>
+              <div class="min-w-0">
+                <p class="text-sm font-semibold">加入主畫面</p>
+                <p class="mt-0.5 text-xs text-subtle">
+                  全螢幕、離線秒開與推播通知
+                </p>
+              </div>
+            </div>
+            <div class="flex shrink-0 items-center gap-1.5">
+              <Button
+                onclick={() => void triggerInstallAction()}
+                size="sm"
+                variant="default"
+              >
+                {installState.canPrompt ? "安裝" : "查看步驟"}
+              </Button>
+              <button
+                aria-label="關閉加入主畫面提示"
+                class="flex size-8 items-center justify-center rounded-full text-subtle hover:bg-ink/5"
+                onclick={dismissInstallBanner}
+                type="button"
+              >
+                <X aria-hidden="true" class="size-4" />
+              </button>
+            </div>
+          </div>
+        </section>
+      {/if}
 
       <main
         class="mx-auto max-w-[1440px] px-4 pb-5 pt-0 sm:px-6 md:py-5 xl:px-8 xl:py-6"
       >
         {#if view === "overview"}
           <Overview {api} {navigate} />
+        {:else if loadedPageModule}
+          {@render lazyPageContent(loadedPageModule)}
         {:else}
           {#await pagePromise}
             <EmptyState title="載入頁面中" body="正在準備內容。" />
           {:then module}
             {#if module}
-              {#if view === "assets"}
-                {@const Page =
-                  module.default as typeof import("@/features/assets/AssetsPage.svelte").default}
-                <Page {api} />
-              {:else if view === "activity"}
-                {@const Page =
-                  module.default as typeof import("@/features/activity/ActivityPage.svelte").default}
-                <Page {api} />
-              {:else}
-                {@const Page =
-                  module.default as typeof import("@/features/settings/SettingsPage.svelte").default}
-                <Page
-                  {api}
-                  history={versions}
-                  demoMode={runtime.demoMode}
-                  {connectorTarget}
-                  mobileView={view === "more"
-                    ? "more"
-                    : isMobileSetting(view)
-                      ? view
-                      : undefined}
-                  {navigate}
-                  bind:addSourceOpen
-                />
-              {/if}
+              {@render lazyPageContent(module)}
             {/if}
           {:catch error}
             {@const recovered = recoverFromChunkLoadError(error)}
@@ -499,20 +788,22 @@
 
     <nav
       aria-label="主要導覽"
-      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse px-2 pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
+      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
     >
       {#each mobilePrimaryViews as mobileView (mobileView)}
         {@const item = navItems.find(
           (candidate) => candidate.view === mobileView,
         )!}{@const NavIcon = item.icon}
         <button
-          class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
+          class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
+          onpointerdown={() => preloadView(item.view)}
           onclick={() => navigate(item.view)}
           ><NavIcon class="size-5" />{item.shortLabel}</button
         >
       {/each}
       <button
-        class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
+        class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
+        onpointerdown={() => preloadView("more")}
         onclick={() => navigate("more")}
         ><span class="relative"
           ><Ellipsis class="size-5" />{#if updateAvailable}<span
@@ -523,5 +814,6 @@
           >{/if}</button
       >
     </nav>
+    <InstallGuideDialog />
   </div>
 </QueryClientProvider>

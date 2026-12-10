@@ -19,6 +19,7 @@
     PushSubscriptionRegistration,
   } from "@/data/notifications/types";
   import { queryKeys } from "@/shared/api/query-keys";
+  import { openInstallGuide } from "@/shared/pwa/install-state.svelte";
   import {
     getPushSubscription,
     pushSupport,
@@ -275,12 +276,18 @@
       </div>
     {:else if support.reason === "ios-home-screen"}
       <div
-        class="flex items-start gap-3 rounded-lg border border-border bg-muted/50 p-4"
+        class="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-border bg-muted/50 p-4"
       >
-        <Smartphone class="mt-0.5 size-5 shrink-0 text-steel" />
-        <p class="text-sm leading-relaxed text-muted-foreground">
-          請先將「不用記帳」加入 iPhone／iPad 主畫面，再從主畫面開啟並啟用推播。
-        </p>
+        <div class="flex min-w-0 flex-1 items-start gap-3">
+          <Smartphone class="mt-0.5 size-5 shrink-0 text-steel" />
+          <p class="text-sm leading-relaxed text-muted-foreground">
+            請先將「不用記帳」加入 iPhone／iPad
+            主畫面，再從主畫面開啟並啟用推播。
+          </p>
+        </div>
+        <Button size="sm" variant="outline" onclick={openInstallGuide}
+          >查看加入步驟</Button
+        >
       </div>
     {:else if !support.supported}
       <div
