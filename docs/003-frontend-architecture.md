@@ -331,7 +331,7 @@ Vite 開發伺服器將 `/mcp` 轉到本機 Worker，讓頁面顯示的網址可
 
 ## PWA 與離線體驗
 
-- **本地查詢持久化（`app/query-persistence.ts`）**：透過 IndexedDB 持久化白名單內的唯讀金融查詢快取（排除 `connector-settings`、`connector-data-summary`、`mcp-auth-status` 與 `runtime`），最長保留 7 天。啟動時先以舊時間戳還原資料以達 0ms 呈現並於背景重新驗證；若 `/api/runtime` 回傳的 `demoMode` 與快取來源不符，會自動清除舊模式快取。
+- **本地查詢持久化（`app/query-persistence.ts`）**：透過 IndexedDB 持久化白名單內的唯讀金融查詢快取（排除 `connector-settings`、`connector-data-summary`、`mcp-auth-status` 與 `runtime`），最長保留 7 天。啟動時先以舊時間戳還原資料以達 0ms 呈現並於背景重新驗證；若 `/api/runtime` 回傳的 `demoMode` 與快取來源不符，會自動清除舊模式快取。TanStack Query 啟動時預設視為在線，離線冷啟動或工作階段過期時背景重抓會失敗但保留上次資料，因此總覽、資產與活動頁以 `shared/api/query-state.ts` 的 `isFailedWithoutData` 判斷，只有查詢失敗且沒有任何資料時才顯示載入失敗。
 - **App Shell 快取（`public/sw.js`）**：Service Worker 除 Web Push 外亦快取靜態殼層；導覽 HTML 採 Network First 並於離線時回退快取（僅快取未轉址的 `text/html` 回應，避免快取 Cloudflare Access 登入頁），`/assets/*` 雜湊資源採 Cache First 並限制上限，`/api/*`、`/mcp`、`/version.json` 與 `/sw.js` 不經快取。
 - **Access 工作階段過期恢復（`shared/api/client.ts`、`app/App.svelte`）**：API 請求使用 `redirect: "manual"`，偵測 `opaqueredirect`、3xx 轉址、`401 UNAUTHORIZED` 或 Cloudflare Access 登入 HTML 時標記工作階段過期並顯示重新登入提示橫幅；後續請求恢復正常時自動隱藏。
 - **分頁預載、捲動保留與下拉更新（`app/App.svelte`、`shared/actions/pull-to-refresh.ts`）**：首頁掛載後於瀏覽器空閒或觸碰導覽列時預載其餘分頁 chunk 並快取已載入模組，避免切換分頁時出現載入閃爍；切換主要分頁保留各自捲動位置，重複點擊目前分頁時平滑捲回頂端；Standalone 模式下支援頂端浮層式下拉重整（避開左緣返回與圖表區域），重新整理目前作用中的查詢與版本檢查。

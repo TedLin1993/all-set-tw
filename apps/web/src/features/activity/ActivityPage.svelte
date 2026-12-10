@@ -47,6 +47,7 @@
   import CategoryDetailSheet from "./components/CategoryDetailSheet.svelte";
   import type { ApiClient } from "@/shared/api/client";
   import { queryKeys } from "@/shared/api/query-keys";
+  import { isFailedWithoutData } from "@/shared/api/query-state";
   import { exchangeRatesQuery } from "@/data/assets/queries";
   import {
     bankRangeQuery,
@@ -469,31 +470,32 @@
     getActivityDataStatus(
       searching
         ? [
-            { label: "搜尋結果", isError: searchResults.isError },
+            { label: "搜尋結果", isError: isFailedWithoutData(searchResults) },
             {
               label: "發票配對",
-              isError: invoiceMappings.isError || invoiceRules.isError,
+              isError: [invoiceMappings, invoiceRules].some(
+                isFailedWithoutData,
+              ),
             },
           ]
         : [
             {
               label: "銀行與信用卡",
-              isError: bank.isError,
+              isError: isFailedWithoutData(bank),
             },
             {
               label: "發票",
-              isError: invoices.isError,
+              isError: isFailedWithoutData(invoices),
             },
             {
               label: "發票配對",
-              isError:
-                invoiceMappings.isError ||
-                invoiceRules.isError ||
-                linkedTransactions.isError,
+              isError: [invoiceMappings, invoiceRules, linkedTransactions].some(
+                isFailedWithoutData,
+              ),
             },
             {
               label: "投資活動",
-              isError: trades.isError,
+              isError: isFailedWithoutData(trades),
             },
           ],
     ),

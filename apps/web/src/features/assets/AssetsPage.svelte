@@ -8,6 +8,7 @@
     investmentTransactionsQuery,
   } from "@/data/investments/queries";
   import type { ApiClient } from "@/shared/api/client";
+  import { isFailedWithoutData } from "@/shared/api/query-state";
   import {
     formatCompactTwd,
     formatCurrency,
@@ -86,7 +87,7 @@
       rates.isPending,
   );
   const failed = $derived(
-    bank.isError || investments.isError || manual.isError || rates.isError,
+    [bank, investments, manual, rates].some(isFailedWithoutData),
   );
   const ledgerItems = $derived<LedgerItem[]>([
     ...summary.institutionGroups.map((group): LedgerItem => ({
@@ -400,7 +401,7 @@
               group={activeItem.group}
               bills={bills.data ?? []}
               billsPending={bills.isPending}
-              billsError={bills.isError}
+              billsError={isFailedWithoutData(bills)}
               {api}
               accounts={bank.data ?? []}
             />
@@ -411,7 +412,7 @@
               trades={trades.data ?? []}
               total={summary.investmentTotal}
               tradesPending={trades.isPending}
-              tradesError={trades.isError}
+              tradesError={isFailedWithoutData(trades)}
             />
           {:else if activeItem?.kind === "crypto"}
             <CryptoWorkspace
@@ -506,7 +507,7 @@
                     {group}
                     bills={bills.data ?? []}
                     billsPending={bills.isPending}
-                    billsError={bills.isError}
+                    billsError={isFailedWithoutData(bills)}
                     {api}
                     accounts={bank.data ?? []}
                     compact
@@ -538,7 +539,7 @@
               trades={trades.data ?? []}
               total={summary.investmentTotal}
               tradesPending={trades.isPending}
-              tradesError={trades.isError}
+              tradesError={isFailedWithoutData(trades)}
               compact
             />
           </div>
