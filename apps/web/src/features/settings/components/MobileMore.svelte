@@ -5,10 +5,16 @@
     Database,
     Info,
     Settings,
+    Smartphone,
     WalletCards,
   } from "@lucide/svelte";
   import Card from "@/shared/ui/Card.svelte";
   import CardContent from "@/shared/ui/CardContent.svelte";
+  import {
+    canOfferInstallGuide,
+    installState,
+    triggerInstallAction,
+  } from "@/shared/pwa/install-state.svelte";
   import type { ApiClient } from "@/shared/api/client";
   import type { View } from "@/app/types";
   import type { ClassificationRuleRow } from "@/data/classification/types";
@@ -161,6 +167,24 @@
             ></span
           ><span class="text-sm font-semibold text-steel">›</span></button
         >
+        {#if canOfferInstallGuide()}
+          <button
+            type="button"
+            class="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left"
+            onclick={() => void triggerInstallAction()}
+            ><span
+              class="flex size-10 items-center justify-center rounded-xl bg-steel/10 text-steel"
+              ><Smartphone class="size-5" /></span
+            ><span class="flex-1"
+              ><span class="block font-semibold">加入主畫面</span><span
+                class="block text-sm text-ink/45"
+                >全螢幕操作、離線秒開與推播通知</span
+              ></span
+            ><span class="text-sm font-semibold text-steel"
+              >{installState.canPrompt ? "安裝" : "步驟"}　›</span
+            ></button
+          >
+        {/if}
         <ReleaseHistoryDialog
           {history}
           class="min-h-16 w-full rounded-none px-4 py-3 focus-visible:-outline-offset-2"

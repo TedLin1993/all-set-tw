@@ -8,15 +8,51 @@
     {
       "src": "/icon-192x192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
     },
     {
       "src": "/icon-512x512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-192x192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/icon-maskable-512x512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ],
-  "theme_color": "#f8fafc",
-  "background_color": "#f8fafc",
+  "shortcuts": [
+    {
+      "name": "資產總覽",
+      "short_name": "總覽",
+      "url": "/#/overview"
+    },
+    {
+      "name": "資產清冊",
+      "short_name": "資產",
+      "url": "/#/assets"
+    },
+    {
+      "name": "所有活動",
+      "short_name": "活動",
+      "url": "/#/activity"
+    },
+    {
+      "name": "資料來源",
+      "short_name": "資料來源",
+      "url": "/#/data-sources"
+    }
+  ],
+  "theme_color": "#f7f7f2",
+  "background_color": "#f7f7f2",
   "display": "standalone"
 }

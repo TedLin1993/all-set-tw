@@ -1,11 +1,16 @@
 <script lang="ts">
-  import { Check, Copy } from "@lucide/svelte";
+  import { Check, Copy, Smartphone } from "@lucide/svelte";
   import Button from "@/shared/ui/Button.svelte";
   import Card from "@/shared/ui/Card.svelte";
   import CardContent from "@/shared/ui/CardContent.svelte";
   import Icon from "@/shared/ui/Icon.svelte";
   import Textarea from "@/shared/ui/Textarea.svelte";
   import { currentVersion } from "@/data/releases/queries";
+  import {
+    canOfferInstallGuide,
+    installState,
+    triggerInstallAction,
+  } from "@/shared/pwa/install-state.svelte";
 
   const buildInfo = __BUILD_INFO__;
   const buildTime = `${new Intl.DateTimeFormat("zh-TW", {
@@ -50,6 +55,35 @@
     <p class="mt-1 text-sm text-muted-foreground">目前版本 v{currentVersion}</p>
   </CardContent>
 </Card>
+
+{#if canOfferInstallGuide()}
+  <Card>
+    <CardContent
+      class="flex flex-wrap items-center justify-between gap-4 pt-5 sm:p-6"
+    >
+      <div class="flex min-w-0 items-start gap-3">
+        <span
+          class="flex size-10 shrink-0 items-center justify-center rounded-xl bg-steel/10 text-steel"
+        >
+          <Smartphone aria-hidden="true" class="size-5" />
+        </span>
+        <div class="min-w-0">
+          <h3 class="text-base font-semibold">加入主畫面</h3>
+          <p class="mt-0.5 text-sm text-muted-foreground">
+            全螢幕檢視、離線秒開、下拉重整與同步推播通知。
+          </p>
+        </div>
+      </div>
+      <Button
+        size="touch"
+        variant="outline"
+        onclick={() => void triggerInstallAction()}
+      >
+        {installState.canPrompt ? "立即安裝" : "查看步驟"}
+      </Button>
+    </CardContent>
+  </Card>
+{/if}
 
 <Card>
   <CardContent class="pt-5 sm:p-6">

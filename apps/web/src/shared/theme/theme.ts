@@ -1,7 +1,7 @@
 // index.html 的 inline script 在 app 載入前用同一套規則先套主題，改這裡時要一起改。
 export const THEME_STORAGE_KEY = "taiwan-fin-hub-theme";
 export const DARK_COLOR_SCHEME_QUERY = "(prefers-color-scheme: dark)";
-export const THEME_COLORS = { light: "#f8fafc", dark: "#111827" } as const;
+export const THEME_COLORS = { light: "#f7f7f2", dark: "#111827" } as const;
 
 export const themePreferences = ["system", "light", "dark"] as const;
 export type ThemePreference = (typeof themePreferences)[number];
