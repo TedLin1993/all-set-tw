@@ -376,3 +376,57 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   await expect(page.getByText("合成發票商店").first()).toBeVisible();
   await expect(page.getByText("測試飲料店").first()).toBeVisible();
 });
+
+test("keeps showing the cached overview when reopening while API requests fail", async ({
+  page,
+}) => {
+  const netWorth = page.getByRole("region", { name: "淨資產" });
+  const persistedQueryKeys = () =>
+    page.evaluate(
+      () =>
+        new Promise<string[]>((resolve) => {
+          const request = indexedDB.open("taiwan-fin-hub-query-cache");
+          request.onerror = () => resolve([]);
+          request.onsuccess = () => {
+            const db = request.result;
+            if (!db.objectStoreNames.contains("snapshots")) {
+              resolve([]);
+              return;
+            }
+            const read = db
+              .transaction("snapshots")
+              .objectStore("snapshots")
+              .get("default");
+            read.onerror = () => resolve([]);
+            read.onsuccess = () =>
+              resolve(
+                (read.result?.entries ?? []).map(
+                  (entry: { queryKey: unknown[] }) => String(entry.queryKey[0]),
+                ),
+              );
+          };
+        }),
+    );
+  await page.route(isApiPath("/api/bank/bills"), (route) =>
+    route.fulfill({ json: [] }),
+  );
+
+  await page.goto("/");
+  await expect(netWorth).toBeVisible();
+  await expect.poll(persistedQueryKeys).toContain("bank");
+
+  // 模擬離線重開：本機快取已還原，但所有 API 請求都失敗。
+  await page.route("**/api/**", async (route) => {
+    if (new URL(route.request().url()).pathname.startsWith("/api/"))
+      await route.abort("internetdisconnected");
+    else await route.fallback();
+  });
+  const bankRequestFailed = page.waitForEvent("requestfailed", (request) =>
+    new URL(request.url()).pathname.startsWith("/api/bank"),
+  );
+  await page.reload();
+  await bankRequestFailed;
+
+  await expect(page.getByText("無法載入總覽")).toHaveCount(0);
+  await expect(netWorth).toBeVisible();
+});

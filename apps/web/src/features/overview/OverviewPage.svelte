@@ -12,6 +12,7 @@
   import Button from "@/shared/ui/Button.svelte";
   import EmptyState from "@/shared/ui/EmptyState.svelte";
   import type { ApiClient } from "@/shared/api/client";
+  import { isFailedWithoutData } from "@/shared/api/query-state";
   import {
     exchangeRatesQuery,
     manualAssetsQuery,
@@ -258,7 +259,7 @@
   const monthlyIncome = $derived(monthlyTotals.income);
   const monthlyExpense = $derived(monthlyTotals.expense);
   const monthlyNet = $derived(monthlyIncome - monthlyExpense);
-  const syncJobsReady = $derived(jobs.isSuccess);
+  const syncJobsReady = $derived(jobs.data !== undefined);
   const syncJobRows = $derived(jobs.data ?? []);
   const unhealthy = $derived(getActionableSyncJobs(syncJobRows));
   const pendingSyncJobs = $derived(getPendingSyncJobs(syncJobRows));
@@ -533,7 +534,7 @@
     return items.slice(0, 2);
   });
   const missingRates = $derived(
-    rates.isSuccess
+    rates.data !== undefined
       ? missingExchangeRateCurrencies(
           [
             ...deposits.map((account) => ({
@@ -571,13 +572,15 @@
       manualAssets.isPending,
   );
   const failed = $derived(
-    monthlyBank.isError ||
-      monthlyInvoices.isError ||
-      invoiceMappings.isError ||
-      invoiceRules.isError ||
-      linkedTransactions.isError ||
-      investments.isError ||
-      manualAssets.isError,
+    [
+      monthlyBank,
+      monthlyInvoices,
+      invoiceMappings,
+      invoiceRules,
+      linkedTransactions,
+      investments,
+      manualAssets,
+    ].some(isFailedWithoutData),
   );
 </script>
 
