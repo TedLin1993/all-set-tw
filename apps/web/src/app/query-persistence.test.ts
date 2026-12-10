@@ -1,5 +1,5 @@
-import { QueryClient } from "@tanstack/svelte-query";
-import { describe, expect, it } from "vitest";
+import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
+import { describe, expect, it, vi } from "vitest";
 import {
   createQueryPersistence,
   shouldPersistQueryKey,
@@ -101,8 +101,55 @@ describe("Query 本地持久化快取", () => {
     ]);
   });
 
-  it("Demo 模式與快取來源不符時清除舊模式快取資料", async () => {
-    const now = 3_000_000;
+  it("背景查詢失敗時保留有效離線資料，且未確認 runtime 前不覆寫原 demoMode 標記", async () => {
+    const now = 2_500_000;
+    const storage = createMemoryStorage({
+      schemaVersion: 1,
+      demoMode: true,
+      savedAt: now - 5_000,
+      entries: [
+        {
+          queryKey: ["bank"],
+          queryHash: '["bank"]',
+          data: { accounts: [{ id: "offline-account" }] },
+          dataUpdatedAt: now - 5_000,
+        },
+      ],
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const persistence = createQueryPersistence(queryClient, {
+      storage,
+      now: () => now,
+      saveDebounceMs: 0,
+    });
+    const stop = persistence.start();
+    await persistence.whenHydrated();
+
+    // 模擬背景重抓失敗（保留舊 data 但 status 轉為 error）
+    await queryClient
+      .fetchQuery({
+        queryKey: ["bank"],
+        queryFn: async () => {
+          throw new Error("401 unauthorized");
+        },
+      })
+      .catch(() => {});
+    // 另一個查詢成功觸發存檔，此時尚未呼叫 reconcileDemoMode
+    queryClient.setQueryData(["releases"], [{ version: "1.9.4" }]);
+    await persistence.flush();
+    stop();
+
+    expect(storage.current?.demoMode).toBe(true);
+    expect(storage.current?.entries.map((entry) => entry.queryKey)).toEqual([
+      ["bank"],
+      ["releases"],
+    ]);
+  });
+
+  it("Demo 模式與快取來源不符時清除舊模式快取並讓作用中 observer 重新查詢", async () => {
+    const now = Date.now();
     const storage = createMemoryStorage({
       schemaVersion: 1,
       demoMode: true,
@@ -114,23 +161,60 @@ describe("Query 本地持久化快取", () => {
           data: { accounts: [{ id: "demo-account" }] },
           dataUpdatedAt: now - 5_000,
         },
+        {
+          queryKey: ["investments"],
+          queryHash: '["investments"]',
+          data: [{ id: "demo-holding" }],
+          dataUpdatedAt: now - 5_000,
+        },
       ],
     });
-    const queryClient = new QueryClient();
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: 30_000 } },
+    });
     const persistence = createQueryPersistence(queryClient, {
       storage,
       now: () => now,
     });
     const stop = persistence.start();
     await persistence.whenHydrated();
-    expect(queryClient.getQueryData(["bank"])).toEqual({
+
+    // investments 已取得較新即時資料，模式切換後應保留
+    queryClient.setQueryData(["investments"], [{ id: "live-holding" }], {
+      updatedAt: now,
+    });
+
+    // 模擬首頁已掛載 observer 且初次真實請求尚未完成（仍在 in-flight）
+    let callCount = 0;
+    const queryFn = vi.fn(async () => {
+      callCount += 1;
+      if (callCount === 1) {
+        await new Promise(() => {});
+      }
+      return { accounts: [{ id: "real-account" }] };
+    });
+    const observer = new QueryObserver(queryClient, {
+      queryKey: ["bank"],
+      queryFn,
+      enabled: true,
+    });
+    const unsubscribeObserver = observer.subscribe(() => {});
+    expect(observer.getCurrentResult().data).toEqual({
       accounts: [{ id: "demo-account" }],
     });
 
     await persistence.reconcileDemoMode(false);
+    const currentResult = observer.getCurrentResult();
+    unsubscribeObserver();
     stop();
 
     expect(storage.current).toBeNull();
-    expect(queryClient.getQueryData(["bank"])).toBeUndefined();
+    expect(queryFn).toHaveBeenCalledTimes(2);
+    expect(currentResult.data).toEqual({
+      accounts: [{ id: "real-account" }],
+    });
+    expect(queryClient.getQueryData(["investments"])).toEqual([
+      { id: "live-holding" },
+    ]);
   });
 });

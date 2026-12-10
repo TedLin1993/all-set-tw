@@ -55,21 +55,31 @@ async function pruneCache(cacheName, maxEntries) {
   await Promise.all(excess.map((request) => cache.delete(request)));
 }
 
+async function safeCachePut(cache, key, response) {
+  try {
+    await cache.put(key, response);
+  } catch {
+    // 儲存空間不足（QuotaExceededError）等快取寫入失敗時靜默略過，不影響已成功的網路回應。
+  }
+}
+
 async function networkFirstNavigation(request) {
   const cache = await caches.open(APP_SHELL_CACHE);
+  let response;
   try {
-    const response = await fetch(request);
-    const contentType = response.headers.get("content-type") || "";
-    if (isCacheableResponse(response) && contentType.includes("text/html")) {
-      await cache.put("/index.html", response.clone());
-    }
-    return response;
+    response = await fetch(request);
   } catch (error) {
     const cached =
       (await cache.match("/index.html")) || (await cache.match("/"));
     if (cached) return cached;
     throw error;
   }
+
+  const contentType = response.headers.get("content-type") || "";
+  if (isCacheableResponse(response) && contentType.includes("text/html")) {
+    await safeCachePut(cache, "/index.html", response.clone());
+  }
+  return response;
 }
 
 async function cacheFirstAsset(request) {
@@ -79,8 +89,8 @@ async function cacheFirstAsset(request) {
 
   const response = await fetch(request);
   if (isCacheableResponse(response)) {
-    await cache.put(request, response.clone());
-    void pruneCache(ASSET_CACHE, MAX_ASSET_ENTRIES);
+    await safeCachePut(cache, request, response.clone());
+    void pruneCache(ASSET_CACHE, MAX_ASSET_ENTRIES).catch(() => {});
   }
   return response;
 }
@@ -91,7 +101,7 @@ async function staleWhileRevalidateShell(request) {
   const networkPromise = fetch(request)
     .then(async (response) => {
       if (isCacheableResponse(response)) {
-        await cache.put(request, response.clone());
+        await safeCachePut(cache, request, response.clone());
       }
       return response;
     })
@@ -111,9 +121,17 @@ self.addEventListener("install", (event) => {
         Promise.all(
           CORE_SHELL_URLS.map(async (url) => {
             try {
+              // 已有離線 HTML 快取時不於背景安裝階段覆寫，避免新版 HTML 參照尚未快取的新入口資產；
+              // 待實際載入新版頁面時再由 networkFirstNavigation 連同對應資產一併更新。
+              if (
+                (url === "/" || url === "/index.html") &&
+                (await cache.match(url))
+              ) {
+                return;
+              }
               const response = await fetch(url, { cache: "no-cache" });
               if (isCacheableResponse(response)) {
-                await cache.put(url, response);
+                await safeCachePut(cache, url, response);
               }
             } catch {
               // 離線或尚在開發伺服器時略過預快取失敗，避免阻擋安裝。

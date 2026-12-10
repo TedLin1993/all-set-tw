@@ -223,8 +223,8 @@ export function createQueryPersistence(
     const timestamp = now();
     const entries: PersistedQueryEntry[] = [];
     for (const query of queryClient.getQueryCache().getAll()) {
+      // 只要仍有未過期的有效資料即保留（即使最近一次背景重抓因離線或 401 進入 error 狀態）。
       if (
-        query.state.status !== "success" ||
         query.state.data === undefined ||
         query.state.dataUpdatedAt <= 0 ||
         !shouldPersistQueryKey(query.queryKey)
@@ -244,7 +244,7 @@ export function createQueryPersistence(
     }
     return {
       schemaVersion: SCHEMA_VERSION,
-      demoMode: currentDemoMode,
+      demoMode: currentDemoMode ?? hydratedDemoMode,
       savedAt: timestamp,
       entries,
     };
@@ -343,13 +343,15 @@ export function createQueryPersistence(
         await writeChain;
       }
       if (hydratedHashes.size > 0) {
-        queryClient.removeQueries({
+        const staleHydratedHashes = new Set(hydratedHashes);
+        hydratedHashes.clear();
+        // 使用 resetQueries 而非 removeQueries，確保作用中的 observer 會立刻清除舊模式資料並重新查詢，
+        // 同時保留已收到較新即時資料的查詢。
+        await queryClient.resetQueries({
           predicate: (query) =>
-            hydratedHashes.has(query.queryHash) &&
+            staleHydratedHashes.has(query.queryHash) &&
             query.state.dataUpdatedAt <= hydratedUpdatedAtThreshold,
         });
-        hydratedHashes.clear();
-        await queryClient.invalidateQueries({ refetchType: "active" });
       }
       return;
     }

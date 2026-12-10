@@ -76,4 +76,62 @@ describe("PWA App Icon 紅點（Badging API）", () => {
 
     stop();
   });
+
+  it("依 dataUpdatedAt 選用較新的帳戶快取，不被舊的 bankAccounts 空陣列蓋過", () => {
+    const queryClient = new QueryClient();
+    const setBadge = vi.fn();
+    const now = () => new Date("2026-12-10T02:00:00.000Z");
+
+    const badgeSync = createAppBadgeSync(queryClient, {
+      isDemoMode: () => false,
+      setBadge,
+      now,
+    });
+    const stop = badgeSync.start();
+
+    queryClient.setQueryData(queryKeys.bankAccounts, [], { updatedAt: 1_000 });
+    queryClient.setQueryData(
+      queryKeys.bills,
+      [
+        {
+          id: "bill-1",
+          connectorId: "esun",
+          accountId: "card-1",
+          sourceId: "bill-source-1",
+          currency: "TWD",
+          paymentDueDate: "2026-12-11",
+          statementBalance: 5000,
+          paidAmount: 0,
+          paymentStatus: "unpaid",
+        },
+      ],
+      { updatedAt: 1_000 },
+    );
+    expect(setBadge).toHaveBeenLastCalledWith(0);
+
+    queryClient.setQueryData(
+      queryKeys.bankRange("2026-12-01", "2026-12-31"),
+      {
+        accounts: [
+          {
+            id: "card-1",
+            connectorId: "esun",
+            sourceId: "card-source-1",
+            institutionName: "測試銀行",
+            accountName: "信用卡",
+            accountType: "credit",
+            currency: "TWD",
+            balance: -5000,
+            paymentDueDate: "2026-12-11",
+            updatedAt: "2026-12-10T00:00:00.000Z",
+          },
+        ],
+        transactions: [],
+      },
+      { updatedAt: 2_000 },
+    );
+    expect(setBadge).toHaveBeenLastCalledWith(1);
+
+    stop();
+  });
 });

@@ -20,25 +20,29 @@ const BADGE_RELEVANT_PREFIXES = new Set([
 ]);
 
 function readCachedAccounts(queryClient: QueryClient): BankAccountRow[] | null {
-  const direct = queryClient.getQueryData<BankAccountRow[]>(
-    queryKeys.bankAccounts,
-  );
-  if (direct) return direct;
-
   let freshest: { updatedAt: number; accounts: BankAccountRow[] } | null = null;
   for (const query of queryClient
     .getQueryCache()
     .findAll({ queryKey: queryKeys.bank })) {
-    const data = query.state.data as BankData | undefined;
+    if (query.state.status !== "success" || query.state.data === undefined) {
+      continue;
+    }
+    let accounts: BankAccountRow[] | null = null;
+    if (query.queryKey[1] === "accounts" && Array.isArray(query.state.data)) {
+      accounts = query.state.data as BankAccountRow[];
+    } else {
+      const data = query.state.data as BankData | undefined;
+      if (data && Array.isArray(data.accounts)) {
+        accounts = data.accounts;
+      }
+    }
     if (
-      query.state.status === "success" &&
-      data &&
-      Array.isArray(data.accounts) &&
+      accounts &&
       (!freshest || query.state.dataUpdatedAt > freshest.updatedAt)
     ) {
       freshest = {
         updatedAt: query.state.dataUpdatedAt,
-        accounts: data.accounts,
+        accounts,
       };
     }
   }
