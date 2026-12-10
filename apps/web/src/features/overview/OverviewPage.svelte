@@ -534,7 +534,7 @@
     return items.slice(0, 2);
   });
   const missingRates = $derived(
-    rates.isSuccess
+    rates.data !== undefined
       ? missingExchangeRateCurrencies(
           [
             ...deposits.map((account) => ({
