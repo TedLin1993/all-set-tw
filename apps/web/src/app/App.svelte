@@ -630,7 +630,7 @@
     {/if}
 
     <div
-      class={`min-w-0 pb-20 ${pageSwipe ? "relative z-10 min-h-dvh bg-paper shadow-[-12px_0_32px_rgba(31,41,51,0.16)]" : ""} ${pageSwipe && pageSwipe.phase !== "dragging" ? "transition-transform duration-200 ease-out motion-reduce:transition-none" : ""}`}
+      class={`min-w-0 pb-[calc(5rem+max(env(safe-area-inset-bottom)-0.75rem,0px))] md:pb-20 ${pageSwipe ? "relative z-10 min-h-dvh bg-paper shadow-[-12px_0_32px_rgba(31,41,51,0.16)]" : ""} ${pageSwipe && pageSwipe.phase !== "dragging" ? "transition-transform duration-200 ease-out motion-reduce:transition-none" : ""}`}
       style:transform={pageSwipe
         ? `translateX(${pageSwipe.offset}px)`
         : undefined}
@@ -788,21 +788,21 @@
 
     <nav
       aria-label="主要導覽"
-      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pb-[max(env(safe-area-inset-bottom),0.5rem)] pt-2 text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
+      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pb-[max(calc(env(safe-area-inset-bottom)-0.75rem),0.375rem)] pt-1.5 text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
     >
       {#each mobilePrimaryViews as mobileView (mobileView)}
         {@const item = navItems.find(
           (candidate) => candidate.view === mobileView,
         )!}{@const NavIcon = item.icon}
         <button
-          class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
+          class={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
           onpointerdown={() => preloadView(item.view)}
           onclick={() => navigate(item.view)}
           ><NavIcon class="size-5" />{item.shortLabel}</button
         >
       {/each}
       <button
-        class={`flex min-h-14 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
+        class={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
         onpointerdown={() => preloadView("more")}
         onclick={() => navigate("more")}
         ><span class="relative"
