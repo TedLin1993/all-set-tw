@@ -380,6 +380,32 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
 test("keeps showing the cached overview when reopening while API requests fail", async ({
   page,
 }) => {
+  // 可暫停 IndexedDB 開啟完成，模擬行動裝置離線冷啟動時 API 立即失敗、快取較晚才還原。
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("hold-cache-restore") !== "1") return;
+    let holding = true;
+    const held: IDBOpenDBRequest[] = [];
+    const open = IDBFactory.prototype.open;
+    IDBFactory.prototype.open = function (
+      this: IDBFactory,
+      ...args: Parameters<IDBFactory["open"]>
+    ) {
+      const request = open.apply(this, args);
+      request.addEventListener("success", (event) => {
+        if (!holding) return;
+        event.stopImmediatePropagation();
+        held.push(request);
+      });
+      return request;
+    };
+    Object.assign(window, {
+      releaseCacheRestore: () => {
+        holding = false;
+        for (const request of held.splice(0))
+          request.dispatchEvent(new Event("success"));
+      },
+    });
+  });
   const netWorth = page.getByRole("region", { name: "淨資產" });
   const persistedQueryKeys = () =>
     page.evaluate(
@@ -429,4 +455,28 @@ test("keeps showing the cached overview when reopening while API requests fail",
 
   await expect(page.getByText("無法載入總覽")).toHaveCount(0);
   await expect(netWorth).toBeVisible();
+
+  // 快取還原完成前暫停查詢：API 已失敗也只顯示載入中，不閃現錯誤頁。
+  await page.evaluate(() => sessionStorage.setItem("hold-cache-restore", "1"));
+  const runtimeRequestFailed = page.waitForEvent(
+    "requestfailed",
+    (request) => new URL(request.url()).pathname === "/api/runtime",
+  );
+  const heldBankRequestFailed = page.waitForEvent("requestfailed", (request) =>
+    new URL(request.url()).pathname.startsWith("/api/bank"),
+  );
+  await page.reload();
+  await runtimeRequestFailed;
+  await expect(page.getByText("載入總覽中")).toBeVisible();
+  await expect(page.getByText("無法載入總覽")).toHaveCount(0);
+
+  // 還原逾時後照常查詢；快取之後才還原時，總覽仍要更新，不必切換頁面重新掛載。
+  await heldBankRequestFailed;
+  await page.evaluate(() =>
+    (
+      window as unknown as { releaseCacheRestore: () => void }
+    ).releaseCacheRestore(),
+  );
+  await expect(netWorth).toBeVisible();
+  await expect(page.getByText("無法載入總覽")).toHaveCount(0);
 });

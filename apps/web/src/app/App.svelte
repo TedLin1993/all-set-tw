@@ -9,7 +9,11 @@
     Smartphone,
     X,
   } from "@lucide/svelte";
-  import { createQuery, QueryClientProvider } from "@tanstack/svelte-query";
+  import {
+    createQuery,
+    QueryClientProvider,
+    setIsRestoringContext,
+  } from "@tanstack/svelte-query";
   import { connectorList } from "@taiwan-fin-hub/shared";
   import Overview from "@/features/overview/OverviewPage.svelte";
   import ReleaseHistoryDialog from "@/features/settings/components/ReleaseHistoryDialog.svelte";
@@ -87,6 +91,19 @@
     currentBuiltAt: __BUILD_INFO__.builtAt,
     enabled: !import.meta.env.DEV,
     isBusy: () => queryClient.isMutating() > 0,
+  });
+  // 本機快取還原前暫停所有 createQuery（不訂閱也不發請求），避免離線冷啟動時 API
+  // 先失敗而閃現錯誤頁；IndexedDB 卡住時最多等 3 秒就照常查詢，還原完成後畫面仍會更新。
+  let restoringQueryCache = $state(true);
+  setIsRestoringContext({
+    get current() {
+      return restoringQueryCache;
+    },
+  });
+  const restoreTimeout = setTimeout(() => (restoringQueryCache = false), 3_000);
+  void queryPersistence.whenHydrated().then(() => {
+    clearTimeout(restoreTimeout);
+    restoringQueryCache = false;
   });
   const releases = createQuery(
     () => releasesQuery,
