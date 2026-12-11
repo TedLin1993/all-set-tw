@@ -230,6 +230,8 @@ NT$10（`INVESTMENT_DUST_THRESHOLD_TWD`，與後端加密貨幣同步共用）�
 
 ## 設定
 
+設定總覽右欄第一張與手機「更多」頁的同步狀態下方是 AI 自動分類卡片（`AiClassificationCard`）：未啟用時以醒目樣式提供開啟按鈕，與分類頁的 `AiClassificationPanel` 共用 `AiClassificationConfirmDialog` 的啟用說明；啟用後改為一般卡片，顯示分類筆數並連到分類頁。
+
 ### 資料來源
 
 資料來源頁只列出已設定的來源：依 `getSyncSourceStatus` 分成「需要處理」與「已連接」（含等待首次同步），

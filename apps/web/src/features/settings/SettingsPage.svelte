@@ -22,6 +22,7 @@
   import Button from "@/shared/ui/Button.svelte";
   import type { Release } from "@/data/releases/queries";
   import AboutPanel from "./components/AboutPanel.svelte";
+  import AiClassificationCard from "./components/AiClassificationCard.svelte";
   import AppearancePanel from "./components/AppearancePanel.svelte";
   import MobileMore from "./components/MobileMore.svelte";
   import AddSourceDialog from "./components/AddSourceDialog.svelte";
@@ -672,202 +673,174 @@
         </p>
       </section>
 
-      <section
-        aria-label="資料狀態"
-        class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"
-      >
-        <div
-          class={`min-w-0 rounded-xl border bg-card p-5 shadow-xs ${needsAction ? "border-coral/70 border-l-4" : pendingSources ? "border-amber-200 border-l-4" : "border-border"}`}
+      <div class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]">
+        <section
+          aria-label="資料狀態"
+          class="grid min-w-0 gap-4 lg:grid-rows-[auto_1fr]"
         >
-          <div class="flex items-center justify-between gap-3">
-            <p
-              class={`text-sm font-semibold ${needsAction ? "text-coral" : pendingSources ? "text-amber-700" : syncJobsState === "error" ? "text-coral" : "text-muted-foreground"}`}
-            >
-              {#if syncJobsState === "loading"}
-                同步狀態載入中
-              {:else if syncJobsState === "error"}
-                同步狀態暫時無法取得
-              {:else if needsAction}
-                需要處理 · {needsAction}
-              {:else if pendingSources}
-                等待首次同步 · {pendingSources}
-              {:else if configuredSources.length === 0}
-                尚未設定資料來源
-              {:else}
-                資料同步狀態
-              {/if}
-            </p>
-            <span
-              class={`text-sm font-semibold ${needsAction || syncJobsState === "error" ? "text-coral" : pendingSources ? "text-amber-700" : "text-muted-foreground"}`}
-            >
-              {#if syncJobsState === "loading"}
-                載入中…
-              {:else if syncJobsState === "error"}
-                無法載入
-              {:else if needsAction}
-                影響資料更新
-              {:else if pendingSources}
-                等待同步
-              {:else if configuredSources.length === 0}
-                尚未設定
-              {:else}
-                目前正常
-              {/if}
-            </span>
-          </div>
-          <h2 class="mt-2 text-xl font-bold">
-            {#if syncJobsState === "loading"}
-              正在載入同步狀態…
-            {:else if syncJobsState === "error"}
-              無法載入同步狀態
-            {:else if needsAction}
-              {actionSource?.title ?? "資料來源需要處理"}
-            {:else if pendingSources}
-              {pendingSources} 個資料來源等待首次同步
-            {:else if configuredSources.length}
-              {healthySources.length} / {configuredSources.length} 已設定來源正常
-            {:else}
-              尚未設定資料來源
-            {/if}
-          </h2>
-          <p class="mt-1 text-sm text-muted-foreground">
-            {#if syncJobsState === "loading"}
-              請稍候，正在讀取資料來源狀態。
-            {:else if syncJobsState === "error"}
-              無法確認資料來源狀態，請稍後再試。
-            {:else if needsAction}
-              查看來源的錯誤說明，重試同步或完成必要的驗證。
-            {:else if pendingSources}
-              這些來源尚未完成第一次同步，完成後才會列入正常來源。
-            {:else if configuredSources.length}
-              所有已設定連接器都能正常同步。
-            {:else}
-              設定資料來源後即可開始同步。
-            {/if}
-          </p>
-          {#if syncJobsState === "ready"}
-            <button
-              class="mt-4 rounded-lg bg-steel px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-steel/90"
-              onclick={() =>
-                actionSource
-                  ? openConnector(actionSource.id)
-                  : navigate("data-sources")}
-              >{needsAction ? "查看連接器" : "管理資料來源"}</button
-            >
-          {/if}
-        </div>
-
-        <div
-          class="min-w-0 rounded-xl border border-border bg-card p-5 shadow-xs"
-          aria-label="資料健康度"
-        >
-          <div class="flex items-center justify-between gap-3">
-            <p class="text-sm font-semibold text-muted-foreground">
-              資料健康度
-            </p>
-            <span
-              class={`text-sm font-semibold ${needsAction || syncJobsState === "error" ? "text-coral" : pendingSources ? "text-amber-700" : "text-muted-foreground"}`}
-              >{#if syncJobsState === "loading"}載入中…{:else if syncJobsState === "error"}無法載入{:else if needsAction}需要處理{:else if pendingSources}等待首次同步{:else if configuredSources.length === 0}尚未設定{:else}大致正常{/if}</span
-            >
-          </div>
-          <p class="mt-2 text-3xl font-bold">
-            {#if syncJobsState !== "ready"}
-              —
-            {:else if configuredSources.length === 0}
-              尚未設定
-            {:else}
-              {healthySources.length} / {configuredSources.length}
-            {/if}
-          </p>
-          <p class="mt-1 text-sm text-muted-foreground">
-            {#if syncJobsState === "loading"}
-              正在讀取資料來源狀態。
-            {:else if syncJobsState === "error"}
-              無法取得資料來源狀態。
-            {:else}
-              {inheritedJobCount} 個排程啟用 · {latestSuccessAt
-                ? `最近成功 ${formatDateTime(latestSuccessAt)}`
-                : "尚無成功紀錄"}
-            {/if}
-          </p>
-        </div>
-      </section>
-
-      <section
-        aria-label="資料來源與自動化"
-        class="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_340px]"
-      >
-        <div
-          class="min-w-0 rounded-xl border border-border bg-card p-[18px] shadow-xs"
-        >
-          <div class="flex items-center justify-between gap-3">
-            <h2 class="text-lg font-bold">
-              {sourceGroups.actionable.length ? "需要注意" : "資料來源與連接器"}
-            </h2>
-            <button
-              class="text-sm font-semibold text-steel transition hover:text-steel/80"
-              onclick={() => navigate("data-sources")}>管理全部 →</button
-            >
-          </div>
-          {#if syncJobsState === "loading"}
-            <p class="mt-3 text-sm text-muted-foreground">
-              正在讀取資料來源狀態…
-            </p>
-          {:else if syncJobsState === "error"}
-            <p class="mt-3 text-sm text-coral">無法取得資料來源狀態。</p>
-          {:else}
-            {#if sourceGroups.actionable.length}
-              <div class="-mx-[18px] mt-3 border-b border-border">
-                {#each sourceGroups.actionable as source (source.id)}
-                  <SourceRow
-                    id={source.id}
-                    title={source.title}
-                    job={sourceGroups.jobById.get(source.id)}
-                    onSelect={() => openConnector(source.id)}
-                  />
-                {/each}
-              </div>
-            {:else}
-              <p class="mt-2 text-sm text-muted-foreground">
-                {linkedSources.length
-                  ? "所有已連接來源都沒有需要處理的問題。"
-                  : "尚未連接資料來源，新增後即可開始同步。"}
+          <div
+            class={`min-w-0 rounded-xl border bg-card p-5 shadow-xs ${needsAction ? "border-coral/70 border-l-4" : pendingSources ? "border-amber-200 border-l-4" : "border-border"}`}
+          >
+            <div class="flex items-center justify-between gap-3">
+              <p
+                class={`text-sm font-semibold ${needsAction ? "text-coral" : pendingSources ? "text-amber-700" : syncJobsState === "error" ? "text-coral" : "text-muted-foreground"}`}
+              >
+                {#if syncJobsState === "loading"}
+                  同步狀態載入中
+                {:else if syncJobsState === "error"}
+                  同步狀態暫時無法取得
+                {:else if needsAction}
+                  需要處理 · {needsAction}
+                {:else if pendingSources}
+                  等待首次同步 · {pendingSources}
+                {:else if configuredSources.length === 0}
+                  尚未設定資料來源
+                {:else}
+                  資料同步狀態
+                {/if}
               </p>
+              <span
+                class={`text-sm font-semibold ${needsAction || syncJobsState === "error" ? "text-coral" : pendingSources ? "text-amber-700" : "text-muted-foreground"}`}
+              >
+                {#if syncJobsState === "loading"}
+                  載入中…
+                {:else if syncJobsState === "error"}
+                  無法載入
+                {:else if needsAction}
+                  影響資料更新
+                {:else if pendingSources}
+                  等待同步
+                {:else if configuredSources.length === 0}
+                  尚未設定
+                {:else}
+                  目前正常
+                {/if}
+              </span>
+            </div>
+            <h2 class="mt-2 text-xl font-bold">
+              {#if syncJobsState === "loading"}
+                正在載入同步狀態…
+              {:else if syncJobsState === "error"}
+                無法載入同步狀態
+              {:else if needsAction}
+                {actionSource?.title ?? "資料來源需要處理"}
+              {:else if pendingSources}
+                {pendingSources} 個資料來源等待首次同步
+              {:else if configuredSources.length}
+                {healthySources.length} / {configuredSources.length} 已設定來源正常
+              {:else}
+                尚未設定資料來源
+              {/if}
+            </h2>
+            <p class="mt-1 text-sm text-muted-foreground">
+              {#if syncJobsState === "loading"}
+                請稍候，正在讀取資料來源狀態。
+              {:else if syncJobsState === "error"}
+                無法確認資料來源狀態，請稍後再試。
+              {:else if needsAction}
+                查看來源的錯誤說明，重試同步或完成必要的驗證。
+              {:else if pendingSources}
+                這些來源尚未完成第一次同步，完成後才會列入正常來源。
+              {:else if configuredSources.length}
+                所有已設定連接器都能正常同步。
+              {:else}
+                設定資料來源後即可開始同步。
+              {/if}
+            </p>
+            {#if syncJobsState === "ready"}
+              <button
+                class="mt-4 rounded-lg bg-steel px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-steel/90"
+                onclick={() =>
+                  actionSource
+                    ? openConnector(actionSource.id)
+                    : navigate("data-sources")}
+                >{needsAction ? "查看連接器" : "管理資料來源"}</button
+              >
             {/if}
-            <div class="mt-4">
-              {#if linkedSources.length}
-                <p class="text-sm text-muted-foreground">
-                  已連接 {linkedSources.length} 個來源
+          </div>
+
+          <div
+            class="min-w-0 rounded-xl border border-border bg-card p-[18px] shadow-xs"
+          >
+            <div class="flex items-center justify-between gap-3">
+              <h2 class="text-lg font-bold">
+                {sourceGroups.actionable.length
+                  ? "需要注意"
+                  : "資料來源與連接器"}
+              </h2>
+              <button
+                class="text-sm font-semibold text-steel transition hover:text-steel/80"
+                onclick={() => navigate("data-sources")}>管理全部 →</button
+              >
+            </div>
+            {#if syncJobsState === "loading"}
+              <p class="mt-3 text-sm text-muted-foreground">
+                正在讀取資料來源狀態…
+              </p>
+            {:else if syncJobsState === "error"}
+              <p class="mt-3 text-sm text-coral">無法取得資料來源狀態。</p>
+            {:else}
+              {#if sourceGroups.actionable.length}
+                <div class="-mx-[18px] mt-3 border-b border-border">
+                  {#each sourceGroups.actionable as source (source.id)}
+                    <SourceRow
+                      id={source.id}
+                      title={source.title}
+                      job={sourceGroups.jobById.get(source.id)}
+                      onSelect={() => openConnector(source.id)}
+                    />
+                  {/each}
+                </div>
+              {:else}
+                <p class="mt-2 text-sm text-muted-foreground">
+                  {linkedSources.length
+                    ? "所有已連接來源都沒有需要處理的問題。"
+                    : "尚未連接資料來源，新增後即可開始同步。"}
                 </p>
               {/if}
-              <div class="mt-2 flex flex-wrap gap-2">
-                {#each linkedSources as source (source.id)}
-                  {@const status = getSyncSourceStatus(
-                    sourceGroups.jobById.get(source.id),
-                  )}
+              <div class="mt-4">
+                {#if linkedSources.length}
+                  <p class="text-sm text-muted-foreground">
+                    已連接 {linkedSources.length} 個來源
+                  </p>
+                {/if}
+                <div class="mt-2 flex flex-wrap gap-2">
+                  {#each linkedSources as source (source.id)}
+                    {@const status = getSyncSourceStatus(
+                      sourceGroups.jobById.get(source.id),
+                    )}
+                    <button
+                      type="button"
+                      class="inline-flex min-h-9 items-center gap-2 rounded-full border border-border bg-muted/40 px-3 text-sm font-medium transition hover:border-steel/50"
+                      onclick={() => openConnector(source.id)}
+                      ><span
+                        aria-hidden="true"
+                        class={`size-2 rounded-full ${status === "needs_action" ? "bg-coral" : status === "healthy" ? "bg-moss" : "bg-amber-500"}`}
+                      ></span>{source.title}</button
+                    >
+                  {/each}
                   <button
                     type="button"
-                    class="inline-flex min-h-9 items-center gap-2 rounded-full border border-border bg-muted/40 px-3 text-sm font-medium transition hover:border-steel/50"
-                    onclick={() => openConnector(source.id)}
-                    ><span
-                      aria-hidden="true"
-                      class={`size-2 rounded-full ${status === "needs_action" ? "bg-coral" : status === "healthy" ? "bg-moss" : "bg-amber-500"}`}
-                    ></span>{source.title}</button
+                    class="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-dashed border-border px-3 text-sm font-medium text-steel transition hover:border-steel/50"
+                    onclick={() => {
+                      addSourceOpen = true;
+                      navigate("data-sources");
+                    }}><Plus class="size-4" />新增</button
                   >
-                {/each}
-                <button
-                  type="button"
-                  class="inline-flex min-h-9 items-center gap-1.5 rounded-full border border-dashed border-border px-3 text-sm font-medium text-steel transition hover:border-steel/50"
-                  onclick={() => {
-                    addSourceOpen = true;
-                    navigate("data-sources");
-                  }}><Plus class="size-4" />新增</button
-                >
+                </div>
               </div>
-            </div>
-          {/if}
-        </div>
-        <div class="grid min-w-0 gap-3">
+            {/if}
+          </div>
+        </section>
+        <section
+          aria-label="自動化設定"
+          class="grid min-w-0 content-start gap-3"
+        >
+          <AiClassificationCard
+            {api}
+            {demoMode}
+            onManage={() => navigate("classification-rules")}
+          />
           <button
             type="button"
             class="min-w-0 rounded-xl border border-border bg-card p-[17px] text-left shadow-xs transition hover:-translate-y-0.5 hover:border-ink/20 hover:shadow-sm"
@@ -896,8 +869,8 @@
               >管理 →</span
             >
           </button>
-        </div>
-      </section>
+        </section>
+      </div>
 
       <section aria-label="其他設定" class="grid min-w-0 gap-4 md:grid-cols-2">
         <button
