@@ -17,6 +17,7 @@
   import { connectorList } from "@taiwan-fin-hub/shared";
   import Overview from "@/features/overview/OverviewPage.svelte";
   import ReleaseHistoryDialog from "@/features/settings/components/ReleaseHistoryDialog.svelte";
+  import SupportDialog from "@/features/settings/components/SupportDialog.svelte";
   import type { ConnectorId } from "@/data/connectors/types";
   import {
     currentVersion,
@@ -597,7 +598,8 @@
           </button>
         {/each}
       </nav>
-      <div class="mt-auto shrink-0 border-t border-white/10 pt-3">
+      <div class="mt-auto grid shrink-0 gap-1 border-t border-white/10 pt-3">
+        <SupportDialog variant="sidebar" />
         <ReleaseHistoryDialog history={versions} variant="sidebar" />
       </div>
     </aside>
@@ -664,7 +666,8 @@
             ><NavIcon class="size-4" />{item.label}</button
           >
         {/each}
-        <ReleaseHistoryDialog history={versions} class="ml-auto shrink-0" />
+        <SupportDialog class="ml-auto shrink-0" />
+        <ReleaseHistoryDialog history={versions} class="shrink-0" />
       </div>
       {#if pullVisible}
         <div
