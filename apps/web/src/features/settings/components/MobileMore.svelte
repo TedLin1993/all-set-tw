@@ -28,6 +28,7 @@
   import type { ConnectorId, SyncJobRow } from "@/data/connectors/types";
   import AiClassificationCard from "./AiClassificationCard.svelte";
   import ReleaseHistoryDialog from "./ReleaseHistoryDialog.svelte";
+  import SupportDialog from "./SupportDialog.svelte";
 
   let {
     history,
@@ -192,10 +193,6 @@
             ></button
           >
         {/if}
-        <ReleaseHistoryDialog
-          {history}
-          class="min-h-16 w-full rounded-none px-4 py-3 focus-visible:-outline-offset-2"
-        />
         <button
           type="button"
           class="flex min-h-16 w-full items-center gap-3 px-4 py-3 text-left"
@@ -209,6 +206,13 @@
             ></span
           ><span class="text-sm font-semibold text-steel">›</span></button
         >
+        <ReleaseHistoryDialog
+          {history}
+          class="min-h-16 w-full rounded-none px-4 py-3 focus-visible:-outline-offset-2"
+        />
+        <SupportDialog
+          class="min-h-16 w-full rounded-none px-4 py-3 focus-visible:-outline-offset-2"
+        />
       </div></Card
     >
   </section>
