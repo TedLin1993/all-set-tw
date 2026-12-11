@@ -26,10 +26,12 @@
     getPendingSyncJobs,
   } from "@/data/connectors/sync-status";
   import type { ConnectorId, SyncJobRow } from "@/data/connectors/types";
+  import AiClassificationCard from "./AiClassificationCard.svelte";
   import ReleaseHistoryDialog from "./ReleaseHistoryDialog.svelte";
 
   let {
     history,
+    api,
     demoMode,
     jobs,
     jobsLoading = false,
@@ -97,6 +99,11 @@
       {/if}</CardContent
     ></Card
   >
+  <AiClassificationCard
+    {api}
+    {demoMode}
+    onManage={() => navigate("classification-rules")}
+  />
   <section>
     <h2 class="mb-2 text-base font-semibold text-ink/50">設定與資料</h2>
     <Card
