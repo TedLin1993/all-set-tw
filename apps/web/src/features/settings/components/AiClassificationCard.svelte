@@ -55,7 +55,7 @@
   }
 </script>
 
-{#if data?.enabled || status.isError}
+{#if data?.enabled || (!data && status.isError)}
   <button
     type="button"
     class="min-w-0 rounded-xl border border-border bg-card p-[17px] text-left shadow-xs transition hover:-translate-y-0.5 hover:border-ink/20 hover:shadow-sm"
@@ -111,10 +111,8 @@
   </div>
 {/if}
 
-{#if confirming}
-  <AiClassificationConfirmDialog
-    action="enable"
-    onCancel={() => (confirming = false)}
-    onConfirm={confirmEnable}
-  />
-{/if}
+<AiClassificationConfirmDialog
+  action={confirming ? "enable" : null}
+  onCancel={() => (confirming = false)}
+  onConfirm={confirmEnable}
+/>

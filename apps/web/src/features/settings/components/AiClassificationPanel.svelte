@@ -174,11 +174,9 @@
   </CardContent>
 </Card>
 
-{#if confirming}
-  <AiClassificationConfirmDialog
-    action={confirming}
-    classifiedCount={data?.classifiedCount ?? 0}
-    onCancel={() => (confirming = null)}
-    onConfirm={confirm}
-  />
-{/if}
+<AiClassificationConfirmDialog
+  action={confirming}
+  classifiedCount={data?.classifiedCount ?? 0}
+  onCancel={() => (confirming = null)}
+  onConfirm={confirm}
+/>
