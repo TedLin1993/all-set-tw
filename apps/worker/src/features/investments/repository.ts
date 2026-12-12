@@ -5,7 +5,7 @@ import {
   isLatestInvestmentPosition,
   isNotSupersededInvestmentTransaction,
 } from "../../db";
-import { and, asc, desc, sql } from "drizzle-orm";
+import { and, asc, desc, or, sql } from "drizzle-orm";
 import type { MonthDateRange } from "../../platform/month-range";
 
 const investmentTransactionColumns = {
@@ -121,6 +121,11 @@ export async function listInvestmentTransactions(
     .all();
 }
 
+// 集保歷史成交可能以四位民國年儲存，兩種日期都使用 effective_date 索引。
+function rocDate(day: string) {
+  return String(Number(day.slice(0, 4)) - 1911).padStart(4, "0") + day.slice(4);
+}
+
 export async function listInvestmentTransactionsInRange(
   db: D1Database,
   range: MonthDateRange,
@@ -134,9 +139,9 @@ export async function listInvestmentTransactionsInRange(
         isNotSupersededInvestmentTransaction(),
         days
           ? sql`substr(${investmentTransactions.effectiveDate}, 1, 10) IN (SELECT value FROM json_each(${JSON.stringify(days)}))`
-          : and(
-              sql`${investmentTransactions.effectiveDate} >= ${range.from}`,
-              sql`${investmentTransactions.effectiveDate} < ${range.to}`,
+          : or(
+              sql`${investmentTransactions.effectiveDate} >= ${range.from} AND ${investmentTransactions.effectiveDate} < ${range.to}`,
+              sql`${investmentTransactions.effectiveDate} >= ${rocDate(range.from)} AND ${investmentTransactions.effectiveDate} < ${rocDate(range.to)}`,
             ),
       ),
     )

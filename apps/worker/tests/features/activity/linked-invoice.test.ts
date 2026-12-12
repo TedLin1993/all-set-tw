@@ -153,7 +153,33 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     );
   });
 
+  it("空日期不會遮蔽較早的有效發票月份", async () => {
+    await db
+      .prepare(
+        `INSERT INTO invoices (id, connector_id, source_id, invoice_date, seller_name, amount, created_at, updated_at)
+      VALUES ('blank', 'einvoice', 'blank', '', '測試', 1, '2025-01-01', '2025-01-01'),
+             ('early', 'einvoice', 'early', '2025-01-01', '測試', 1, '2025-01-01', '2025-01-01')`,
+      )
+      .run();
+    try {
+      const bounds = await activityRoutes.request(
+        "/activity/bounds",
+        undefined,
+        { DB: db },
+      );
+      expect(await bounds.json()).toEqual({ earliestMonth: "2025-01" });
+    } finally {
+      await db
+        .prepare("DELETE FROM invoices WHERE id IN ('blank', 'early')")
+        .run();
+    }
+  });
+
   it("月收支只在扣款月份計入一次", async () => {
+    const bounds = await activityRoutes.request("/activity/bounds", undefined, {
+      DB: db,
+    });
+    expect(await bounds.json()).toEqual({ earliestMonth: "2026-10" });
     expect((await getMonthlyCashFlow(db, "2026-08")).expense).toBe(0);
     expect((await getMonthlyCashFlow(db, "2026-10")).expense).toBe(980);
   });

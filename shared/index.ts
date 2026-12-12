@@ -3,6 +3,7 @@ export * from "./bank-notices";
 export * from "./exchange-rates";
 export * from "./investments";
 export * from "./api/errors";
+export * from "./api/activity";
 export * from "./api/bank";
 export * from "./api/classification";
 export * from "./api/connectors";

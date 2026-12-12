@@ -22,11 +22,11 @@ const billAccount = alias(bankAccounts, "a");
 const paymentOverride = alias(bankAccountPaymentAccounts, "payment_override");
 
 // Must match idx_bank_transactions_transaction_day so range scans stay indexed.
-const bankTransactionDay = sql`CASE WHEN length(txn.authorized_at) > 10
+export const bankTransactionDay = sql`CASE WHEN length(txn.authorized_at) > 10
   THEN COALESCE(date(txn.authorized_at, '+8 hours'), substr(txn.authorized_at, 1, 10))
   ELSE substr(COALESCE(txn.authorized_at, txn.posted_date), 1, 10) END`;
 
-const visibleBankTransactionFilter = and(
+export const visibleBankTransactionFilter = and(
   isNull(account.canonicalAccountId),
   sql`(${txn.status} <> 'pending' OR ${txn.matchedTransactionId} IS NULL)`,
 );

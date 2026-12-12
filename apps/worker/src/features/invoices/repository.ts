@@ -4,7 +4,7 @@ import { and, asc, desc, eq, sql } from "drizzle-orm";
 import type { MonthDateRange } from "../../platform/month-range";
 
 // Taipei calendar day for precise timestamps; date-only TEXT stays unchanged.
-const invoiceDay = sql`CASE WHEN length(${invoices.invoiceDate}) > 10
+export const invoiceDay = sql`CASE WHEN length(${invoices.invoiceDate}) > 10
   THEN COALESCE(date(${invoices.invoiceDate}, '+8 hours'), substr(${invoices.invoiceDate}, 1, 10))
   ELSE ${invoices.invoiceDate} END`;
 

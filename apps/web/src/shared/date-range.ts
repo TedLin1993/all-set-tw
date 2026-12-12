@@ -7,11 +7,14 @@ export function recentMonthRange(count: number, now = new Date()): MonthRange {
   return monthRangeEndingAt(monthKey(now), count);
 }
 
-export function monthRangeEndingAt(month: string, count: number): MonthRange {
+export function shiftMonth(month: string, offset: number) {
   const [year, monthNumber] = month.split("-").map(Number);
-  const start = new Date(year, monthNumber - count, 1);
+  return monthKey(new Date(year, monthNumber - 1 + offset, 1));
+}
+
+export function monthRangeEndingAt(month: string, count: number): MonthRange {
   return {
-    from: monthKey(start),
+    from: shiftMonth(month, 1 - count),
     to: month,
   };
 }

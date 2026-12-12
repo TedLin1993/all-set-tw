@@ -33,9 +33,11 @@
   import TabsList from "@/shared/ui/TabsList.svelte";
   import TabsTrigger from "@/shared/ui/TabsTrigger.svelte";
   import {
+    activityBoundsQuery,
     activitySearchQuery,
     type ActivitySearchPage,
   } from "@/data/activity/queries";
+  import ActivityMonthPicker from "./components/ActivityMonthPicker.svelte";
   import ActivitySearchFilters from "./components/ActivitySearchFilters.svelte";
   import SearchHighlight from "./components/SearchHighlight.svelte";
   import CategoryBadge from "./components/CategoryBadge.svelte";
@@ -44,6 +46,7 @@
   import ActivityNoteEditor from "./components/ActivityNoteEditor.svelte";
   import CalculationUpdateDialog from "./components/CalculationUpdateDialog.svelte";
   import CategoryUpdateDialog from "./components/CategoryUpdateDialog.svelte";
+  import CashFlowTrend from "./components/CashFlowTrend.svelte";
   import CategoryDetailSheet from "./components/CategoryDetailSheet.svelte";
   import type { ApiClient } from "@/shared/api/client";
   import { queryKeys } from "@/shared/api/query-keys";
@@ -106,13 +109,16 @@
   import { createCategorySheet } from "./model/category-sheet.svelte";
   import {
     flowAmountSign,
-    formatCompactTwd,
     formatCurrency,
     formatDate,
     formatNumber,
     rateMap,
   } from "@/shared/format/financial";
-  import { recentMonthRange, recentMonthKeys } from "@/shared/date-range";
+  import {
+    monthRangeEndingAt,
+    recentMonthKeys,
+    shiftMonth,
+  } from "@/shared/date-range";
   let { api }: { api: ApiClient } = $props();
   const isDesktop = new MediaQuery("(min-width: 768px)");
   const initialSelectedMonth = currentActivityMonthKey();
@@ -121,13 +127,29 @@
     `${initialSelectedMonth}-15T12:00:00+08:00`,
   );
   let selectedMonth = $state(initialSelectedMonth);
-  const activityRange = recentMonthRange(6, activityMonthAnchor);
-  const bank = createQuery(() => bankRangeQuery(() => api, activityRange));
+  let activityView = $state<"list" | "analysis">("list");
+  const bounds = createQuery(() => activityBoundsQuery(() => api));
+  const recentRange = monthRangeEndingAt(initialSelectedMonth, 6);
+  const firstYear = $derived(
+    Math.min(
+      Number((bounds.data?.earliestMonth ?? recentRange.from).slice(0, 4)),
+      Number(initialSelectedMonth.slice(0, 4)),
+    ),
+  );
+  let trendEnd = $state(initialSelectedMonth);
+  const activityRange = $derived(monthRangeEndingAt(trendEnd, 6));
+  // 手動配對允許發票日前 14 天至後 45 天的交易，跨月時保留兩端候選，不納入所選月份的統計。
+  const matchingEnd = $derived(shiftMonth(activityRange.to, 2));
+  const matchingRange = $derived({
+    from: shiftMonth(activityRange.from, -1),
+    to: matchingEnd < initialSelectedMonth ? matchingEnd : initialSelectedMonth,
+  });
+  const bank = createQuery(() => bankRangeQuery(() => api, matchingRange));
   const invoices = createQuery(() =>
-    invoicesRangeQuery(() => api, activityRange),
+    invoicesRangeQuery(() => api, matchingRange),
   );
   const invoiceMappings = createQuery(() =>
-    invoiceTransactionMappingsQuery(() => api, activityRange),
+    invoiceTransactionMappingsQuery(() => api, matchingRange),
   );
   const invoiceRules = createQuery(() => invoiceMatchingRulesQuery(() => api));
   const trades = createQuery(() =>
@@ -142,7 +164,9 @@
   let excludedOnly = $state(false);
   let source = $state<ActivitySourceFilter>("all");
   let search = $state("");
-  let monthlySearch = $state("");
+  let analysisFlow = $state<"expense" | "income">("expense");
+  const analysisFlows = ["expense", "income"] as const;
+  let monthlySummary = $state<HTMLElement>();
   let submittedSearch = $state("");
   let searchTime = $state("all");
   let searchFrom = $state("");
@@ -150,6 +174,13 @@
   let searchCategory = $state("");
   const searching = $derived(Boolean(submittedSearch));
   const searchDates = $derived.by(() => {
+    if (searchTime === "month") {
+      const [year, month] = selectedMonth.split("-").map(Number);
+      return {
+        from: `${selectedMonth}-01`,
+        to: `${selectedMonth}-${new Date(year, month, 0).getDate()}`,
+      };
+    }
     if (searchTime === "custom") return { from: searchFrom, to: searchTo };
     if (searchTime === "year")
       return {
@@ -230,6 +261,8 @@
       : trades.data,
   );
   let savedMonthly: {
+    selectedMonth: string;
+    trendEnd: string;
     flow: ActivityFlowFilter;
     source: ActivitySourceFilter;
     category: ActivityCategoryFilter | null;
@@ -239,6 +272,8 @@
   } | null = null;
   function saveMonthly() {
     savedMonthly = {
+      selectedMonth,
+      trendEnd,
       flow,
       source,
       category: selectedCategory,
@@ -263,6 +298,8 @@
     if (savedMonthly) {
       const saved = savedMonthly;
       savedMonthly = null;
+      selectedMonth = saved.selectedMonth;
+      trendEnd = saved.trendEnd;
       flow = saved.flow;
       source = saved.source;
       selectedCategory = saved.category;
@@ -387,6 +424,8 @@
             source,
             category: searchCategory,
             time: searchTime,
+            month: selectedMonth,
+            trendEnd,
             from: searchFrom,
             to: searchTo,
           },
@@ -404,6 +443,11 @@
         flow = state.activitySearch.flow ?? "all";
         source = state.activitySearch.source ?? "all";
         searchCategory = state.activitySearch.category ?? "";
+        selectedMonth = state.activitySearch.month ?? selectedMonth;
+        trendEnd =
+          state.activitySearch.trendEnd ??
+          state.activitySearch.month ??
+          trendEnd;
         searchTime = state.activitySearch.time ?? "all";
         searchFrom = state.activitySearch.from ?? "";
         searchTo = state.activitySearch.to ?? "";
@@ -500,7 +544,18 @@
           ],
     ),
   );
-  const activitySummaryIncomplete = $derived(activityDataStatus.hasFailure);
+  const monthlyLoading = $derived(
+    !searching &&
+      (bank.isPending ||
+        invoices.isPending ||
+        invoiceMappings.isPending ||
+        invoiceRules.isPending ||
+        linkedTransactions.isLoading ||
+        trades.isPending),
+  );
+  const activitySummaryIncomplete = $derived(
+    monthlyLoading || activityDataStatus.hasFailure,
+  );
   const activityRetryPending = $derived(
     searchResults.isFetching ||
       bank.isFetching ||
@@ -532,7 +587,7 @@
       (bankData?.transactions ?? []).map(withAccountType),
     ),
   );
-  // 補讀的區間外交易只供配對：活動屬於區間前的日期，不在此呈現也不計入。
+  // 補讀的區間外交易只供配對，不在此呈現也不計入。
   const linkedOnlyTransactions = $derived(
     searching ? [] : (linkedTransactions.data ?? []).map(withAccountType),
   );
@@ -577,8 +632,9 @@
   const detailInvoice = createQuery(() =>
     invoiceDetailQuery(() => api, detailInvoiceId),
   );
-  const cashFlowMonths = recentMonthKeys(6, activityMonthAnchor);
-  const months = [...cashFlowMonths].reverse();
+  const cashFlowMonths = $derived(
+    recentMonthKeys(6, new Date(`${trendEnd}-15T12:00:00+08:00`)),
+  );
   const monthlyCalculatedItems = $derived(
     rawItems.filter(
       (item) =>
@@ -588,19 +644,21 @@
           item.source === "invoice"),
     ),
   );
-  const missingMonthlyRates = $derived([
-    ...new Set(
-      monthlyCalculatedItems
-        .filter(
-          (item) =>
-            !item.excludedFromCalculation &&
-            item.amount != null &&
-            ["bank", "card", "invoice"].includes(item.source) &&
-            activityAmountTwd(item, rateValues) == null,
-        )
-        .map((item) => item.currency),
-    ),
-  ]);
+  function missingRates(items: ActivityItem[]) {
+    return [
+      ...new Set(
+        items
+          .filter(
+            (item) =>
+              !item.excludedFromCalculation &&
+              item.amount != null &&
+              activityAmountTwd(item, rateValues) == null,
+          )
+          .map((item) => item.currency),
+      ),
+    ];
+  }
+  const missingMonthlyRates = $derived(missingRates(monthlyCalculatedItems));
   const excludedMonthlyCount = $derived(
     monthlyCalculatedItems.filter((item) => item.excludedFromCalculation)
       .length,
@@ -617,8 +675,11 @@
   const expenseTotal = $derived(
     activityFlowTotalTwd(monthlyCalculatedItems, "expense", rateValues),
   );
-  const currentMonth = currentActivityMonthKey();
-  const selectedMonthLabel = $derived(`${Number(selectedMonth.slice(5))} 月`);
+  const selectedMonthLabel = $derived(
+    selectedMonth.startsWith(initialSelectedMonth.slice(0, 4))
+      ? `${Number(selectedMonth.slice(5))} 月`
+      : `${selectedMonth.slice(0, 4)} 年 ${Number(selectedMonth.slice(5))} 月`,
+  );
   const cashFlow = $derived(
     cashFlowMonths.map((month) => {
       const items = rawItems.filter(
@@ -630,13 +691,11 @@
       );
       return {
         month,
+        missingRates: missingRates(items),
         income: activityFlowTotalTwd(items, "income", rateValues),
         expense: activityFlowTotalTwd(items, "expense", rateValues),
       };
     }),
-  );
-  const maxCashFlow = $derived(
-    Math.max(...cashFlow.flatMap((point) => [point.income, point.expense]), 1),
   );
   const filtered = $derived(
     filterActivities(rawItems, {
@@ -646,7 +705,7 @@
       categoryId: searching ? searchCategory : undefined,
       flow,
       source,
-      search: searching ? submittedSearch : monthlySearch,
+      search: submittedSearch,
       category: selectedCategory,
       excludedOnly,
     }),
@@ -907,6 +966,7 @@
       };
   }
   function chooseCategory(flow: "income" | "expense", category: string) {
+    switchActivityView("list");
     if (
       selectedCategory?.flow === flow &&
       selectedCategory.category === category
@@ -925,7 +985,13 @@
     excludedOnly = false;
     if (clearCategory) selectedCategory = null;
   }
+  function switchActivityView(view: "list" | "analysis") {
+    activityView = view;
+    // 由長列表中段切換時，讓新頁籤從摘要下方開始閱讀。
+    monthlySummary?.scrollIntoView({ block: "nearest" });
+  }
   function showExcludedActivities() {
+    activityView = "list";
     chooseFlow("all");
     excludedOnly = true;
     void tick().then(() =>
@@ -934,11 +1000,26 @@
   }
   function chooseChartFlow(nextFlow: Exclude<ActivityFlowFilter, "all">) {
     chooseFlow(flow === nextFlow && !selectedCategory ? "all" : nextFlow);
+    switchActivityView("list");
   }
   function chooseMonth(month: string) {
+    if (month === initialSelectedMonth) {
+      trendEnd = month;
+    } else if (month < activityRange.from || month > trendEnd) {
+      if (month === shiftMonth(activityRange.from, -1)) {
+        trendEnd = shiftMonth(trendEnd, -1);
+      } else if (month === shiftMonth(trendEnd, 1)) {
+        trendEnd = month;
+      } else {
+        // 跳到較遠的月份時盡量放在第三格，兩端以可選月份為界。
+        const centered = shiftMonth(month, 3);
+        const earliestEnd = `${firstYear}-06`;
+        const end = centered < earliestEnd ? earliestEnd : centered;
+        trendEnd = end > initialSelectedMonth ? initialSelectedMonth : end;
+      }
+    }
     selectedMonth = month;
-    selectedCategory = null;
-    excludedOnly = false;
+    chooseFlow("all");
   }
   function retryActivityData() {
     if (searching && searchResults.isError) void searchResults.refetch();
@@ -1158,297 +1239,233 @@
   </div>
 {/snippet}
 
-{#if !searching && (bank.isPending || invoices.isPending || invoiceMappings.isPending || invoiceRules.isPending || linkedTransactions.isLoading || trades.isPending)}
-  <EmptyState title="載入活動中" body="正在整理銀行、投資與發票資料。" />
-{:else}
-  <div class="grid min-w-0 max-w-full gap-6 overflow-x-clip pt-3 md:pt-2">
-    <form
-      data-block-auto-reload={search.trim().length > 0 ||
-      monthlySearch.trim().length > 0
-        ? ""
-        : undefined}
-      class="flex min-w-0 gap-2"
-      role="search"
-      onsubmit={(event) => {
-        event.preventDefault();
-        submitSearch();
-      }}
-    >
-      <div class="relative min-w-0 flex-1">
-        <Search
-          class="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-subtle"
-        />
-        <Input
-          type="search"
-          aria-label="搜尋所有活動"
-          placeholder="搜尋所有活動"
-          class="h-12 pl-10 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
-          value={search}
-          oninput={changeSearch}
-          oncompositionend={changeSearch}
-          maxlength={200}
-        />
-        {#if search}<button
-            type="button"
-            aria-label="清空搜尋，返回月報"
-            class="absolute right-0 top-0 flex size-12 items-center justify-center text-subtle"
-            onclick={clearSearch}><X class="size-5" /></button
-          >{/if}
-      </div>
-      <Button type="submit" class="h-12">搜尋</Button>
-    </form>
-    {#if searching}
-      <section class="grid min-w-0 gap-3" aria-label="全歷史搜尋">
-        <h2 class="break-words text-xl font-semibold">
-          搜尋「{submittedSearch}」
-        </h2>
-        <p class="text-caption text-subtle">所有已同步紀錄 · 日期由新到舊</p>
-        <ActivitySearchFilters
-          bind:time={searchTime}
-          bind:from={searchFrom}
-          bind:to={searchTo}
-          bind:source
-          bind:flow
-          bind:category={searchCategory}
-          categories={categoryOptions}
-        />
-        {#if invalidSearchDates}<p role="alert" class="text-sm text-coral">
-            開始日期不得晚於結束日期。
-          </p>{/if}
-        {#if fillingSearchBatch}<p role="status" class="text-sm text-subtle">
-            搜尋活動中…
-          </p>{/if}
-      </section>
-    {/if}
-    {#if missingMonthlyRates.length > 0}
-      <p role="status" class="text-sm text-coral">
-        缺少 {missingMonthlyRates.join("、")} 匯率，月份總額與分類圖表尚未包含這些外幣交易。
-        <button type="button" class="underline" onclick={() => rates.refetch()}
-          >重試匯率</button
-        >
-      </p>
-    {/if}
-    {#if activityDataStatus.hasFailure}
-      <div
-        class="flex flex-col gap-3 rounded-xl border border-coral/25 bg-coral/5 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
-        role="alert"
+{#snippet sources()}
+  <TabsList
+    aria-label="活動來源"
+    class={`grid h-auto w-full md:w-[22rem] ${hasManualItems ? "grid-cols-5" : "grid-cols-4"}`}
+    >{#each [{ key: "all", label: "全部" }, { key: "bank", label: "銀行" }, { key: "card", label: "信用卡" }, { key: "invoice", label: "發票" }, ...(hasManualItems ? [{ key: "manual", label: "手動" }] : [])] as filter (filter.key)}<TabsTrigger
+        class="min-h-9 min-w-0 px-1 text-caption md:text-sm"
+        active={source === filter.key}
+        onclick={() => {
+          source = filter.key as ActivitySourceFilter;
+          switchActivityView("list");
+        }}>{filter.label}</TabsTrigger
+      >{/each}</TabsList
+  >
+{/snippet}
+
+<div class="grid min-w-0 max-w-full grid-cols-1 gap-3 pt-3 md:gap-5 md:pt-2">
+  <form
+    data-block-auto-reload={search.trim() ? "" : undefined}
+    class="flex min-w-0 gap-2"
+    role="search"
+    onsubmit={(event) => {
+      event.preventDefault();
+      submitSearch();
+    }}
+  >
+    <div class="relative min-w-0 flex-1">
+      <Search
+        class="pointer-events-none absolute left-3 top-1/2 z-10 size-4 -translate-y-1/2 text-subtle"
+      />
+      <Input
+        type="search"
+        aria-label="搜尋所有活動"
+        placeholder="搜尋交易、商家或發票品項"
+        class="h-12 pl-10 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
+        value={search}
+        oninput={changeSearch}
+        oncompositionend={changeSearch}
+        maxlength={200}
+      />
+      {#if search}<button
+          type="button"
+          aria-label="清空搜尋，返回月報"
+          class="absolute right-0 top-0 flex size-12 items-center justify-center text-subtle"
+          onclick={clearSearch}><X class="size-5" /></button
+        >{/if}
+    </div>
+    <Button type="submit" class="h-12">搜尋</Button>
+  </form>
+  {#if searching}
+    <section class="grid min-w-0 gap-3" aria-label="活動搜尋">
+      <h2 class="break-words text-xl font-semibold">
+        搜尋「{submittedSearch}」
+      </h2>
+      <ActivitySearchFilters
+        month={selectedMonth}
+        bind:time={searchTime}
+        bind:from={searchFrom}
+        bind:to={searchTo}
+        bind:source
+        bind:flow
+        bind:category={searchCategory}
+        categories={categoryOptions}
+      />
+      {#if invalidSearchDates}<p role="alert" class="text-sm text-coral">
+          開始日期不得晚於結束日期。
+        </p>{/if}
+      {#if fillingSearchBatch}<p role="status" class="text-sm text-subtle">
+          搜尋活動中…
+        </p>{/if}
+    </section>
+  {/if}
+  {#if !searching && !monthlyLoading && missingMonthlyRates.length > 0}
+    <p role="status" class="text-sm text-coral">
+      缺少 {missingMonthlyRates.join("、")} 匯率，月份總額與分類圖表尚未包含這些外幣交易。
+      <button type="button" class="underline" onclick={() => rates.refetch()}
+        >重試匯率</button
       >
-        <div class="min-w-0">
-          <p class="font-semibold text-coral">部分資料載入失敗</p>
-          <p class="mt-1 text-caption text-subtle">
-            {activityDataStatus.failedLabels.join(
-              "、",
-            )}目前無法取得；以下仍顯示已成功載入的資料。
-          </p>
-        </div>
-        <Button
-          class="h-11 shrink-0"
-          variant="outline"
-          disabled={activityRetryPending}
-          onclick={retryActivityData}
-          >{activityRetryPending ? "重試中…" : "重試活動資料"}</Button
-        >
+    </p>
+  {/if}
+  {#if !searching && bounds.isError}
+    <p role="status" class="text-sm text-coral">
+      無法取得最早活動月份。<button
+        class="underline"
+        onclick={() => bounds.refetch()}>重試</button
+      >
+    </p>
+  {/if}
+  {#if activityDataStatus.hasFailure}
+    <div
+      class="flex flex-col gap-3 rounded-xl border border-coral/25 bg-coral/5 px-4 py-3 text-sm text-ink sm:flex-row sm:items-center sm:justify-between"
+      role="alert"
+    >
+      <div class="min-w-0">
+        <p class="font-semibold text-coral">部分資料載入失敗</p>
+        <p class="mt-1 text-caption text-subtle">
+          {activityDataStatus.failedLabels.join(
+            "、",
+          )}目前無法取得；以下仍顯示已成功載入的資料。
+        </p>
       </div>
-    {/if}
-    {#if !searching}
-      <section class="min-w-0" aria-label={`${selectedMonthLabel}收支`}>
-        <div
-          class="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between"
-        >
-          <div class="min-w-0">
-            <h2 class="text-base font-semibold">{selectedMonthLabel}收支</h2>
-            <p class="mt-1 text-caption leading-6 text-ink/70">
-              {activitySummaryIncomplete
-                ? "資料尚未完整載入"
-                : "銀行與信用卡活動，含未配對發票，不計入已排除活動"}
-            </p>
-          </div>
-          <Select
-            aria-label="選擇活動月份"
-            class="h-11 w-full min-w-0 font-semibold sm:w-auto sm:shrink-0"
-            value={selectedMonth}
-            onchange={(event: Event) =>
-              chooseMonth((event.currentTarget as HTMLSelectElement).value)}
-            >{#each months as month (month)}<option value={month}
-                >{month.slice(0, 4)} 年 {Number(month.slice(5))} 月</option
-              >{/each}</Select
-          >
-        </div>
-        <div class="mt-5 grid grid-cols-2 gap-5 md:grid-cols-3 md:gap-6">
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-ink">收入</p>
-            <p
-              class="mt-2 whitespace-nowrap text-lg font-semibold tracking-tight text-moss tabular-nums md:text-2xl"
-            >
-              {activitySummaryIncomplete
-                ? "—"
-                : `${flowAmountSign("income", incomeTotal)}${formatCurrency(Math.abs(incomeTotal))}`}
-            </p>
-          </div>
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-ink">支出</p>
-            <p
-              class="mt-2 whitespace-nowrap text-lg font-semibold tracking-tight text-coral tabular-nums md:text-2xl"
-            >
-              {activitySummaryIncomplete
-                ? "—"
-                : `${flowAmountSign("expense", expenseTotal)}${formatCurrency(Math.abs(expenseTotal))}`}
-            </p>
-          </div>
-          <div class="col-span-2 min-w-0 md:col-span-1">
-            <p class="text-sm font-medium text-ink">淨流入</p>
-            <p
-              class={`mt-2 whitespace-nowrap text-lg font-semibold tracking-tight tabular-nums md:text-2xl ${incomeTotal >= expenseTotal ? "text-moss" : "text-coral"}`}
-            >
-              {activitySummaryIncomplete
-                ? "—"
-                : formatCurrency(incomeTotal - expenseTotal)}
-            </p>
-          </div>
-        </div>
-        {#if !activitySummaryIncomplete && excludedMonthlyCount > 0}<div
-            class="mt-4 flex min-w-0 items-center justify-between gap-3 border-t border-ink/8 pt-3"
-          >
-            <p class="min-w-0 text-caption text-subtle">
-              另有 {excludedMonthlyCount} 筆不計入收支（如互轉、繳卡費、證券交割）
-            </p>
-            <button
-              class="min-h-8 shrink-0 px-2 text-caption font-semibold text-steel"
-              aria-pressed={excludedOnly}
-              onclick={showExcludedActivities}>查看</button
-            >
-          </div>{/if}
-      </section>
-
-      <section class="min-w-0 border-t border-ink/10 pt-5">
-        <div class="min-w-0">
-          <h2 class="text-base font-semibold">每月分類比例</h2>
+      <Button
+        class="h-11 shrink-0"
+        variant="outline"
+        disabled={activityRetryPending}
+        onclick={retryActivityData}
+        >{activityRetryPending ? "重試中…" : "重試活動資料"}</Button
+      >
+    </div>
+  {/if}
+  {#if !searching}
+    <section
+      bind:this={monthlySummary}
+      class="min-w-0 scroll-mt-[calc(4.5rem+1px+env(safe-area-inset-top))] md:scroll-mt-28 xl:scroll-mt-4"
+      aria-label={`${selectedMonthLabel}收支`}
+    >
+      <div class="flex items-center justify-center gap-1 md:justify-between">
+        <div class="hidden md:block">
+          <h2 class="font-semibold">每月收支</h2>
           <p class="mt-1 text-caption text-subtle">
-            未配對發票列為支出，已配對發票不重複計算
+            銀行與信用卡活動，含未配對發票，不計入已排除活動
           </p>
         </div>
-        <div class="mt-5 grid min-w-0 gap-8 lg:grid-cols-2 lg:gap-10">
-          <ActivityCategoryChart
-            flow="income"
-            slices={incomeSlices}
-            total={incomeTotal}
-            selectedCategory={selectedCategory?.flow === "income"
-              ? selectedCategory.category
-              : undefined}
-            flowSelected={flow === "income" && !selectedCategory}
-            dataIncomplete={activitySummaryIncomplete}
-            onSelect={(category) =>
-              categorySheet.handleCategorySelect("income", category)}
-            onSelectFlow={() => chooseChartFlow("income")}
-          />
-          <ActivityCategoryChart
-            flow="expense"
-            slices={expenseSlices}
-            total={expenseTotal}
-            selectedCategory={selectedCategory?.flow === "expense"
-              ? selectedCategory.category
-              : undefined}
-            flowSelected={flow === "expense" && !selectedCategory}
-            dataIncomplete={activitySummaryIncomplete}
-            onSelect={(category) =>
-              categorySheet.handleCategorySelect("expense", category)}
-            onSelectFlow={() => chooseChartFlow("expense")}
-          />
+        <ActivityMonthPicker
+          {firstYear}
+          currentMonth={initialSelectedMonth}
+          {selectedMonth}
+          desktop={isDesktop.current}
+          onSelect={chooseMonth}
+        />
+      </div>
+      {#if activityDataStatus.hasFailure}<p class="text-caption text-coral">
+          資料尚未完整載入
+        </p>{/if}
+      <div class="mt-3 flex flex-wrap gap-x-3 gap-y-2 md:mt-5 md:gap-6">
+        <div class="flex-auto md:flex-1">
+          <p class="text-sm font-medium text-ink">收入</p>
+          <p
+            class="mt-1 whitespace-nowrap text-sm font-semibold sm:text-lg tracking-tight text-moss tabular-nums md:text-2xl"
+          >
+            {activitySummaryIncomplete
+              ? "—"
+              : `${flowAmountSign("income", incomeTotal)}${formatCurrency(Math.abs(incomeTotal))}`}
+          </p>
         </div>
-      </section>
+        <div class="flex-auto md:flex-1">
+          <p class="text-sm font-medium text-ink">支出</p>
+          <p
+            class="mt-1 whitespace-nowrap text-sm font-semibold sm:text-lg tracking-tight text-coral tabular-nums md:text-2xl"
+          >
+            {activitySummaryIncomplete
+              ? "—"
+              : `${flowAmountSign("expense", expenseTotal)}${formatCurrency(Math.abs(expenseTotal))}`}
+          </p>
+        </div>
+        <div class="flex-auto md:flex-1">
+          <p class="text-sm font-medium text-ink">淨流入</p>
+          <p
+            class={`mt-1 whitespace-nowrap text-sm font-semibold sm:text-lg tracking-tight tabular-nums md:text-2xl ${incomeTotal >= expenseTotal ? "text-moss" : "text-coral"}`}
+          >
+            {activitySummaryIncomplete
+              ? "—"
+              : formatCurrency(incomeTotal - expenseTotal)}
+          </p>
+        </div>
+      </div>
+      {#if !activitySummaryIncomplete && excludedMonthlyCount > 0}<div
+          class="mt-4 flex min-w-0 items-center justify-between gap-3 border-t border-ink/8 pt-3"
+        >
+          <p class="min-w-0 text-caption text-subtle">
+            另有 {excludedMonthlyCount} 筆不計入收支<span
+              class="hidden md:inline">（如互轉、繳卡費、證券交割）</span
+            >
+          </p>
+          <button
+            class="min-h-8 shrink-0 px-2 text-caption font-semibold text-steel"
+            aria-pressed={excludedOnly}
+            onclick={showExcludedActivities}>查看</button
+          >
+        </div>{/if}
+    </section>
 
-      <section class="hidden min-w-0 border-t border-ink/10 pt-5 md:block">
-        <div class="flex items-center justify-between gap-3">
-          <h2 class="text-base font-semibold">現金流趨勢</h2>
-          <span class="text-caption text-subtle">6 個月　收入／支出</span>
-        </div>
-        <div class="pt-5">
-          {#if activitySummaryIncomplete}
-            <div
-              class="rounded-xl border border-amber-200/80 bg-amber-50 p-6 text-center text-sm text-amber-900"
-            >
-              活動資料尚未完整載入，現金流趨勢暫不計算。
-            </div>
-          {:else}
-            <div class="grid grid-cols-6 gap-3">
-              {#each cashFlow as point (point.month)}
-                <button
-                  aria-pressed={selectedMonth === point.month}
-                  class={`grid min-w-0 justify-items-center px-1 pb-2 pt-3 text-center transition ${selectedMonth === point.month ? "bg-ink/4 shadow-[inset_0_-2px_0_var(--color-steel)]" : "hover:bg-ink/3"}`}
-                  onclick={() => chooseMonth(point.month)}
-                >
-                  <div class="flex h-28 w-full items-end justify-center gap-2">
-                    <span
-                      class="w-1/3 rounded-t-sm bg-emerald-700"
-                      style={`height:${Math.max(8, (point.income / maxCashFlow) * 100)}%`}
-                    ></span><span
-                      class="w-1/3 rounded-t-sm bg-coral"
-                      style={`height:${point.expense < 0 ? 0 : Math.max(8, (point.expense / maxCashFlow) * 100)}%`}
-                    ></span>
-                  </div>
-                  <span class="mt-2 w-full text-caption font-semibold"
-                    >{Number(point.month.slice(5))} 月</span
-                  ><span
-                    class="mt-1 w-full truncate text-caption font-medium tabular-nums text-moss"
-                    >{flowAmountSign("income", point.income)}{formatCompactTwd(
-                      Math.abs(point.income),
-                    )}</span
-                  ><span
-                    class="w-full truncate text-caption font-medium tabular-nums text-coral"
-                    >{flowAmountSign(
-                      "expense",
-                      point.expense,
-                    )}{formatCompactTwd(Math.abs(point.expense))}</span
-                  >
-                </button>
-              {/each}
-            </div>
-            <div
-              class="mt-3 flex items-center justify-between text-caption text-subtle"
-            >
-              <span
-                ><span class="text-emerald-700">■</span> 收入　<span
-                  class="text-coral">■</span
-                > 支出</span
-              ><button
-                class="font-semibold text-steel"
-                onclick={() => chooseMonth(currentMonth)}>回到本月</button
-              >
-            </div>
-          {/if}
-        </div>
-      </section>
-    {/if}
+    <div
+      class="sticky top-[calc(4.5rem+1px+env(safe-area-inset-top))] z-15 grid gap-2 bg-paper md:top-[calc(5.75rem+1px+env(safe-area-inset-top))] md:flex md:items-center md:justify-between md:border-b md:border-ink/10 md:py-2 xl:top-0"
+    >
+      <TabsList
+        aria-label="活動檢視"
+        class="grid h-11 w-full grid-cols-2 rounded-none border-b border-ink/10 bg-paper p-0 md:w-52 md:border-0"
+      >
+        <TabsTrigger
+          active={activityView === "list"}
+          class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
+          onclick={() => switchActivityView("list")}>明細</TabsTrigger
+        >
+        <TabsTrigger
+          active={activityView === "analysis"}
+          class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
+          onclick={() => switchActivityView("analysis")}>分析</TabsTrigger
+        >
+      </TabsList>
+      {#if activityView === "list"}{@render sources()}{/if}
+    </div>
+  {/if}
+  {#if monthlyLoading}
+    <EmptyState title="載入活動中" body="正在整理銀行、投資與發票資料。" />
+  {:else}
     <section
-      class="min-w-0 max-w-full overflow-hidden border-t border-ink/10 pt-5"
+      class="min-w-0 max-w-full scroll-mt-[calc(11rem+env(safe-area-inset-top))] overflow-hidden xl:scroll-mt-16"
+      hidden={!searching && activityView === "analysis"}
       aria-label="活動列表"
       bind:this={activityListEl}
     >
-      <header class="grid min-w-0 gap-3 pb-4">
-        <div
-          class="flex min-w-0 flex-col gap-3 md:flex-row md:items-center md:justify-between"
-        >
-          <div class="min-w-0">
-            <h2 class="truncate text-base font-semibold">
-              {searching
-                ? `已載入 ${filtered.length} 筆`
-                : excludedOnly
-                  ? `${selectedMonthLabel} · 不計入`
-                  : selectedCategory
-                    ? `${selectedMonthLabel} · ${selectedCategory.flow === "income" ? "收入" : "支出"} · ${selectedCategory.category}`
-                    : flow === "income"
-                      ? `${selectedMonthLabel} · 收入`
-                      : flow === "expense"
-                        ? `${selectedMonthLabel} · 支出`
-                        : "所有活動"}
+      <header class="grid min-w-0 gap-3 pb-3 empty:pb-0 md:pb-4">
+        {#if searching}
+          <h2 class="text-base font-semibold">已載入 {filtered.length} 筆</h2>
+        {:else if excludedOnly}
+          <h2 class="font-semibold">{selectedMonthLabel} · 不計入</h2>
+        {:else if flow !== "all" && !selectedCategory}
+          <div class="flex items-center justify-between">
+            <h2 class="font-semibold">
+              {selectedMonthLabel} · {flow === "income" ? "收入" : "支出"}
             </h2>
-            <p class="text-caption text-subtle">
-              {searching
-                ? "符合目前搜尋條件的活動"
-                : "銀行與帳戶資訊直接顯示於每筆活動"}
-            </p>
+            <button
+              class="min-h-9 px-2 text-sm font-semibold text-steel"
+              onclick={clearCategoryFilter}>清除篩選</button
+            >
           </div>
-        </div>
+        {/if}
         {#if selectedCategory}<div
             class="flex items-center justify-between border-y border-ink/8 py-2 text-sm"
           >
@@ -1470,28 +1487,6 @@
               onclick={() => (excludedOnly = false)}>清除</button
             >
           </div>{/if}
-        {#if !searching}
-          <Input
-            type="search"
-            aria-label="搜尋該月活動"
-            placeholder="搜尋該月活動"
-            class="h-11"
-            bind:value={monthlySearch}
-          />
-          <div class="grid min-w-0 gap-1.5">
-            <span class="text-caption font-semibold text-subtle">來源</span>
-            <TabsList
-              aria-label="活動來源"
-              class={`grid h-auto w-full ${hasManualItems ? "grid-cols-5" : "grid-cols-4"}`}
-              >{#each [{ key: "all", label: "全部" }, { key: "bank", label: "銀行" }, { key: "card", label: "信用卡" }, { key: "invoice", label: "發票" }, ...(hasManualItems ? [{ key: "manual", label: "手動" }] : [])] as filter (filter.key)}<TabsTrigger
-                  class="min-h-9 min-w-0 px-1 text-caption md:text-sm"
-                  active={source === filter.key}
-                  onclick={() => (source = filter.key as ActivitySourceFilter)}
-                  >{filter.label}</TabsTrigger
-                >{/each}</TabsList
-            >
-          </div>
-        {/if}
         {#if calculationMutation.isError}<p
             class="text-sm font-medium text-coral"
           >
@@ -1761,6 +1756,53 @@
         {/if}
       </div>
     </section>
+    {#if !searching && activityView === "analysis"}
+      <aside aria-label="收支分析" class="isolate grid min-w-0 gap-5">
+        <CashFlowTrend
+          points={cashFlow}
+          {selectedMonth}
+          {firstYear}
+          currentMonth={initialSelectedMonth}
+          onSelect={chooseMonth}
+          dataIncomplete={activitySummaryIncomplete}
+        />
+        <TabsList
+          aria-label="分析類型"
+          class="grid h-11 w-full grid-cols-2 md:hidden"
+        >
+          <TabsTrigger
+            active={analysisFlow === "expense"}
+            onclick={() => (analysisFlow = "expense")}>支出分類</TabsTrigger
+          >
+          <TabsTrigger
+            active={analysisFlow === "income"}
+            onclick={() => (analysisFlow = "income")}>收入分類</TabsTrigger
+          >
+        </TabsList>
+        <div class="grid min-w-0 gap-6 md:grid-cols-2 md:gap-10">
+          {#each analysisFlows as kind (kind)}
+            {#if isDesktop.current || kind === analysisFlow}
+              <ActivityCategoryChart
+                flow={kind}
+                slices={kind === "expense" ? expenseSlices : incomeSlices}
+                total={kind === "expense" ? expenseTotal : incomeTotal}
+                selectedCategory={selectedCategory?.flow === kind
+                  ? selectedCategory.category
+                  : undefined}
+                flowSelected={flow === kind && !selectedCategory}
+                dataIncomplete={activitySummaryIncomplete}
+                onSelect={(category) =>
+                  categorySheet.handleCategorySelect(kind, category)}
+                onSelectFlow={() => chooseChartFlow(kind)}
+              />
+            {/if}
+          {/each}
+        </div>
+        <p class="text-caption text-subtle">
+          未配對發票列為支出，已配對發票不重複計算
+        </p>
+      </aside>
+    {/if}
     {#if searching && searchResults.hasNextPage && !invalidSearchDates}
       <div
         bind:this={searchSentinel}
@@ -1793,7 +1835,10 @@
         rates={rateValues}
         {sourceLabel}
         onClose={categorySheet.close}
-        onFilter={categorySheet.applyFilter}
+        onFilter={() => {
+          activityView = "list";
+          categorySheet.applyFilter();
+        }}
         onOpenDetail={openDetail}
       />
     {/if}
@@ -2476,5 +2521,5 @@
       >
         <Check class="size-5 shrink-0 text-lime-300" />{mappingNotice}
       </div>{/if}
-  </div>
-{/if}
+  {/if}
+</div>

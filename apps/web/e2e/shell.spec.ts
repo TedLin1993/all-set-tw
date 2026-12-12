@@ -18,6 +18,7 @@ test.beforeEach(async ({ page }) => {
     else if (path === "/api/investments") body = [];
     else if (path === "/api/investment-transactions") body = [];
     else if (path === "/api/invoices") body = [];
+    else if (path === "/api/activity/bounds") body = { earliestMonth: null };
     else if (path === "/api/activity/invoice-mappings") body = [];
     else if (path === "/api/activity/invoice-matching-rules") body = [];
     else if (path === "/api/manual-assets") body = [];
@@ -40,6 +41,116 @@ test.beforeEach(async ({ page }) => {
       body: JSON.stringify(body),
     });
   });
+});
+
+test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-02-10T12:00:00+08:00"));
+  await page.route("**/api/activity/bounds", (route) =>
+    route.fulfill({ json: { earliestMonth: "2024-11" } }),
+  );
+  await page.route(isApiPath("/api/activity/search"), (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        bank: { accounts: [], transactions: [] },
+        invoices: [],
+        trades: [],
+        nextCursor: null,
+      },
+    }),
+  );
+  const ranges: string[] = [];
+  await page.route(
+    (url) => url.pathname === "/api/bank",
+    (route) => {
+      const params = new URL(route.request().url()).searchParams;
+      const from = params.get("from")!;
+      const to = params.get("to")!;
+      ranges.push(`${from}/${to}`);
+      const transactions =
+        from <= "2024-12" && to >= "2024-12"
+          ? [
+              {
+                id: "history",
+                accountId: "example",
+                connectorId: "manual",
+                sourceId: "demo",
+                postedDate: "2024-12-12",
+                amount: -1234,
+                currency: "TWD",
+                description: "歷史消費",
+                status: "posted",
+              },
+            ]
+          : [];
+      if (transactions.length)
+        transactions.push({
+          ...transactions[0],
+          id: "foreign",
+          sourceId: "foreign",
+          postedDate: "2024-11-05",
+          currency: "USD",
+        });
+      return route.fulfill({ json: { accounts: [], transactions } });
+    },
+  );
+  await page.goto("/#/activity");
+  const picker = page.getByRole("button", { name: /選擇活動月份/ });
+  const panel = page.getByRole("dialog", { name: "選擇活動月份" });
+  await picker.click();
+  await expect(
+    panel.getByRole("button", { name: "2026 年 3 月" }),
+  ).toBeDisabled();
+  const previousYear = panel.getByRole("button", { name: "上一年" });
+  await previousYear.click();
+  await previousYear.click();
+  await expect(previousYear).toBeDisabled();
+  expect(ranges).toEqual(["2025-08/2026-02"]);
+  await panel.getByRole("button", { name: "2024 年 12 月" }).click();
+  const item = page.getByRole("button", { name: "查看 歷史消費 活動詳情" });
+  await expect(item).toBeVisible();
+  await page.getByRole("tab", { name: "分析", exact: true }).click();
+  const trend = page.getByRole("region", { name: "現金流趨勢" });
+  const range = trend.getByText("2024/10 – 2025/03");
+  await expect(range).toBeVisible();
+  await expect(trend.getByText(/2024\/11（USD） 缺少匯率/)).toBeVisible();
+  await expect(trend.getByText("−NT$1,234")).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: /100.0% NT\$1,234/ }),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "下個月" }).click();
+  await expect(picker).toContainText("2025 年 1 月");
+  await expect(range).toBeVisible();
+  await trend.getByRole("button", { name: "查看 2024 年 10 月收支" }).click();
+  await expect(picker).toContainText("2024 年 10 月");
+  await expect(range).toBeVisible();
+  expect(ranges[1]).toBe("2024-09/2025-05");
+  expect(ranges).toHaveLength(2);
+  const search = page.getByLabel("搜尋所有活動");
+  await search.fill("測試");
+  await search.press("Enter");
+  const results = page.getByRole("region", { name: "活動搜尋" });
+  await expect(results).toBeVisible();
+  await page.goBack();
+  await expect(range).toBeVisible();
+  await page.getByRole("button", { name: "上個月" }).click();
+  await expect(trend.getByText("2024/09 – 2025/02")).toBeVisible();
+  await page.goForward();
+  await expect(results).toBeVisible();
+  await page.getByRole("button", { name: "清空搜尋，返回月報" }).click();
+  await expect(picker).toContainText("2024 年 9 月");
+  await expect(trend.getByText("2024/09 – 2025/02")).toBeVisible();
+  await trend.getByRole("button", { name: "查看 2025 年 1 月收支" }).click();
+  await page.getByRole("tab", { name: "明細", exact: true }).click();
+  await expect(page.getByText("沒有符合條件的活動。")).toBeVisible();
+  await page.getByRole("button", { name: "上個月" }).click();
+  await expect(item).toBeVisible();
+  await picker.click();
+  await panel.getByRole("button", { name: "回到本月" }).click();
+  await expect(picker).toContainText("2026 年 2 月");
+  expect(ranges).toHaveLength(3);
 });
 
 test("excludes a bank transaction from activity calculations and restores it", async ({
@@ -111,9 +222,15 @@ test("excludes a bank transaction from activity calculations and restores it", a
   const expenseSlice = page.getByRole("button", {
     name: "未分類 100.0% NT$8,318",
   });
+  const analysis = page.getByRole("tab", { name: "分析", exact: true });
+  const transaction = page.getByRole("button", {
+    name: "查看 台新卡費 活動詳情",
+  });
+  await expect(transaction).toBeVisible();
+  await analysis.click();
   await expect(expenseSlice).toBeVisible();
-
-  await page.getByRole("button", { name: "查看 台新卡費 活動詳情" }).click();
+  await expenseSlice.click();
+  await transaction.click();
   await expect(page.getByRole("heading", { name: "活動明細" })).toBeVisible();
   await page
     .getByRole("checkbox", { name: "排除 台新卡費 的統計計算" })
@@ -132,8 +249,6 @@ test("excludes a bank transaction from activity calculations and restores it", a
   await expect(
     page.getByRole("checkbox", { name: "排除 台新卡費 的統計計算" }),
   ).not.toBeChecked();
-  await expect(expenseSlice).toBeVisible();
-
   await page
     .getByRole("checkbox", { name: "排除 台新卡費 的統計計算" })
     .click();
@@ -142,10 +257,11 @@ test("excludes a bank transaction from activity calculations and restores it", a
   await expect(
     page.getByRole("checkbox", { name: "恢復 台新卡費 的統計計算" }),
   ).toBeChecked();
-  await expect(expenseSlice).toBeHidden();
 
   // 月收支列出不計入的筆數，「查看」後清單只剩已排除的活動。
   await page.getByRole("button", { name: "關閉活動明細" }).first().click();
+  await analysis.click();
+  await expect(expenseSlice).toBeHidden();
   await expect(page.getByText("另有 1 筆不計入收支")).toBeVisible();
   await page.getByRole("button", { name: "查看", exact: true }).click();
   await expect(
@@ -157,6 +273,8 @@ test("excludes a bank transaction from activity calculations and restores it", a
   await page
     .getByRole("checkbox", { name: "恢復 台新卡費 的統計計算" })
     .click();
+  await page.getByRole("button", { name: "關閉活動明細" }).first().click();
+  await analysis.click();
   await expect(expenseSlice).toBeVisible();
   await expect(page.getByText("另有 1 筆不計入收支")).toBeHidden();
 });

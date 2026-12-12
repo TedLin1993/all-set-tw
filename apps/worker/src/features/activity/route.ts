@@ -1,5 +1,6 @@
 import type { Hono } from "hono";
 import type {
+  ActivityBoundsResponse,
   InvoiceMatchingRule,
   InvoiceTransactionPreference,
 } from "@taiwan-fin-hub/shared";
@@ -16,6 +17,7 @@ import { validationHook } from "../../platform/validation";
 import { activitySearchCursorSchema, searchActivity } from "./search-service";
 import {
   deleteInvoiceMatchingRule,
+  findEarliestActivityMonth,
   listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
 } from "./repository";
@@ -40,6 +42,11 @@ registerActivityRoutes(activityRoutes);
 activityRoutes.onError((error) => mappingError(error));
 
 function registerActivityRoutes(api: Hono<AppBindings>) {
+  api.get("/activity/bounds", async (c) =>
+    c.json({
+      earliestMonth: await findEarliestActivityMonth(c.env.DB),
+    } satisfies ActivityBoundsResponse),
+  );
   api.get("/activity/invoice-matching-rules", async (c) =>
     c.json(
       (await listInvoiceMatchingRules(
