@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -578,7 +579,12 @@ class ObankMobileFirstSession {
         headers,
         signal: controller.signal,
       });
+      if (!response.ok)
+        throw new ObankConnectionError(
+          `王道銀行同步失敗，${await bankHttpFailure(response)}。`,
+        );
     } catch (error) {
+      if (error instanceof ObankConnectionError) throw error;
       if (error instanceof Error && error.name === "AbortError") {
         throw new ObankConnectionError("王道銀行服務連線逾時。");
       }
@@ -587,11 +593,6 @@ class ObankMobileFirstSession {
       clearTimeout(timeout);
     }
     this.captureCookies(response.headers);
-    if (!response.ok) {
-      throw new ObankConnectionError(
-        `王道銀行服務回應 HTTP ${response.status}。`,
-      );
-    }
     try {
       const value = (await response.json()) as unknown;
       if (!isRecord(value)) throw new Error("not an object");
@@ -735,7 +736,7 @@ function classifyLoginResponse(response: JsonRecord) {
   }
   if (authStatus === "required") {
     throw new ObankVerificationRequiredError(
-      statusDesc || "王道銀行登入需要額外驗證。",
+      bankServiceReason(statusDesc) ?? "王道銀行登入需要額外驗證。",
     );
   }
   assertSuccessfulResponse(response, "login");
@@ -750,11 +751,12 @@ function assertSuccessfulResponse(response: JsonRecord, resource: string) {
   const statusCode = stringValue(response.statusCode);
   if (successful === false || (statusCode && statusCode !== "0000")) {
     const description = stringValue(response.statusDesc);
+    const reason = bankServiceReason(description);
     if (/captcha|驗證碼/i.test(description)) {
       throw new ObankCaptchaRejectedError();
     }
     throw new ObankProtocolError(
-      `王道銀行 ${resource} 回應失敗${description ? `：${description}` : ""}。`,
+      `王道銀行 ${resource} 回應失敗${reason ? `：${reason}` : ""}。`,
     );
   }
 }

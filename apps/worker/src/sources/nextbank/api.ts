@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import forge from "node-forge";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 
@@ -20,9 +21,23 @@ export type NextbankErrorKind =
   | "transport"
   | "protocol";
 
+const failureReasons: Record<NextbankErrorKind, string> = {
+  credentials: "請確認登入資料",
+  captcha: "請重新取得驗證碼",
+  session_conflict: "登入工作階段衝突，請確認其他裝置的登入狀態",
+  session_expired: "登入已逾時，請重新登入",
+  account_unavailable: "帳戶無法使用，請至官方 App 確認",
+  rate_limit: "請求過於頻繁，請稍後再試",
+  transport: "無法連線到銀行，請稍後再試",
+  protocol: "銀行回應格式無法辨識",
+};
+
 export class NextbankApiError extends Error {
-  constructor(public readonly kind: NextbankErrorKind) {
-    super(`將來銀行 API：${kind}`);
+  constructor(
+    public readonly kind: NextbankErrorKind,
+    reason = failureReasons[kind],
+  ) {
+    super(`將來銀行同步失敗，${reason}。`);
     this.name = "NextbankApiError";
   }
 }
@@ -111,6 +126,7 @@ export class NextbankApiClient {
     allowEmptyData = false,
   ): Promise<JsonRecord> {
     let response: Response;
+    const signal = AbortSignal.timeout(30_000);
     try {
       response = await this.fetcher(`${ORIGIN}${path}`, {
         method: "POST",
@@ -123,14 +139,19 @@ export class NextbankApiClient {
         body: JSON.stringify(body),
         // Workers supports manual redirects; non-2xx responses are rejected below.
         redirect: "manual",
-        signal: AbortSignal.timeout(30_000),
+        signal,
       });
     } catch {
-      // Never propagate request bodies, bank error messages, or tokens.
-      throw new NextbankApiError("transport");
+      throw new NextbankApiError(
+        "transport",
+        signal.aborted ? "等待銀行回應逾時" : undefined,
+      );
     }
-    if (response.status === 429) throw new NextbankApiError("rate_limit");
-    if (!response.ok) throw new NextbankApiError("transport");
+    if (!response.ok)
+      throw new NextbankApiError(
+        response.status === 429 ? "rate_limit" : "transport",
+        await bankHttpFailure(response),
+      );
     let envelope: JsonRecord;
     try {
       envelope = record(await response.json());
@@ -138,7 +159,12 @@ export class NextbankApiClient {
       throw new NextbankApiError("protocol");
     }
     if (envelope.success === false) {
-      throw new NextbankApiError(errorKind(record(envelope.error).errorCode));
+      const failure = record(envelope.error);
+      const kind = errorKind(failure.errorCode);
+      throw new NextbankApiError(
+        kind,
+        bankServiceReason(failure.errorMessage ?? failure.message),
+      );
     }
     if (envelope.success !== true) throw new NextbankApiError("protocol");
     return allowEmptyData && envelope.data == null ? {} : record(envelope.data);

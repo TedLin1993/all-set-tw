@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -927,6 +928,9 @@ class MegabankSession {
       },
     );
     const code = safeBankCode(result);
+    const reason = bankServiceReason(result.message ?? result.msg);
+    if (reason && code !== "0000" && code !== "1120")
+      throw new MegabankConnectionError(`兆豐銀行同步失敗，${reason}。`);
     if (!skipCodeCheck && code !== "0000" && code !== "1120") {
       throw new MegabankProtocolError(
         code === "SYS014"
@@ -977,16 +981,19 @@ class MegabankSession {
         [...this.cookies].map(([name, value]) => `${name}=${value}`).join("; "),
       );
     }
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
     let response: Response;
     try {
       response = await this.fetcher(ROOT + path, {
         method: "POST",
         headers,
         body,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal,
       });
     } catch {
-      throw new MegabankConnectionError();
+      throw new MegabankConnectionError(
+        signal.aborted ? "兆豐銀行連線逾時。" : undefined,
+      );
     }
     const setCookies = getSetCookieValues(response.headers);
     for (const line of setCookies) {
@@ -998,7 +1005,7 @@ class MegabankSession {
     }
     if (!response.ok) {
       throw new MegabankConnectionError(
-        `兆豐銀行服務回應 HTTP ${response.status}。`,
+        `兆豐銀行同步失敗，${await bankHttpFailure(response)}。`,
       );
     }
     let json: unknown;

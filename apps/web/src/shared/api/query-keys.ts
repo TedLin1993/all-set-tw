@@ -28,8 +28,6 @@ export const queryKeys = {
   exchangeRateCurrencies: ["exchange-rates", "currencies"] as const,
   netWorthHistory: ["netWorthHistory"] as const,
   syncJobs: ["sync-jobs"] as const,
-  bankNotice: (id: string, lastRunAt: string) =>
-    ["bank-notice", id, lastRunAt] as const,
   latestSyncReport: ["sync-reports", "latest"] as const,
   syncReportActivities: (batchId: string) =>
     ["sync-reports", batchId, "activities"] as const,

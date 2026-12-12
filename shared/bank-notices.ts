@@ -1,7 +1,7 @@
 import type { ConnectorId } from "./connector-catalog";
 
-/** 給使用者開啟的官方頁面。公告查詢只讀取公開資料，不需要網銀登入。 */
-export const bankNoticePages = {
+/** 給使用者開啟的官方頁面。同步流程不主動讀取。 */
+export const bankNoticePages: Partial<Record<ConnectorId, string>> = {
   esun: "https://www.esunbank.com/zh-tw/about/announcement/public/all?category=stop",
   cathaybk: "https://www.cathaybk.com.tw/MyBank/",
   sinopac: "https://mma.sinopac.com/MemberPortal/Member/NextWebLogin.aspx",
@@ -22,24 +22,4 @@ export const bankNoticePages = {
   feib: "https://www.feib.com.tw/activity/list?p=1",
   ubot: "https://newnewbank.com.tw/",
   chb: "https://www.bankchb.com/frontend/newsInfo.jsp",
-} as const satisfies Partial<Record<ConnectorId, string>>;
-
-export type NoticeBank = keyof typeof bankNoticePages;
-
-export function canCheckBankNotice(
-  id: ConnectorId,
-  code: string | null,
-  message: string | null,
-): id is NoticeBank {
-  if (!Object.hasOwn(bankNoticePages, id)) return false;
-  if (code && code !== "SYNC_FAILED" && !code.endsWith("_CONNECTION_FAILED"))
-    return false;
-  // 登入頁沒載入驗證碼圖片屬於連線失敗，可能正逢維護，不視為驗證錯誤。
-  const text = (message ?? "").replace(
-    /登入頁沒有(?:在期限內)?(?:取得|顯示|更新)(?:圖形)?驗證碼|未回傳圖形驗證碼/g,
-    "",
-  );
-  return !/帳密|密碼|驗證碼|OTP|重新驗證|重新連線|帳號鎖定|credentials|captcha|session_conflict|account_unavailable|D1_ERROR|QUEUE_TIMEOUT/i.test(
-    text,
-  );
-}
+};

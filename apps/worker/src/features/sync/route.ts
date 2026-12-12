@@ -36,7 +36,6 @@ import {
   verifySinotradeConnection,
 } from "../../sources/sinotrade/sync";
 import { sinotradeVerificationInputSchema } from "../../sources/sinotrade/session-protocol";
-import { getBankNotice } from "./notices/service";
 
 const tdccSyncBodySchema = z.object({
   otp: z.string().min(1).optional(),
@@ -47,17 +46,6 @@ export const syncRoutes = honoFactory.createApp();
 registerSyncRoutes(syncRoutes);
 
 function registerSyncRoutes(api: Hono<AppBindings>) {
-  api.get("/connectors/:connectorId/maintenance-notice", async (c) => {
-    c.header("Cache-Control", "no-store");
-    return c.json(
-      await getBankNotice(
-        c.env,
-        c.get("connectorId"),
-        new URL(c.req.url).origin,
-      ),
-    );
-  });
-
   api.use("/connectors/sinotrade/*", async (c, next) => {
     c.header("Cache-Control", "no-store");
     c.header("Referrer-Policy", "no-referrer");

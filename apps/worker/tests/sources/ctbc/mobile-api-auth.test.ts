@@ -181,7 +181,10 @@ describe("中信登入診斷的憑證保護", () => {
       createCtbcConnector(bankApi([loginResponse(data)])).sync(credentials),
     ).rejects.toMatchObject({
       name: "CtbcConnectionError",
-      message: "中國信託資料同步暫時無法完成。",
+      message:
+        expected.descCategory === "app_update_prompt"
+          ? "中國信託同步失敗，銀行要求更新應用程式版本。"
+          : "中國信託資料同步暫時無法完成。",
     });
 
     const logged = warn.mock.calls.flat().join("\n");

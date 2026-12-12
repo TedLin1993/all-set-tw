@@ -554,6 +554,7 @@ export async function prepareBrowserLoginWithRetry<T>(
         : await diagnostics.snapshot().catch(() => ({ cdpResponsive: false }));
       const retryable =
         !("maintenance" in snapshot && snapshot.maintenance) &&
+        !("unavailable" in snapshot && snapshot.unavailable) &&
         (isRetryableLoginPreparationError(error) ||
           Boolean(options.isRetryable?.(error)));
       diagnostics.dispose();
@@ -578,7 +579,20 @@ export async function prepareBrowserLoginWithRetry<T>(
       );
       signal.throwIfAborted();
       if (!closed) throw new BrowserSessionCleanupError();
-      if (!retryable || attempt === LOGIN_PREPARATION_ATTEMPTS) throw error;
+      if (!retryable || attempt === LOGIN_PREPARATION_ATTEMPTS) {
+        // 保留來源原有的錯誤型別和重試策略，只補上這次登入能確認的失敗原因。
+        if (error instanceof Error) {
+          if ("maintenance" in snapshot && snapshot.maintenance)
+            error.message = "銀行登入頁顯示系統維護中。";
+          else if ("unavailable" in snapshot && snapshot.unavailable)
+            error.message = "銀行登入頁顯示服務暫時無法使用。";
+          else if (diagnostics.httpStatus)
+            error.message = `銀行登入頁回傳 HTTP ${diagnostics.httpStatus}。`;
+          else if (error.name === "TimeoutError")
+            error.message = "等待銀行登入頁回應逾時。";
+        }
+        throw error;
+      }
     } finally {
       diagnostics.dispose();
     }
@@ -658,6 +672,7 @@ function describeBrowserUrl(value: string) {
 
 function observeLoginPreparation() {
   let page: Page | undefined;
+  let httpStatus: number | undefined;
   const failures: { url: string; networkError?: string; status?: number }[] =
     [];
   const onFailed = (request: HTTPRequest) => {
@@ -670,6 +685,12 @@ function observeLoginPreparation() {
     });
   };
   const onResponse = (response: HTTPResponse) => {
+    // 圖片、分析腳本等子資源的失敗不代表登入頁失敗。
+    if (
+      response.request().isNavigationRequest() &&
+      response.frame() === page?.mainFrame()
+    )
+      httpStatus = response.status() >= 400 ? response.status() : undefined;
     if (response.status() < 400 || failures.length >= 8) return;
     failures.push({
       url: describeBrowserUrl(response.url()),
@@ -681,7 +702,11 @@ function observeLoginPreparation() {
     page?.off("response", onResponse);
   };
   return {
+    get httpStatus() {
+      return httpStatus;
+    },
     observePage(value: Page) {
+      httpStatus = undefined;
       dispose();
       page = value;
       page.on("requestfailed", onFailed);
@@ -697,15 +722,23 @@ function observeLoginPreparation() {
         try {
           const { frameTree } = await session.send("Page.getFrameTree");
           const { result } = await session.send("Runtime.evaluate", {
-            // Return only a boolean; no page text or credential values leave CDP.
-            expression:
-              '/系統維護中|維護作業中|系統暫停服務|system (?:is )?(?:under maintenance|unavailable)/i.test(document.body?.innerText ?? "")',
+            // 僅傳回固定狀態，不傳回頁面文字、憑證或公告清單。
+            expression: `(() => {
+              const text = (document.body?.innerText ?? "").trim();
+              const messages = [document.title, ...Array.from(document.querySelectorAll('[role="alert"], [role="alertdialog"], h1'), el => el.innerText)];
+              if (text.length < 300 && !document.querySelector('input[type="password"]')) messages.push(text);
+              for (const message of messages) {
+                if (/^(?:系統維護中|維護作業中|正在進行系統維護|system (?:is )?under maintenance)/i.test(message?.trim())) return "maintenance";
+                if (/^(?:系統暫停服務|系統忙碌|服務暫時無法使用|system (?:is )?unavailable)/i.test(message?.trim())) return "unavailable";
+              }
+            })()`,
             returnByValue: true,
           });
           return {
             cdpResponsive: true,
             url: describeBrowserUrl(frameTree.frame.url),
-            maintenance: result.value === true,
+            maintenance: result.value === "maintenance",
+            unavailable: result.value === "unavailable",
           };
         } finally {
           void session.detach().catch(() => undefined);

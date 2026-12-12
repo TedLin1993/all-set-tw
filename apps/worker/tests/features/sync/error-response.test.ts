@@ -1,3 +1,4 @@
+import { NextbankApiClient } from "../../../src/sources/nextbank/api";
 import { describe, expect, it } from "vitest";
 import type { SyncErrorCode } from "@taiwan-fin-hub/shared";
 import {
@@ -594,3 +595,29 @@ it.each([
     }),
   ).rejects.toMatchObject({ message: `新光銀行取得登入設定失敗，${reason}。` });
 });
+
+it.each([
+  [
+    Response.json(
+      { error: { errorMessage: "系統維護中，token=private" } },
+      { status: 503 },
+    ),
+    "銀行回報系統正在維護（HTTP 503）",
+  ],
+  [
+    Response.json({
+      success: false,
+      error: { errorCode: "UNKNOWN", errorMessage: "系統忙碌中，請稍後再試" },
+    }),
+    "銀行回報系統忙碌中",
+  ],
+  [new Response("private-password", { status: 502 }), "銀行回傳 HTTP 502"],
+] as const)(
+  "將來銀行保留銀行狀態且不外洩原始回應 %s",
+  async (response, reason) => {
+    const client = new NextbankApiClient({ fetcher: async () => response });
+    await expect(client.prepareCaptcha()).rejects.toMatchObject({
+      message: `將來銀行同步失敗，${reason}。`,
+    });
+  },
+);

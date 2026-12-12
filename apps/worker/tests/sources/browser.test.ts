@@ -40,7 +40,7 @@ function diagnosticPage(maintenance = false) {
             },
           },
         }
-      : { result: { value: maintenance } },
+      : { result: { value: maintenance ? "maintenance" : undefined } },
   );
   const detach = vi.fn().mockResolvedValue(undefined);
   const page = {
@@ -199,6 +199,7 @@ describe("Browser Run 登入前復原與用量限制", () => {
           }),
         });
         listeners.get("response")?.({
+          request: () => ({ isNavigationRequest: () => false }),
           url: () => "https://bank.example/login?password=private-password",
           status: () => 503,
         });
@@ -459,6 +460,30 @@ describe("Browser Run 登入前復原與用量限制", () => {
     expect(puppeteer.limits).toHaveBeenCalledTimes(4);
   });
 
+  it("登入失敗只顯示主頁 HTTP 狀態，忽略子資源與網址", async () => {
+    const { page, listeners } = diagnosticPage();
+    const frame = {};
+    Object.assign(page, { mainFrame: () => frame });
+    await expect(
+      prepareBrowserLoginWithRetry({
+        binding,
+        connectorId: "bank",
+        prepare: async (_browser, observePage) => {
+          observePage(page);
+          for (const status of [503, 404]) {
+            listeners.get("response")?.({
+              url: () => "https://bank.example/login?token=private",
+              status: () => status,
+              request: () => ({ isNavigationRequest: () => status === 503 }),
+              frame: () => frame,
+            });
+          }
+          throw new Error("form missing");
+        },
+      }),
+    ).rejects.toMatchObject({ message: "銀行登入頁回傳 HTTP 503。" });
+  });
+
   it.each(["credentials", "maintenance"])(
     "帳密與維護不重試（%s）",
     async (kind) => {
@@ -481,7 +506,7 @@ describe("Browser Run 登入前復原與用量限制", () => {
         prepare,
       });
       if (kind === "maintenance")
-        await expect(pending).rejects.toThrow("form timeout");
+        await expect(pending).rejects.toThrow("銀行登入頁顯示系統維護中");
       else await expect(pending).rejects.toBe(error);
       expect(puppeteer.launch).toHaveBeenCalledOnce();
       expect(prepare).toHaveBeenCalledOnce();
