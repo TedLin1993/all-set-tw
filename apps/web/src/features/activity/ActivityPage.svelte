@@ -138,10 +138,10 @@
   );
   let trendEnd = $state(initialSelectedMonth);
   const activityRange = $derived(monthRangeEndingAt(trendEnd, 6));
-  // 手動配對允許發票日後 45 天內的交易，跨月時保留後續候選，不納入所選月份的統計。
+  // 手動配對允許發票日前 14 天至後 45 天的交易，跨月時保留兩端候選，不納入所選月份的統計。
   const matchingEnd = $derived(shiftMonth(activityRange.to, 2));
   const matchingRange = $derived({
-    from: activityRange.from,
+    from: shiftMonth(activityRange.from, -1),
     to: matchingEnd < initialSelectedMonth ? matchingEnd : initialSelectedMonth,
   });
   const bank = createQuery(() => bankRangeQuery(() => api, matchingRange));
@@ -261,6 +261,8 @@
       : trades.data,
   );
   let savedMonthly: {
+    selectedMonth: string;
+    trendEnd: string;
     flow: ActivityFlowFilter;
     source: ActivitySourceFilter;
     category: ActivityCategoryFilter | null;
@@ -270,6 +272,8 @@
   } | null = null;
   function saveMonthly() {
     savedMonthly = {
+      selectedMonth,
+      trendEnd,
       flow,
       source,
       category: selectedCategory,
@@ -294,6 +298,8 @@
     if (savedMonthly) {
       const saved = savedMonthly;
       savedMonthly = null;
+      selectedMonth = saved.selectedMonth;
+      trendEnd = saved.trendEnd;
       flow = saved.flow;
       source = saved.source;
       selectedCategory = saved.category;
@@ -638,19 +644,21 @@
           item.source === "invoice"),
     ),
   );
-  const missingMonthlyRates = $derived([
-    ...new Set(
-      monthlyCalculatedItems
-        .filter(
-          (item) =>
-            !item.excludedFromCalculation &&
-            item.amount != null &&
-            ["bank", "card", "invoice"].includes(item.source) &&
-            activityAmountTwd(item, rateValues) == null,
-        )
-        .map((item) => item.currency),
-    ),
-  ]);
+  function missingRates(items: ActivityItem[]) {
+    return [
+      ...new Set(
+        items
+          .filter(
+            (item) =>
+              !item.excludedFromCalculation &&
+              item.amount != null &&
+              activityAmountTwd(item, rateValues) == null,
+          )
+          .map((item) => item.currency),
+      ),
+    ];
+  }
+  const missingMonthlyRates = $derived(missingRates(monthlyCalculatedItems));
   const excludedMonthlyCount = $derived(
     monthlyCalculatedItems.filter((item) => item.excludedFromCalculation)
       .length,
@@ -683,6 +691,7 @@
       );
       return {
         month,
+        missingRates: missingRates(items),
         income: activityFlowTotalTwd(items, "income", rateValues),
         expense: activityFlowTotalTwd(items, "expense", rateValues),
       };

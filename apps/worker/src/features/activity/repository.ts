@@ -45,7 +45,7 @@ export async function findEarliestActivityMonth(db: D1Database) {
     WHERE ${visibleBankTransactionFilter} AND ${bankTransactionDay} > ''
     UNION ALL
     SELECT MIN(${invoiceDay}) FROM invoices
-    WHERE NOT EXISTS (
+    WHERE ${invoiceDay} > '' AND NOT EXISTS (
       SELECT 1 FROM invoice_transaction_preferences link
       JOIN bank_transactions txn ON txn.id = link.transaction_id
       JOIN bank_accounts account ON account.id = txn.account_id

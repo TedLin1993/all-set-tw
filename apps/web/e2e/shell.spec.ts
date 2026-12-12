@@ -50,6 +50,17 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   await page.route("**/api/activity/bounds", (route) =>
     route.fulfill({ json: { earliestMonth: "2024-11" } }),
   );
+  await page.route(isApiPath("/api/activity/search"), (route) =>
+    route.fulfill({
+      json: {
+        items: [],
+        bank: { accounts: [], transactions: [] },
+        invoices: [],
+        trades: [],
+        nextCursor: null,
+      },
+    }),
+  );
   const ranges: string[] = [];
   await page.route(
     (url) => url.pathname === "/api/bank",
@@ -74,6 +85,14 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
               },
             ]
           : [];
+      if (transactions.length)
+        transactions.push({
+          ...transactions[0],
+          id: "foreign",
+          sourceId: "foreign",
+          postedDate: "2024-11-05",
+          currency: "USD",
+        });
       return route.fulfill({ json: { accounts: [], transactions } });
     },
   );
@@ -88,7 +107,7 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   await previousYear.click();
   await previousYear.click();
   await expect(previousYear).toBeDisabled();
-  expect(ranges).toEqual(["2025-09/2026-02"]);
+  expect(ranges).toEqual(["2025-08/2026-02"]);
   await panel.getByRole("button", { name: "2024 年 12 月" }).click();
   const item = page.getByRole("button", { name: "查看 歷史消費 活動詳情" });
   await expect(item).toBeVisible();
@@ -96,6 +115,7 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   const trend = page.getByRole("region", { name: "現金流趨勢" });
   const range = trend.getByText("2024/10 – 2025/03");
   await expect(range).toBeVisible();
+  await expect(trend.getByText(/2024\/11（USD） 缺少匯率/)).toBeVisible();
   await expect(trend.getByText("−NT$1,234")).toBeVisible();
   await expect(
     page.getByRole("button", { name: /100.0% NT\$1,234/ }),
@@ -106,8 +126,21 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   await trend.getByRole("button", { name: "查看 2024 年 10 月收支" }).click();
   await expect(picker).toContainText("2024 年 10 月");
   await expect(range).toBeVisible();
+  expect(ranges[1]).toBe("2024-09/2025-05");
   expect(ranges).toHaveLength(2);
+  const search = page.getByLabel("搜尋所有活動");
+  await search.fill("測試");
+  await search.press("Enter");
+  const results = page.getByRole("region", { name: "活動搜尋" });
+  await expect(results).toBeVisible();
+  await page.goBack();
+  await expect(range).toBeVisible();
   await page.getByRole("button", { name: "上個月" }).click();
+  await expect(trend.getByText("2024/09 – 2025/02")).toBeVisible();
+  await page.goForward();
+  await expect(results).toBeVisible();
+  await page.getByRole("button", { name: "清空搜尋，返回月報" }).click();
+  await expect(picker).toContainText("2024 年 9 月");
   await expect(trend.getByText("2024/09 – 2025/02")).toBeVisible();
   await trend.getByRole("button", { name: "查看 2025 年 1 月收支" }).click();
   await page.getByRole("tab", { name: "明細", exact: true }).click();

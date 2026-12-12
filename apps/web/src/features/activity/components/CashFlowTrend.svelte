@@ -2,7 +2,12 @@
   import { formatCurrency } from "@/shared/format/financial";
   import { moneyState } from "@/shared/state/money-visibility.svelte";
 
-  type Point = { month: string; income: number; expense: number };
+  type Point = {
+    month: string;
+    income: number;
+    expense: number;
+    missingRates: string[];
+  };
   let {
     points,
     selectedMonth,
@@ -21,6 +26,14 @@
 
   const series = $derived(
     points.map((point) => ({ ...point, net: point.income - point.expense })),
+  );
+  const incompleteMonths = $derived(
+    points
+      .filter((point) => point.missingRates.length)
+      .map(
+        (point) =>
+          `${point.month.replace("-", "/")}（${point.missingRates.join("、")}）`,
+      ),
   );
   const selected = $derived(
     series.find((point) => point.month === selectedMonth)!,
@@ -71,6 +84,11 @@
       活動資料尚未完整載入，現金流趨勢暫不計算。
     </p>
   {:else}
+    {#if incompleteMonths.length}
+      <p class="mt-2 text-caption text-coral" role="status">
+        {incompleteMonths.join("、")} 缺少匯率，收支與淨流入僅計入可換算的金額。
+      </p>
+    {/if}
     <div class="relative mb-12 ml-12 mt-7 h-40 md:h-52">
       {#each scale.ticks as tick}
         <div
@@ -94,7 +112,7 @@
           <button
             type="button"
             class="group relative min-w-0 disabled:opacity-40"
-            aria-label={`查看 ${point.month.slice(0, 4)} 年 ${Number(point.month.slice(5))} 月收支`}
+            aria-label={`查看 ${point.month.slice(0, 4)} 年 ${Number(point.month.slice(5))} 月收支${point.missingRates.length ? "（缺少匯率）" : ""}`}
             aria-pressed={active}
             disabled={Number(point.month.slice(0, 4)) < firstYear}
             onclick={() => onSelect(point.month)}
@@ -118,7 +136,10 @@
             <span
               class="absolute inset-x-0 -bottom-8 whitespace-nowrap text-xs md:text-sm {active
                 ? 'font-bold text-steel'
-                : 'text-subtle'}">{Number(point.month.slice(5))} 月</span
+                : 'text-subtle'}"
+              >{Number(point.month.slice(5))} 月{point.missingRates.length
+                ? "*"
+                : ""}</span
             >
           </button>
         {/each}
