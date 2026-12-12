@@ -20,10 +20,16 @@ import {
   type Announcement,
 } from "./sources";
 
-async function readPublicPage(url: string, signal: AbortSignal, body?: string) {
+/** 讀不到時回傳空字串；官網已移除的頁面（404、410 或轉到找不到頁面）回傳 null。 */
+async function readPublicPage(
+  url: string,
+  signal: AbortSignal,
+  body?: string,
+): Promise<string | null> {
   const response = await fetch(url, {
     signal,
-    redirect: "error",
+    // Workers 未開 fetch_redirect_error 時不接受 "error"；改為不跟隨轉址，3xx 視為讀取失敗。
+    redirect: "manual",
     ...(body
       ? {
           method: "POST",
@@ -32,8 +38,20 @@ async function readPublicPage(url: string, signal: AbortSignal, body?: string) {
         }
       : {}),
   });
+  const location = response.headers.get("location") ?? "";
   if (
-    !response.ok ||
+    response.status === 404 ||
+    response.status === 410 ||
+    (response.status >= 300 &&
+      response.status < 400 &&
+      /not.?found|404/i.test(location))
+  ) {
+    await response.body?.cancel();
+    return null;
+  }
+  // 防機器人驗證頁常以 202 等狀態回傳，只接受 200 的內容。
+  if (
+    response.status !== 200 ||
     !response.body ||
     response.headers.get("content-type")?.includes("application/pdf")
   ) {
@@ -95,7 +113,7 @@ async function findNotice(
   bank: NoticeBank,
   items: Announcement[],
   failedAt: number,
-  load: (url: string) => Promise<string>,
+  load: (url: string) => Promise<string | null>,
 ) {
   for (const item of items) {
     const match = matchMaintenance(bank, item.text, item.url, failedAt);
@@ -105,6 +123,8 @@ async function findNotice(
   let incomplete = false;
   for (const item of items.filter((item) => item.detail).slice(0, 3)) {
     const text = await load(item.url).catch(() => "");
+    // 已移除的公告不會說明維護時段，略過不算讀取不完整。
+    if (text === null) continue;
     if (!text) {
       incomplete = true;
       continue;
@@ -122,11 +142,12 @@ async function lookup(bank: NoticeBank, failedAt: number, env: Env) {
   const signal = AbortSignal.timeout(7000);
   const { url, body } = noticeRequest(bank);
   const source = await readPublicPage(url, signal, body);
-  if (!source.trim()) throw new Error("Missing announcement list");
+  if (!source?.trim()) throw new Error("Missing announcement list");
   const items = parseAnnouncements(bank, source);
-  return findNotice(bank, items, failedAt, async (url) =>
-    detailText(await readPublicPage(url, signal)),
-  );
+  return findNotice(bank, items, failedAt, async (url) => {
+    const html = await readPublicPage(url, signal);
+    return html === null ? null : detailText(html);
+  });
 }
 
 export async function getBankNotice(

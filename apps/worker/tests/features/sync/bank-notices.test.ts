@@ -31,7 +31,7 @@ it("每家直接同步存款的銀行都有可比對的公開來源，非銀行�
     taishin: link("/TSB/personal/common/news/TSBankNews-000001/"),
     ctbc: `<div ng-init="{&#34;announceTitle&#34;:&#34;${label}&#34;,&#34;announceLink&#34;:&#34;/content/twrbo/zh_tw/index/ctbc_news/announcement/test&#34;}"></div>`,
     obank: link("/retail/event/event-announce/test"),
-    hncb: `<p>${label}</p>`,
+    hncb: link("/wps/portal/HNCB/msg/co-management/pb-latest-news/c0/test"),
     skbank: link("news/portal/123"),
     firstbank: link("/sites/fcb/zh_TW/123"),
     kgibank: `<div class="bb accordion__item"><p>${label}</p></div>`,
@@ -57,7 +57,7 @@ it("每家直接同步存款的銀行都有可比對的公開來源，非銀行�
       service: "both",
       endsAt: "2030-01-02T04:00:00.000Z",
     });
-    if (!["hncb", "ubot", "cathaybk", "kgibank"].includes(id))
+    if (!["ctbc", "ubot", "cathaybk", "kgibank"].includes(id))
       expect(item.detail, id).toBe(true);
   }
 });
@@ -115,6 +115,15 @@ it("只在失敗當下比對相關服務，排除維護結束、驗證錯誤與�
     ),
   ).toMatchObject({ endsAt: "2030-01-02T18:00:00.000Z" });
 
+  expect(
+    matchMaintenance(
+      "hncb",
+      "119年1月2日(星期三)上午07:00~12:00時段，因系統維護作業暫停本行之ATM、全國性繳費(稅)、電話銀行、網路銀行、網路ATM服務。",
+      "",
+      at,
+    ),
+  ).toMatchObject({ service: "online" });
+
   const split =
     "2030/01/02 07:00~08:00 網路銀行暫停服務；2030/01/02 10:00~11:00 行動銀行暫停服務";
   expect(
@@ -168,6 +177,11 @@ it("只跟進官方明細，跨日公告標示海外限制，來源失敗仍能�
   });
   expect((await read()).notice?.url).toBe(detail);
   expect(fetcher.mock.calls.map(([url]) => url)).toEqual([list, detail]);
+  // Workers 預設不支援 redirect: "error"，會在正式環境直接拋錯。
+  expect(fetcher.mock.calls.map(([, init]) => init.redirect)).toEqual([
+    "manual",
+    "manual",
+  ]);
   const retry = "2030-01-02T00:20:00Z";
   vi.mocked(findSyncJob).mockResolvedValue({ ...job, last_run_at: retry });
   fetcher.mockRejectedValueOnce(new Error("offline"));
@@ -178,7 +192,19 @@ it("只跟進官方明細，跨日公告標示海外限制，來源失敗仍能�
   });
   fetcher.mockResolvedValueOnce(new Response("<p>最新消息</p>"));
   expect(await read()).toEqual({ lastRunAt: retry, notice: null });
+  // 已移除的公告不會說明維護時段，不視為讀取失敗。
+  const gone = "2030-01-02T00:30:00Z";
+  vi.mocked(findSyncJob).mockResolvedValue({ ...job, last_run_at: gone });
+  fetcher
+    .mockResolvedValueOnce(new Response(`<a href="${detail}">系統維護</a>`))
+    .mockResolvedValueOnce(
+      new Response(null, {
+        status: 302,
+        headers: { location: "/home/not_found.html" },
+      }),
+    );
+  expect(await read()).toEqual({ lastRunAt: gone, notice: null });
   vi.mocked(findSyncJob).mockResolvedValue({ ...job, last_status: "success" });
   expect((await read()).notice).toBeNull();
-  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenCalledTimes(6);
 });

@@ -12,7 +12,7 @@ const detailPaths: Partial<Record<NoticeBank, RegExp>> = {
   esun: /^\/zh-tw\/about\/announcement\/announcement\?i=[\w-]+&p=[\w-]+$/,
   sinopac: /^\/MMA8\/mma\/html\/news\/[\w-]+\.htm$/i,
   taishin: /^\/TSB\/personal\/common\/news\/TSBankNews-\d+\/$/,
-  ctbc: /^\/(?:content\/)?twrbo\/zh_tw\/index\/ctbc_news\/announcement\/[\w.-]+$/,
+  hncb: /^\/wps\/portal\/HNCB\/msg\/co-management\/pb-latest-news\/c\d+\/[\w+.%-]+$/,
   obank: /^\/zh-tw\/retail\/event\/event-announce\/[\w-]+$/,
   skbank: /^\/news\/(?:portal|system)\/\d+$/,
   firstbank: /^\/sites\/fcb\/(?:zh_TW\/)?[\w-]+$/,
@@ -127,13 +127,17 @@ export function parseAnnouncements(bank: NoticeBank, source: string) {
     if (json)
       for (const row of JSON.parse(json))
         add([row.BannerTitle, row.BannerContent].join(" "));
-  } else if (bank === "ctbc" || bank === "fubon") {
-    // 中信將公告嵌於 ng-init，富邦以內嵌 JSON 提供清單。
-    const pattern =
-      bank === "ctbc"
-        ? /"announceTitle"\s*:\s*"([^"]+)"\s*,\s*"announceLink"\s*:\s*"([^"]+)"/g
-        : /"title"\s*:\s*"([^"]+)"\s*,\s*"url"\s*:\s*"([^"]+)"/g;
-    for (const [, title, path] of decode(source).matchAll(pattern))
+  } else if (bank === "ctbc") {
+    // 中信將公告嵌於 ng-init。內文頁需執行 JavaScript 驗證，Browser Run 也會被拒，只比對標題。
+    for (const [, title] of decode(source).matchAll(
+      /"announceTitle"\s*:\s*"([^"]+)"\s*,\s*"announceLink"/g,
+    ))
+      add(title);
+  } else if (bank === "fubon") {
+    // 富邦以內嵌 JSON 提供清單。
+    for (const [, title, path] of decode(source).matchAll(
+      /"title"\s*:\s*"([^"]+)"\s*,\s*"url"\s*:\s*"([^"]+)"/g,
+    ))
       add(title, path.replaceAll("\\/", "/"));
   } else {
     const html = stripScripts(source);
@@ -142,8 +146,6 @@ export function parseAnnouncements(bank: NoticeBank, source: string) {
         .split(/<div[^>]+class="bb accordion__item"[^>]*>/i)
         .slice(1))
         add(item);
-    } else if (bank === "hncb") {
-      add(html);
     } else {
       for (const [, attrs, content] of html.matchAll(
         /<a\b([^>]*)>([\s\S]*?)<\/a>/gi,

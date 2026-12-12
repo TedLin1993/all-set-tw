@@ -8,7 +8,7 @@ export const bankNoticePages = {
   taishin: "https://www.taishinbank.com.tw/TSB/personal/common/news/",
   ctbc: "https://www.ctbcbank.com/twrbo/zh_tw/index/ctbc_news/announcement.html",
   obank: "https://www.o-bank.com/zh-tw/retail/event/event-announce",
-  hncb: "https://ibank.hncb.com.tw/sorry/",
+  hncb: "https://www.hncb.com.tw/wps/portal/HNCB/per_finance/service/public_item/latest_news",
   skbank: "https://www.skbank.com.tw/CF-news/",
   firstbank: "https://www.firstbank.com.tw/sites/fcb/FixedAnnouncement",
   kgibank:
