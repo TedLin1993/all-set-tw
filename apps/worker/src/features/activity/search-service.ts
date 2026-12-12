@@ -23,6 +23,7 @@ import {
 } from "./repository";
 import { loadLinkedCounterparts } from "./service";
 import {
+  DAY_BATCH_SIZE,
   findActivitySearchDays,
   type ActivitySearchInput,
 } from "./search-repository";
@@ -37,7 +38,6 @@ export const activitySearchCursorSchema = z.object({
   dateHasTime: z.boolean().optional(),
 });
 
-const DAY_BATCH_SIZE = 32;
 export async function searchActivity(
   db: D1Database,
   input: ActivitySearchInput,

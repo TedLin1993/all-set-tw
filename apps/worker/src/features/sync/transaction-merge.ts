@@ -18,6 +18,7 @@ export const PREFERENCE_COPY_ON_CONFLICT = `ON CONFLICT(transaction_id) DO UPDAT
 export function mergeLegacyTransactionStatements(
   db: D1Database,
   candidatesSql: string,
+  ...params: string[]
 ): D1PreparedStatement[] {
   // Re-evaluate the same mapping inside the transaction. Copying equal preferences
   // and moving invoice references cannot turn an excluded conflict into a match.
@@ -71,5 +72,8 @@ export function mergeLegacyTransactionStatements(
     `DELETE FROM classification_overrides
       WHERE target_type = 'bank_transaction' AND target_id IN (SELECT old_id FROM merges)`,
     `DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
-  ].map((statement) => db.prepare(`${mapping} ${statement}`));
+  ].map((statement) => {
+    const prepared = db.prepare(`${mapping} ${statement}`);
+    return params.length ? prepared.bind(...params) : prepared;
+  });
 }

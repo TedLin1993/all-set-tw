@@ -93,7 +93,8 @@ export async function prepareNextbankTransactionWrite(
       mergeLegacyTransactionStatements(
         db,
         `SELECT json_extract(value, '$.old') AS old_id, json_extract(value, '$.new') AS new_id
-         FROM json_each('${JSON.stringify(pairs).replaceAll("'", "''")}')`,
+         FROM json_each(?)`,
+        JSON.stringify(pairs),
       ),
     ),
   };
