@@ -72,7 +72,10 @@ import {
 } from "../../../src/sources/rakuten/connector";
 import { SinopacBrowserCapacityError } from "../../../src/sources/sinopac/connector";
 import { SinopacVerificationRequiredError } from "../../../src/sources/sinopac/verification-error";
-import { SkbankConnectionError } from "../../../src/sources/skbank/mobile-api";
+import {
+  createSkbankConnector,
+  SkbankConnectionError,
+} from "../../../src/sources/skbank/mobile-api";
 import { SkbankProtocolError } from "../../../src/sources/skbank/protocol";
 import {
   TaishinBrowserCapacityError,
@@ -566,4 +569,28 @@ describe("syncFailureInput", () => {
       syncFailureInput(new NeedsUserActionError("x"), { forceFailed: true }),
     ).toMatchObject({ status: "failed", errorCode: "USER_ACTION_REQUIRED" });
   });
+});
+
+it.each([
+  [new Response("untrusted", { status: 503 }), "銀行回傳 HTTP 503"],
+  [
+    Response.json({
+      ReturnCode: "MB123",
+      ReturnMessage: "系統維護中 untrusted",
+    }),
+    "銀行回報系統正在維護",
+  ],
+  [
+    Response.json({ ReturnCode: "MB123", ReturnMessage: "untrusted" }),
+    "銀行拒絕此查詢（MB123）",
+  ],
+] as const)("新光同步只顯示失敗步驟與安全原因 %s", async (response, reason) => {
+  const connector = createSkbankConnector(async () => response);
+  await expect(
+    connector.sync({
+      nationalId: "example",
+      alias: "example",
+      password: "example",
+    }),
+  ).rejects.toMatchObject({ message: `新光銀行取得登入設定失敗，${reason}。` });
 });

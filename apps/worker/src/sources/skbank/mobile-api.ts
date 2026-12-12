@@ -57,6 +57,28 @@ const SAFE_ENDPOINT_NAMES = new Map<string, string>([
   [LOGOUT_PATH, "Authentication.Logout"],
 ]);
 
+const requestSteps = new Map<string, string>([
+  [APP_CONFIG_PATH, "取得登入設定"],
+  [LOGIN_PATH, "登入"],
+  [USER_INFORMATION_PATH, "查詢使用者資料"],
+  [MEGA_MENU_PATH, "查詢服務狀態"],
+  [ACCOUNT_SUMMARY_PATH, "查詢臺幣帳戶"],
+  [FOREIGN_ACCOUNT_SUMMARY_PATH, "查詢外幣帳戶"],
+  [ASSETS_OVERVIEW_PATH, "查詢資產總覽"],
+  [TRANSACTION_DETAILS_PATH, "查詢臺幣交易"],
+  [FOREIGN_TRANSACTION_DETAILS_PATH, "查詢外幣交易"],
+  [CREDIT_CARD_SUMMARY_PATH, "查詢信用卡總覽"],
+  [CREDIT_CARD_INFORMATION_PATH, "查詢信用卡資料"],
+  [CREDIT_CARD_BILLING_HISTORY_PATH, "查詢歷史帳單"],
+  [CREDIT_CARD_REMAINING_DUE_PATH, "查詢信用卡欠款"],
+]);
+
+function requestError(path: string, reason: string) {
+  return new SkbankConnectionError(
+    `新光銀行${requestSteps.get(path) ?? "同步"}失敗，${reason}。`,
+  );
+}
+
 type JsonRecord = Record<string, unknown>;
 type SkbankCredentials = Required<
   Pick<SkbankConfig, "nationalId" | "alias" | "password">
@@ -374,7 +396,10 @@ class SkbankMobileSession {
           ),
         ),
       );
-      throw new SkbankConnectionError();
+      const code = /^MB[0-9]{3,5}$/.test(envelope.returnCode)
+        ? `（${envelope.returnCode}）`
+        : "";
+      throw requestError(path, `銀行拒絕此查詢${code}`);
     }
     return envelope.data;
   }
@@ -495,33 +520,50 @@ class SkbankMobileSession {
         redirect: "manual",
         signal: controller.signal,
       });
-      if (response.status >= 300 && response.status < 400) {
-        throw new SkbankConnectionError();
-      }
-      const payload = await readLimitedJson(response);
       if (!response.ok) {
+        await response.body?.cancel();
         if (response.status === 401 || response.status === 403) {
           throw new SkbankVerificationRequiredError(
             "新光銀行登入狀態已失效，請重新同步。",
           );
         }
-        throw new SkbankConnectionError();
+        throw requestError(path, `銀行回傳 HTTP ${response.status}`);
       }
+      const payload = await readLimitedJson(response, path);
       if (!isRecord(payload)) throw new SkbankProtocolError();
+      if (
+        stringValue(payload.ReturnCode) !== "0000" &&
+        /系統維護中|維護作業中|系統維護期間|正在進行系統維護/.test(
+          stringValue(payload.ReturnMessage),
+        )
+      ) {
+        throw requestError(path, "銀行回報系統正在維護");
+      }
       return {
         returnCode: stringValue(payload.ReturnCode),
         returnMessage: stringValue(payload.ReturnMessage),
         data: isRecord(payload.Data) ? payload.Data : {},
       };
+    } catch (error) {
+      if (controller.signal.aborted)
+        throw requestError(path, "等待銀行回應逾時");
+      if (error instanceof SkbankProtocolError)
+        throw requestError(path, "銀行回應格式無法辨識");
+      if (
+        error instanceof SkbankConnectionError ||
+        error instanceof SkbankVerificationRequiredError
+      )
+        throw error;
+      throw requestError(path, "與銀行的連線中斷或無法建立");
     } finally {
       clearTimeout(timeout);
     }
   }
 }
 
-async function readLimitedJson(response: Response) {
+async function readLimitedJson(response: Response, path: string) {
   const reader = response.body?.getReader();
-  if (!reader) throw new SkbankConnectionError();
+  if (!reader) throw requestError(path, "銀行未回傳內容");
   const chunks: Uint8Array[] = [];
   let total = 0;
   while (true) {
@@ -530,7 +572,7 @@ async function readLimitedJson(response: Response) {
     total += value.byteLength;
     if (total > MAX_RESPONSE_BYTES) {
       await reader.cancel();
-      throw new SkbankConnectionError();
+      throw requestError(path, "銀行回應超過大小限制");
     }
     chunks.push(value);
   }

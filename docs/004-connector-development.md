@@ -193,6 +193,8 @@ promotion 放在同一 D1 batch，沿用來源的 lock 與設定版本 guard。�
 - 若外部服務支援接管其他登入中的裝置，必須明確定義手動與排程的 `force` policy，並在介面與使用文件提示可能中斷使用者目前的工作階段。
 - 新 connector 必須透過 D1 migration 建立 `<connectorId>:all` sync job，預設停用並跟隨預設排程。所有來源首次成功同步後自動啟用；失敗或等待驗證不啟用，之後手動停用及既有自訂排程都會保留。
 
+直接同步存款的銀行需在 `shared/bank-notices.ts` 登記官方公告頁，並於 `features/sync/notices/sources.ts` 指定公開來源與允許的明細路徑。公告查詢不得送出帳密、沿用已登入的工作階段或改變原同步結果。只有銀行明確回報維護時才由 connector 直接說明原因，依公告時間推測的影響由設定頁另外提示。
+
 ## 核心驗證
 
 不再要求每個 connector 各自建立 config、parser、session、route、scheduler 與 self-check 全套測試。依後端文件的四類核心保障，只針對本次新增的風險擴充既有案例：
@@ -443,6 +445,8 @@ Richart 帳戶是否出現在同一份存款清單、人工驗證流程與部署
 Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽器」流程無法以直接 HTTP 或 Browser Run 載入登入表單，目前未採用。
 
 ### 新光銀行
+
+行動銀行請求失敗時顯示操作步驟與可確認的原因，例如連線逾時、HTTP 狀態或銀行明確回報維護。查詢遭拒只附符合格式的 MB 代碼，不向使用者轉送原始回應。
 
 資產總覽 `HasValidCreditCard: false` 時不查詢信用卡 API，仍同步臺外幣存款與交易；未知的旗標型別視為協定錯誤。
 
