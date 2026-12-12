@@ -12,7 +12,7 @@
     class?: string;
   } = $props();
 
-  const donateUrl = "https://p.ecpay.com.tw/8585CAF";
+  const donateUrl = "https://tedlin1993.github.io/all-set-tw/sponsor/";
   const repositoryUrl = `https://github.com/${__BUILD_INFO__.repository}`;
   const triggerStyles = {
     sidebar:
