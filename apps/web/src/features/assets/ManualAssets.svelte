@@ -649,7 +649,7 @@
               disabled={remove.isPending || deleteHistory.isPending}
               onclick={closeDeleteConfirmation}>取消</Button
             ><Button
-              class="bg-coral text-white hover:bg-coral/90"
+              class="bg-coral-solid text-white hover:bg-coral-solid/90"
               disabled={remove.isPending || deleteHistory.isPending}
               onclick={() => {
                 if (deletingAsset) remove.mutate(deletingAsset.id);

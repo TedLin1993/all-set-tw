@@ -21,6 +21,9 @@
   --color-moss: #556b2f;
   --color-coral: #b75b45;
   --color-steel: #3e6f7c;
+  /* 搭配白字的實色背景，與深色模式的亮色文字分開。 */
+  --color-steel-solid: var(--color-steel);
+  --color-coral-solid: var(--color-coral);
   --color-background: hsl(var(--background));
   --color-foreground: hsl(var(--foreground));
   --color-card: hsl(var(--card));
@@ -101,9 +104,19 @@
     --color-ink: #e5e7eb;
     --color-paper: #111827;
     --color-subtle: #9ca3af;
-    --color-moss: #8fae5a;
-    --color-coral: #c9704f;
-    --color-steel: #427e8a;
+    --color-moss: #a3c979;
+    --color-coral: #ed9278;
+    --color-steel: #70b7c4;
+    --color-steel-solid: #427e8a;
+    --color-coral-solid: #ac503a;
+    /* LayerChart 座標軸描邊與頁面底色一致。 */
+    --color-surface-100: var(--color-paper);
+    --chart-stock: #99a8ff;
+    --chart-fund: #cf98e2;
+    --chart-crypto: #f19961;
+    --chart-manual: #d6b179;
+    --chart-stock-cost: #f1d263;
+    --chart-area-opacity: 0.24;
     --color-inverse: #263241;
     /* 預設邊框（見上方相容樣式）。 */
     --color-gray-200: hsl(var(--border));
@@ -138,7 +151,7 @@
     --destructive-foreground: 0 0% 100%;
     --input: 217 19% 27%;
     --border: 217 19% 24%;
-    --ring: 190 35% 40%;
+    --ring: 189 42% 60%;
   }
 
   html {

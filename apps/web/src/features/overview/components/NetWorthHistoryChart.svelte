@@ -120,13 +120,14 @@
     showCost && chartData.some((point) => (point.stockCostUnvalued ?? 0) > 0),
   );
   const chartConfig: ChartConfig = $derived({
-    selectedTotal: { label: showCost ? "市值" : "淨資產", color: "#3e6f7c" },
-    stock: { label: "股票/ETF", color: "#6574cd" },
-    fund: { label: "基金", color: "#9b6bb0" },
-    crypto: { label: "加密貨幣", color: "#c0703a" },
-    deposit: { label: "存款", color: "#3e6f7c" },
-    manual: { label: "其他資產", color: "#b5853f" },
-    stockCost: { label: "投入成本", color: "#c9a227" },
+    selectedTotal: {
+      label: showCost ? "市值" : "淨資產",
+      color: "var(--color-steel)",
+    },
+    ...Object.fromEntries(
+      NET_WORTH_ASSET_SERIES.map((series) => [series.key, series]),
+    ),
+    stockCost: { label: "投入成本", color: "var(--chart-stock-cost, #c9a227)" },
   });
   const chartSeries = $derived([
     ...(displayMode === "sum"
@@ -263,7 +264,7 @@
         >
           {#each timeframes as option (option)}
             <TabsTrigger
-              class={`h-10 cursor-pointer rounded-md px-2.5 py-1 text-sm font-semibold shadow-none ${timeframe === option ? "bg-steel text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+              class={`h-10 cursor-pointer rounded-md px-2.5 py-1 text-sm font-semibold shadow-none ${timeframe === option ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
               active={timeframe === option}
               onclick={() => (timeframe = option)}
               >{option === "ALL" ? "全部" : option}</TabsTrigger
@@ -310,7 +311,7 @@
         >
           {#each [{ key: "sum", label: "總和" }, { key: "breakdown", label: "分類" }] as option (option.key)}
             <TabsTrigger
-              class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${displayMode === option.key ? "bg-steel text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+              class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${displayMode === option.key ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
               active={displayMode === option.key}
               onclick={() => (displayMode = option.key as NetWorthDisplayMode)}
               >{option.label}</TabsTrigger
@@ -406,7 +407,7 @@
                   <stop
                     offset="0%"
                     stop-color="var(--color-selectedTotal)"
-                    stop-opacity="0.18"
+                    stop-opacity="var(--chart-area-opacity, 0.18)"
                   />
                   <stop
                     offset="100%"
@@ -542,7 +543,7 @@
             >
               {#each NET_WORTH_COMPARISON_PERIODS as option (option.key)}
                 <TabsTrigger
-                  class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${comparisonPeriod === option.key ? "bg-steel text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+                  class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${comparisonPeriod === option.key ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
                   active={comparisonPeriod === option.key}
                   onclick={() => (comparisonPeriod = option.key)}
                   >{option.label}</TabsTrigger

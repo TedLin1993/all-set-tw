@@ -34,7 +34,7 @@
           type="button"
           role="radio"
           aria-checked={themeState.preference === option.value}
-          class={`h-10 cursor-pointer rounded-md px-2.5 text-sm font-semibold transition ${themeState.preference === option.value ? "bg-steel text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+          class={`h-10 cursor-pointer rounded-md px-2.5 text-sm font-semibold transition ${themeState.preference === option.value ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
           onclick={() => setThemePreference(option.value)}
           >{option.label}</button
         >
