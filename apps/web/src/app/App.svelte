@@ -17,7 +17,6 @@
   import { connectorList } from "@taiwan-fin-hub/shared";
   import Overview from "@/features/overview/OverviewPage.svelte";
   import ReleaseHistoryDialog from "@/features/settings/components/ReleaseHistoryDialog.svelte";
-  import SupportDialog from "@/features/settings/components/SupportDialog.svelte";
   import type { ConnectorId } from "@/data/connectors/types";
   import {
     currentVersion,
@@ -111,8 +110,24 @@
     () => queryClient,
   );
   const versions = $derived(releaseHistory(releases.data));
-  // 手機版「更新紀錄」位於「更多」頁；有新版時在底部導覽的「更多」標示，首頁就看得到。
   const updateAvailable = $derived(versions[0].version !== currentVersion);
+  const dismissedUpdateKey = "taiwan-fin-hub-dismissed-update";
+  let dismissedUpdate = $state<string | null>(null);
+  try {
+    dismissedUpdate = localStorage.getItem(dismissedUpdateKey);
+  } catch {
+    // 瀏覽器限制儲存時，仍可在本次使用期間關閉提示。
+  }
+
+  function dismissUpdateBanner() {
+    dismissedUpdate = versions[0].version;
+    try {
+      localStorage.setItem(dismissedUpdateKey, dismissedUpdate);
+    } catch {
+      // 保留記憶體中的版號。
+    }
+  }
+
   // Read the hash before the first render so deep links do not mount the
   // overview page and fire its queries first.
   const initialRoute = parseRouteHash(window.location.hash);
@@ -598,8 +613,7 @@
           </button>
         {/each}
       </nav>
-      <div class="mt-auto grid shrink-0 gap-1 border-t border-white/10 pt-3">
-        <SupportDialog variant="sidebar" />
+      <div class="mt-auto shrink-0 border-t border-white/10 pt-3">
         <ReleaseHistoryDialog history={versions} variant="sidebar" />
       </div>
     </aside>
@@ -666,8 +680,7 @@
             ><NavIcon class="size-4" />{item.label}</button
           >
         {/each}
-        <SupportDialog class="ml-auto shrink-0" />
-        <ReleaseHistoryDialog history={versions} class="shrink-0" />
+        <ReleaseHistoryDialog history={versions} class="ml-auto shrink-0" />
       </div>
       {#if pullVisible}
         <div
@@ -719,6 +732,22 @@
               </button>
             </div>
           </div>
+        </div>
+      {/if}
+
+      {#if mobileLayout.current && view === "overview" && updateAvailable && dismissedUpdate !== versions[0].version}
+        <div
+          class="mx-4 mt-3 flex items-center rounded-xl bg-steel/10 text-steel sm:mx-6"
+        >
+          <ReleaseHistoryDialog history={versions} variant="banner" />
+          <button
+            type="button"
+            aria-label="關閉新版提示"
+            class="grid size-11 shrink-0 place-items-center rounded-xl hover:bg-steel/10 focus-visible:outline-2 focus-visible:outline-ring"
+            onclick={dismissUpdateBanner}
+          >
+            <X aria-hidden="true" class="size-4" />
+          </button>
         </div>
       {/if}
 
