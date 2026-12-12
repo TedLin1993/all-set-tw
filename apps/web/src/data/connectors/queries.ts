@@ -26,7 +26,11 @@ export const bankNoticeQuery = (
       );
       return result.lastRunAt === lastRunAt ? result : null;
     },
-    staleTime: (query) => (query.state.data?.lookupFailed ? 0 : 10 * 60_000),
+    // 只保留對應這次失敗且查詢完整的結果；時間不符或讀取失敗時重新開啟就重查。
+    staleTime: (query) => {
+      const data = query.state.data;
+      return data && !data.lookupFailed ? 10 * 60_000 : 0;
+    },
     retry: false,
   });
 

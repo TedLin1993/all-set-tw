@@ -91,19 +91,34 @@ export function matchMaintenance(
     const [, startDate, startTime, endDate, endTime] = match;
     const start = taipeiDay(startDate) + timeOffset(startTime);
     let end = taipeiDay(endDate || startDate) + timeOffset(endTime);
-    if (!endDate && end < start) end += 86400_000;
+    if (!endDate && end < start) {
+      // 「下午2:00~5:00」的結束端沿用開始端的上下午；仍早於開始時間才算跨日。
+      const halfDay = 12 * 3600_000;
+      const inheritsPm =
+        /中午|下午|晚上|PM/i.test(startTime) &&
+        !/凌晨|上午|中午|下午|晚上|AM|PM/i.test(endTime);
+      end += inheritsPm && end + halfDay > start ? halfDay : 86400_000;
+    }
     if (!(start <= failedAt && failedAt < end)) continue;
     const previous = windows[i - 1];
-    const context = normalized.slice(
-      Math.max(
-        previous ? previous.index + previous[0].length : 0,
-        match.index - 65,
-      ),
-      Math.min(
-        windows[i + 1]?.index ?? Infinity,
-        match.index + match[0].length + 220,
-      ),
+    const next = windows[i + 1];
+    const matchEnd = match.index + match[0].length;
+    let from = Math.max(
+      previous ? previous.index + previous[0].length : 0,
+      match.index - 65,
     );
+    let to = Math.min(next?.index ?? Infinity, matchEnd + 220);
+    // 同則公告有多個時段時，以句號、分號切開，避免沿用相鄰時段的服務描述。
+    if (previous) {
+      const lead = normalized.slice(from, match.index);
+      from += lead.search(/[^;。]*$/);
+    }
+    if (next) {
+      const tail = normalized.slice(matchEnd, to);
+      const cut = Math.max(tail.lastIndexOf(";"), tail.lastIndexOf("。"));
+      if (cut >= 0) to = matchEnd + cut + 1;
+    }
+    const context = normalized.slice(from, to);
     const service = affectedService(bank, context);
     if (!service) continue;
     return {

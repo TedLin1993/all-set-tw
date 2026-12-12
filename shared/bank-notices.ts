@@ -34,7 +34,12 @@ export function canCheckBankNotice(
   if (!Object.hasOwn(bankNoticePages, id)) return false;
   if (code && code !== "SYNC_FAILED" && !code.endsWith("_CONNECTION_FAILED"))
     return false;
+  // 登入頁沒載入驗證碼圖片屬於連線失敗，可能正逢維護，不視為驗證錯誤。
+  const text = (message ?? "").replace(
+    /登入頁沒有(?:在期限內)?(?:取得|顯示|更新)(?:圖形)?驗證碼|未回傳圖形驗證碼/g,
+    "",
+  );
   return !/帳密|密碼|驗證碼|OTP|重新驗證|重新連線|帳號鎖定|credentials|captcha|session_conflict|account_unavailable|D1_ERROR|QUEUE_TIMEOUT/i.test(
-    message ?? "",
+    text,
   );
 }

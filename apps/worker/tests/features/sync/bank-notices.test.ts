@@ -88,6 +88,41 @@ it("只在失敗當下比對相關服務，排除維護結束、驗證錯誤與�
   expect(canCheckBankNotice("esun", "SYNC_FAILED", "帳號或密碼錯誤")).toBe(
     false,
   );
+  expect(
+    canCheckBankNotice(
+      "hncb",
+      "HNCB_CONNECTION_FAILED",
+      "華南登入頁沒有在期限內取得圖形驗證碼。",
+    ),
+  ).toBe(true);
+  expect(
+    canCheckBankNotice("hncb", "HNCB_CONNECTION_FAILED", "圖形驗證碼錯誤。"),
+  ).toBe(false);
+
+  const afternoon = "2030/01/02 下午2:00~5:00 網路銀行暫停服務";
+  expect(
+    matchMaintenance("esun", afternoon, "", Date.parse("2030-01-02T08:00:00Z")),
+  ).toMatchObject({ endsAt: "2030-01-02T09:00:00.000Z" });
+  expect(
+    matchMaintenance("esun", afternoon, "", Date.parse("2030-01-02T10:00:00Z")),
+  ).toBeNull();
+  expect(
+    matchMaintenance(
+      "esun",
+      "2030/01/02 晚上11:00~2:00 網路銀行暫停服務",
+      "",
+      Date.parse("2030-01-02T17:00:00Z"),
+    ),
+  ).toMatchObject({ endsAt: "2030-01-02T18:00:00.000Z" });
+
+  const split =
+    "2030/01/02 07:00~08:00 網路銀行暫停服務；2030/01/02 10:00~11:00 行動銀行暫停服務";
+  expect(
+    matchMaintenance("esun", split, "", Date.parse("2030-01-01T23:30:00Z")),
+  ).toMatchObject({ service: "online" });
+  expect(
+    matchMaintenance("esun", split, "", Date.parse("2030-01-02T02:30:00Z")),
+  ).toBeNull();
 });
 
 it("只跟進官方明細，跨日公告標示海外限制，來源失敗仍能取得原同步狀態", async () => {
