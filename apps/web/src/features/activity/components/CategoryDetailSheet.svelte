@@ -1,6 +1,6 @@
 <script lang="ts">
   // 手機版分類快篩卡：點分類圖表的圓餅或圖例時（< 768px），取代直接套用列表篩選，
-  // 就地開一張底部卡片顯示這個月該分類的總額／近 6 個月／活動清單，
+  // 就地開一張底部卡片顯示這個月該分類的總額／6 個月／活動清單，
   // 不必捲到很下面的列表就能看內容；「在列表中篩選」才套用原本的篩選行為。
   import { Sparkles, X } from "@lucide/svelte";
   import Button from "@/shared/ui/Button.svelte";
@@ -37,7 +37,7 @@
     slice: ActivityCategorySlice | undefined;
     selectedMonth: string;
     monthLabel: string;
-    /** 已載入的近 6 個月月份鍵，由舊到新 */
+    /** 已載入的6 個月月份鍵，由舊到新 */
     monthKeys: string[];
     items: ActivityItem[];
     rates: Record<string, number>;
@@ -142,7 +142,9 @@
       </div>
 
       <div class="mt-5">
-        <p class="text-caption font-semibold text-subtle">近 6 個月</p>
+        <p class="text-caption font-semibold text-subtle">
+          {monthKeys[0].replace("-", "/")} – {monthKeys[5].replace("-", "/")}
+        </p>
         <div
           class="mt-2 grid grid-cols-6 gap-2"
           data-testid="category-sheet-six-month"

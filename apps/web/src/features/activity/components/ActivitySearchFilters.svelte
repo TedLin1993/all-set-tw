@@ -14,6 +14,7 @@
     source = $bindable<ActivitySourceFilter>("all"),
     flow = $bindable<ActivityFlowFilter>("all"),
     category = $bindable(""),
+    month,
     categories,
   }: {
     time?: string;
@@ -22,15 +23,20 @@
     source?: ActivitySourceFilter;
     flow?: ActivityFlowFilter;
     category?: string;
+    month: string;
     categories: { id: string; label: string }[];
   } = $props();
   let open = $state(false);
-  const times = [
+  const times = $derived([
     { id: "all", label: "全部時間" },
+    {
+      id: "month",
+      label: `${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月`,
+    },
     { id: "year", label: "今年" },
     { id: "12months", label: "最近 12 個月" },
     { id: "custom", label: "自訂日期" },
-  ];
+  ]);
   const sources = [
     { id: "all", label: "所有來源" },
     { id: "bank", label: "銀行" },
@@ -133,12 +139,20 @@
     onclick={() => (open = true)}
     ><SlidersHorizontal class="size-4" />篩選</Button
   >
-  <span class="rounded-full bg-steel/10 px-3 py-2 text-caption"
-    >{time === "custom"
-      ? `${from || "不限起日"} ～ ${to || "不限迄日"}`
-      : times.find((t) => t.id === time)?.label}</span
-  >
-  {#if time !== "all"}<button
+  {#each times.slice(0, 2) as option (option.id)}
+    <button
+      aria-pressed={time === option.id}
+      class={`min-h-11 rounded-full px-3 text-caption font-medium ${time === option.id ? "bg-steel/10 text-steel" : "text-subtle hover:bg-ink/5"}`}
+      onclick={() => (time = option.id)}>{option.label}</button
+    >
+  {/each}
+  {#if time !== "all" && time !== "month"}
+    <span class="rounded-full bg-steel/10 px-3 py-2 text-caption"
+      >{time === "custom"
+        ? `${from || "不限起日"} ～ ${to || "不限迄日"}`
+        : times.find((t) => t.id === time)?.label}</span
+    >
+    <button
       class="min-h-11 text-caption text-steel"
       onclick={() => {
         time = "all";

@@ -84,6 +84,7 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "手動指定單筆交易分類。路徑為 /classification/overrides/bank_transaction/<交易 ID>，body：categoryId。",
   "DELETE /classification/overrides/:targetType/*":
     "移除單筆交易的手動分類，路徑同上。",
+  "GET /activity/bounds": "最早的活動月份（YYYY-MM），沒有活動時為 null。",
   "GET /activity/search":
     "搜尋活動。query：q（必填）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",
   "GET /activity/invoice-mappings": `發票與交易的手動配對。${MONTH_RANGE}`,

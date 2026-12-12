@@ -1,5 +1,6 @@
 import {
   createDrizzle,
+  isNotSupersededInvestmentTransaction,
   bankAccounts,
   bankTransactions,
   invoiceMatchingRules,
@@ -23,13 +24,49 @@ import { alias } from "drizzle-orm/sqlite-core";
 import {
   MANUAL_INVOICE_MATCH_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
+  normalizeFinancialDate,
   type InvoiceMatchingRule,
 } from "@taiwan-fin-hub/shared";
-import { invoiceDayInRange } from "../invoices/repository";
+import {
+  bankTransactionDay,
+  visibleBankTransactionFilter,
+} from "../bank/repository";
+import { invoiceDay, invoiceDayInRange } from "../invoices/repository";
 import type { MonthDateRange } from "../../platform/month-range";
 
 const bankTx = alias(bankTransactions, "bank_tx");
 const account = alias(bankAccounts, "account");
+
+/** 跨月配對以交易日為準。投資日期依民國年與西元年分別取最早一筆再比較。 */
+export async function findEarliestActivityMonth(db: D1Database) {
+  const rows = await createDrizzle(db).all<{ day: string | null }>(sql`
+    SELECT MIN(${bankTransactionDay}) AS day
+    FROM bank_transactions txn JOIN bank_accounts account ON account.id = txn.account_id
+    WHERE ${visibleBankTransactionFilter} AND ${bankTransactionDay} > ''
+    UNION ALL
+    SELECT MIN(${invoiceDay}) FROM invoices
+    WHERE NOT EXISTS (
+      SELECT 1 FROM invoice_transaction_preferences link
+      JOIN bank_transactions txn ON txn.id = link.transaction_id
+      JOIN bank_accounts account ON account.id = txn.account_id
+      WHERE link.invoice_id = invoices.id AND link.decision = 'linked'
+        AND ${visibleBankTransactionFilter}
+    )
+    UNION ALL
+    SELECT MIN(effective_date) FROM investment_transactions
+    WHERE effective_date >= '1' AND ${isNotSupersededInvestmentTransaction()}
+    UNION ALL
+    SELECT MIN(effective_date) FROM investment_transactions
+    WHERE effective_date >= '0' AND effective_date < '1' AND ${isNotSupersededInvestmentTransaction()}
+  `);
+  return (
+    rows
+      .flatMap(({ day }) =>
+        day ? [normalizeFinancialDate(day).slice(0, 7)] : [],
+      )
+      .sort()[0] ?? null
+  );
+}
 
 export async function listInvoiceTransactionPreferences(
   db: D1Database,

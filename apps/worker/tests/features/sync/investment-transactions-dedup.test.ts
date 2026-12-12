@@ -4,6 +4,7 @@ import {
   listInvestmentTransactions,
   listInvestmentTransactionsInRange,
 } from "../../../src/features/investments/repository";
+import { findEarliestActivityMonth } from "../../../src/features/activity/repository";
 import { findActivitySearchDays } from "../../../src/features/activity/search-repository";
 import { investmentTransactionRecord } from "../../../src/features/sync/record-mapper";
 import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
@@ -73,6 +74,22 @@ describe("投資交易紀錄跨來源去重（隔離 D1）", () => {
       db.prepare("DELETE FROM sync_jobs"),
       db.prepare("DELETE FROM sync_write_staging"),
     ]);
+  });
+
+  it("歷史活動的起始月份與月份查詢都涵蓋民國年成交", async () => {
+    expect(await findEarliestActivityMonth(db)).toBeNull();
+    await write(db, {
+      connectorId: "tdcc",
+      sourceId: "historical",
+      tradeDate: "0112-12-31T00:00:00.000Z",
+      code: "113",
+    });
+    expect(await findEarliestActivityMonth(db)).toBe("2023-12");
+    const rows = await listInvestmentTransactionsInRange(db, {
+      from: "2023-12-01",
+      to: "2024-01-01",
+    });
+    expect(rows.map((row) => row.sourceId)).toEqual(["historical"]);
   });
 
   it("集保買賣與永豐同一筆成交只顯示永豐，民國年與西元日期格式都能對上", async () => {

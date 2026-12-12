@@ -154,6 +154,10 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
   });
 
   it("月收支只在扣款月份計入一次", async () => {
+    const bounds = await activityRoutes.request("/activity/bounds", undefined, {
+      DB: db,
+    });
+    expect(await bounds.json()).toEqual({ earliestMonth: "2026-10" });
     expect((await getMonthlyCashFlow(db, "2026-08")).expense).toBe(0);
     expect((await getMonthlyCashFlow(db, "2026-10")).expense).toBe(980);
   });

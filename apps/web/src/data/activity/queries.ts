@@ -1,9 +1,18 @@
-import type { ActivityItem } from "@taiwan-fin-hub/shared";
-import { infiniteQueryOptions } from "@tanstack/svelte-query";
+import type {
+  ActivityBoundsResponse,
+  ActivityItem,
+} from "@taiwan-fin-hub/shared";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/svelte-query";
 import type { ApiClient } from "@/shared/api/client";
 import type { BankData } from "@/data/bank/types";
 import type { InvoiceSummaryRow } from "@/data/invoices/types";
 import type { InvestmentTransactionRow } from "@/data/investments/types";
+
+export const activityBoundsQuery = (getApi: () => ApiClient) =>
+  queryOptions({
+    queryKey: ["bank", "activity-bounds"],
+    queryFn: () => getApi().get<ActivityBoundsResponse>("/api/activity/bounds"),
+  });
 
 export interface ActivitySearchPage {
   items: ActivityItem[];
