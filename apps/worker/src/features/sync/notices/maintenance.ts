@@ -35,18 +35,31 @@ function timeOffset(value: string) {
 
 function affectedService(
   bank: NoticeBank,
-  text: string,
+  context: string,
 ): BankMaintenanceNotice["service"] | null {
+  // 排除照常運作的子句，避免把同一時段內未停用的服務一併列入。
+  const clauses = context
+    .split(/[。;!]|(?<=暫停服務|停止服務|暫停交易|正常運作|不受影響),/)
+    .filter(
+      (part) => !/不受(?:此次|本次)?影響|正常運作|照常提供|仍可使用/.test(part),
+    );
+  const text = clauses.join("。");
+  if (!maintenanceWords.test(text)) return null;
+  const listed = clauses.some(
+    (part) =>
+      /暫停|停止|停用|中斷|無法使用/.test(part) &&
+      /(?:^|暫停|停止|本行之?|[:、,及與])(?:網路銀行|網銀|行動銀行)(?=$|[、,及與]|等?服務|暫停|停止)/.test(
+        part,
+      ),
+  );
   // 官網同時公告非網銀服務，例如只有轉帳、換匯或基金交易暫停。
   const online = /網路銀行|網銀|MMA金融交易網|網行銀|網路\/行動銀行/.test(text);
   const mobile = /行動銀行|行銀|行動App|銀行App|NewNewBank|網銀\(?含App/i.test(
     text,
   );
   const broad =
-    // 網銀在暫停服務清單中單獨列出時，代表整個服務暫停，不只是其中的特定交易。
-    /[、,](?:網路銀行|網銀|行動銀行)[、,]|所有交易及查詢|帳戶查詢|餘額查詢/.test(
-      text,
-    ) ||
+    listed ||
+    /所有交易及查詢|帳戶查詢|餘額查詢/.test(text) ||
     /(?:網銀|行動銀行|網路銀行|App)(?:將|皆|均|全面|暫時|停止|暫停|無法|提供|使用|進行|所有|各項|系統){0,5}(?:服務|維護|登入|查詢)/i.test(
       text,
     );

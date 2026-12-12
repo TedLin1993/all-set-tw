@@ -134,6 +134,26 @@ it("只在失敗當下比對相關服務，排除維護結束、驗證錯誤與�
   ).toBeNull();
 });
 
+it.each([
+  ["暫停服務：網路銀行、ATM及繳費", "online"],
+  ["暫停服務：ATM、網路銀行、繳費", "online"],
+  ["暫停服務：繳費服務，網銀，ATM", "online"],
+  ["暫停服務：ATM、繳費及網路銀行", "online"],
+  ["暫停基金交易。ATM、網銀、行動銀行轉帳服務不受影響", null],
+  ["網路銀行暫停服務。行動銀行不受影響", "online"],
+  ["網路銀行暫停服務，行動銀行正常運作", "online"],
+  ["暫停基金交易。可使用ATM、網銀、行動銀行", null],
+  ["僅暫停網路銀行轉帳服務", null],
+])("依暫停範圍判斷公告中的服務：%s", (text, expected) => {
+  const notice = matchMaintenance(
+    "hncb",
+    `2030/01/02 07:30~10:00 ${text}`,
+    "",
+    at,
+  );
+  expect(notice?.service ?? null).toBe(expected);
+});
+
 it("只跟進官方明細，跨日公告標示海外限制，來源失敗仍能取得原同步狀態", async () => {
   const env = {} as Env;
   const job = {
