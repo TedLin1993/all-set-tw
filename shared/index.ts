@@ -1,4 +1,5 @@
 export * from "./connector-catalog";
+export * from "./bank-notices";
 export * from "./exchange-rates";
 export * from "./investments";
 export * from "./api/errors";

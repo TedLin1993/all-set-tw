@@ -180,7 +180,7 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     preferredWeekdays: [1],
     lastStatus: "failed",
     lastError: "將來銀行 API：transport",
-    lastErrorCode: "TEST_TRANSPORT" as string | null,
+    lastErrorCode: "SYNC_FAILED" as string | null,
     lastRunAt: "2026-09-28T01:05:00Z",
     lastSuccessAt: "2026-09-27T01:05:00Z",
     manualRun: null as Record<string, unknown> | null,
@@ -192,6 +192,20 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
+    if (path === "/api/connectors/nextbank/maintenance-notice") {
+      return route.fulfill({
+        json: {
+          lastRunAt: job.lastRunAt,
+          notice: {
+            url: "https://www.nextbank.com.tw/announcement/example",
+            startsAt: "2026-09-28T00:00:00Z",
+            endsAt: "2026-09-28T02:00:00Z",
+            service: "both",
+            overseasOnly: true,
+          },
+        },
+      });
+    }
     if (path === "/api/connectors/nextbank/sync") {
       syncCalls++;
       if (request.postDataJSON()?.captcha === "A1234") {
@@ -272,6 +286,14 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
   });
   await page.goto("/#/data-sources");
   await page.getByRole("button", { name: "管理將來銀行", exact: true }).click();
+  const notice = page.getByRole("complementary", { name: "銀行公告" });
+  await expect(notice).toContainText("台灣以外地區");
+  await expect(notice).toContainText("10:00");
+  await expect(notice.getByRole("link")).toHaveAttribute(
+    "href",
+    "https://www.nextbank.com.tw/announcement/example",
+  );
+  await expect(page.getByText(/最近失敗原因：無法連線到銀行/)).toBeVisible();
   await page.getByRole("button", { name: "改用手動驗證", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("無法取得驗證碼");
   await expect(page.getByRole("alert")).toContainText(
@@ -283,6 +305,7 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     page.getByRole("img", { name: "將來銀行圖形驗證碼" }),
   ).toBeVisible();
   const submit = page.getByRole("button", { name: "驗證並同步", exact: true });
+  await expect(notice).toHaveCount(0);
   await expect(submit).toBeDisabled();
   await page.getByRole("textbox", { name: /驗證碼/ }).fill("A1234");
   await submit.click();
