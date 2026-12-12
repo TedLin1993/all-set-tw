@@ -84,15 +84,11 @@ describe("Cathay loan scraping completeness", () => {
     const dom = new JSDOM(tableHtml, { url: overviewUrl });
     const page = fakePage(dom.window.document);
     const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    const evaluate = page.evaluate.bind(page);
-    vi.spyOn(page, "evaluate").mockImplementation((async (
-      callback: unknown,
-      ...args: unknown[]
-    ) => {
+    vi.mocked(page.evaluate).mockImplementation((async (callback: unknown) => {
       if (callback === extractCathayLoanOverviewDom) {
         throw new Error("PRIVATE_PAGE_CONTENT_SENTINEL");
       }
-      return (evaluate as (...input: unknown[]) => unknown)(callback, ...args);
+      return undefined;
     }) as Page["evaluate"]);
 
     await expect(scrapeLoans(page)).rejects.toThrow(

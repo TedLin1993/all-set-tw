@@ -260,4 +260,31 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
       ),
     ).toEqual([expected]);
   });
+
+  it("搜尋先排除日期區間外的交易，可從同一天接續翻頁", async () => {
+    await db
+      .prepare(
+        `
+      WITH RECURSIVE seq(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM seq WHERE i < 147)
+      INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date, amount, currency, description, created_at, updated_at)
+      SELECT 'page-' || i, 'esun', 'deposit-1', 'page-' || i,
+        date('2025-12-31', '-' || (i / 4) || ' days'), -i-1, 'TWD', '分頁測試', '2025-12-31', '2025-12-31'
+      FROM seq
+    `,
+      )
+      .run();
+    const input = { q: "分頁測試", from: "2025-11-26", to: "2025-11-27" };
+    const result = await searchActivity(db, input);
+    expect(result.items).toHaveLength(8);
+    const first = await searchActivity(db, { q: input.q });
+    expect(first.items).toHaveLength(30);
+    const second = await searchActivity(db, { q: input.q }, first.items.at(-1));
+    expect(second.items).toHaveLength(30);
+    expect(activityDateKey(second.items[0]!)).toBe(
+      activityDateKey(first.items[29]!),
+    );
+    expect(
+      new Set([...first.items, ...second.items].map((item) => item.id)).size,
+    ).toBe(60);
+  });
 });
