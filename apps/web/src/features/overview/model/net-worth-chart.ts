@@ -45,11 +45,11 @@ export const NET_WORTH_ASSET_SERIES: Array<{
   label: string;
   color: string;
 }> = [
-  { key: "stock", label: "股票/ETF", color: "#6574cd" },
-  { key: "fund", label: "基金", color: "#9b6bb0" },
-  { key: "crypto", label: "加密貨幣", color: "#c0703a" },
-  { key: "deposit", label: "存款", color: "#3e6f7c" },
-  { key: "manual", label: "其他資產", color: "#b5853f" },
+  { key: "stock", label: "股票/ETF", color: "var(--chart-stock, #6574cd)" },
+  { key: "fund", label: "基金", color: "var(--chart-fund, #9b6bb0)" },
+  { key: "crypto", label: "加密貨幣", color: "var(--chart-crypto, #c0703a)" },
+  { key: "deposit", label: "存款", color: "var(--color-steel)" },
+  { key: "manual", label: "其他資產", color: "var(--chart-manual, #b5853f)" },
 ];
 
 export const NET_WORTH_DEFAULT_ASSETS: NetWorthAssetType[] = [

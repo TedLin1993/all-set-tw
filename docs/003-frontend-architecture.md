@@ -317,6 +317,7 @@ Vite 開發伺服器將 `/mcp` 轉到本機 Worker，讓頁面顯示的網址可
 桌面「設定 → 關於」與手機「更多 → 關於」提供「外觀」選項。
 
 - `styles.css` 的深色主題只覆寫色票變數（`ink`、`paper`、`moss`、`coral`、`steel`、`inverse` 與 shadcn 變數），元件不需逐一加 `dark:`。
+- `steel`、`coral` 用於文字與圖表，搭配白字的實色背景使用 `bg-steel-solid`、`bg-coral-solid`。資產走勢與圖例共用色票，深色模式透過 `--chart-*` 調整各系列。
 - `ink` 在深色主題是淺色字：文字、邊框與淡色底（`text-ink`、`border-ink/10`、`bg-ink/5`）可直接使用；深色底＋白字的區塊（側欄、主要按鈕、提示、遮罩）使用 `bg-inverse`。
 - 卡片等表面使用 `bg-card`，不要用 `bg-white`；提醒色沿用 `amber`、`emerald` 既有色階，深色主題已在 `styles.css` 反向對應，新增其他色階時要一併補上。
 

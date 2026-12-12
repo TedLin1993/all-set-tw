@@ -261,7 +261,7 @@
   >
     {#each settingTabs as tab (tab.view)}
       <button
-        class={`min-h-11 shrink-0 rounded-t-lg px-4 text-sm font-semibold transition ${isActiveTab(tab.view) ? "bg-muted text-steel" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
+        class={`min-h-11 shrink-0 rounded-t-lg px-4 text-sm font-semibold transition ${isActiveTab(tab.view) ? "bg-muted text-steel dark:bg-steel/10 dark:shadow-[inset_0_-2px_0_var(--color-steel)]" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground"}`}
         aria-current={isActiveTab(tab.view) ? "page" : undefined}
         onclick={() => navigate(tab.view)}>{tab.label}</button
       >
@@ -749,7 +749,7 @@
             </p>
             {#if syncJobsState === "ready"}
               <button
-                class="mt-4 rounded-lg bg-steel px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-steel/90"
+                class="mt-4 rounded-lg bg-steel-solid px-3.5 py-2 text-sm font-semibold text-white transition hover:bg-steel-solid/90"
                 onclick={() =>
                   actionSource
                     ? openConnector(actionSource.id)
