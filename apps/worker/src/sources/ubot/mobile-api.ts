@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -354,7 +355,7 @@ class UbotMobileSession {
       );
       throw new UbotConnectionError(
         rsaKeyRes.rtnMsg
-          ? `聯邦 New New Bank 連線失敗 (${RSA_KEY_API})：${rsaKeyRes.rtnMsg} (${rsaKeyRes.rtnCode})`
+          ? `聯邦 New New Bank 連線失敗 (${RSA_KEY_API})：${ubotFailureReason(rsaKeyRes)}`
           : undefined,
       );
     }
@@ -373,7 +374,7 @@ class UbotMobileSession {
       );
       throw new UbotConnectionError(
         reqecKeyRes.rtnMsg
-          ? `聯邦 New New Bank 連線失敗 (${REQEC_KEY_API})：${reqecKeyRes.rtnMsg} (${reqecKeyRes.rtnCode})`
+          ? `聯邦 New New Bank 連線失敗 (${REQEC_KEY_API})：${ubotFailureReason(reqecKeyRes)}`
           : undefined,
       );
     }
@@ -405,7 +406,7 @@ class UbotMobileSession {
         ),
       );
       throw new UbotVerificationRequiredError(
-        `聯邦 New New Bank 拒絕登入：${loginRes.rtnMsg || "未提供原因"} (${loginRes.rtnCode})。請確認身分證字號、使用者代號與使用者密碼後再同步。`,
+        `聯邦 New New Bank 拒絕登入：${ubotFailureReason(loginRes)}。請確認身分證字號、使用者代號與使用者密碼後再同步。`,
       );
     }
 
@@ -423,7 +424,7 @@ class UbotMobileSession {
       ) {
         throw new UbotVerificationRequiredError(
           loginRes.rtnMsg
-            ? `聯邦 New New Bank 登入失敗：${loginRes.rtnMsg} (${loginRes.rtnCode})`
+            ? `聯邦 New New Bank 登入失敗，請確認登入資料 (${safeReturnCode(loginRes.rtnCode)})`
             : "聯邦 New New Bank 登入失敗，請確認身分證字號、使用者代號與使用者密碼。",
         );
       }
@@ -434,7 +435,7 @@ class UbotMobileSession {
       }
       throw new UbotConnectionError(
         loginRes.rtnMsg
-          ? `聯邦 New New Bank 登入未完成：${loginRes.rtnMsg} (${loginRes.rtnCode})`
+          ? `聯邦 New New Bank 登入未完成：${ubotFailureReason(loginRes)}`
           : undefined,
       );
     }
@@ -482,7 +483,7 @@ class UbotMobileSession {
       );
       throw new UbotConnectionError(
         envelope.rtnMsg
-          ? `聯邦 New New Bank 查詢失敗 (${apiName})：${envelope.rtnMsg} (${envelope.rtnCode})`
+          ? `聯邦 New New Bank 查詢失敗 (${apiName})：${ubotFailureReason(envelope)}`
           : undefined,
       );
     }
@@ -644,17 +645,24 @@ class UbotMobileSession {
           `聯邦 New New Bank 回傳轉址 HTTP ${response.status}。`,
         );
       }
-      const payload = await readLimitedJson(response);
+      if (response.status >= 500) {
+        throw new UbotConnectionError(
+          `聯邦 New New Bank 同步失敗，${await bankHttpFailure(response)}。`,
+        );
+      }
+      const payload = await readLimitedJson(response).catch((error) => {
+        if (!response.ok)
+          throw new UbotConnectionError(
+            `聯邦 New New Bank 回傳 HTTP ${response.status}。`,
+          );
+        throw error;
+      });
       const envelope = isRecord(payload)
         ? readUbotEnvelope(payload)
         : undefined;
       if (!response.ok) {
         // 登入請求的含碼 4xx（含 401／403）交由登入流程顯示銀行代碼與確認帳密提示。
-        if (
-          options.allowHttpError &&
-          response.status < 500 &&
-          envelope?.rtnCode
-        ) {
+        if (options.allowHttpError && envelope?.rtnCode) {
           return { httpStatus: response.status, ...envelope };
         }
         if (response.status === 401 || response.status === 403) {
@@ -664,7 +672,7 @@ class UbotMobileSession {
         }
         throw new UbotConnectionError(
           envelope?.rtnCode
-            ? `聯邦 New New Bank 伺服器錯誤 HTTP ${response.status} (${apiName})：${envelope.rtnMsg} (${envelope.rtnCode})。`
+            ? `聯邦 New New Bank 伺服器錯誤 HTTP ${response.status} (${apiName})：${ubotFailureReason(envelope)}。`
             : `聯邦 New New Bank 伺服器錯誤 HTTP ${response.status} (${apiName})。`,
         );
       }
@@ -680,9 +688,10 @@ class UbotMobileSession {
       ) {
         throw error;
       }
-      const message = error instanceof Error ? error.message : String(error);
       throw new UbotConnectionError(
-        `聯邦 New New Bank 連線失敗 (${apiName})：${message}`,
+        controller.signal.aborted
+          ? "聯邦 New New Bank 連線逾時。"
+          : "聯邦 New New Bank 無法連線到銀行。",
       );
     } finally {
       clearTimeout(timeout);
@@ -712,6 +721,16 @@ class UbotMobileSession {
       }
     }
   }
+}
+
+function ubotFailureReason({
+  rtnMsg,
+  rtnCode,
+}: {
+  rtnMsg: string;
+  rtnCode: string;
+}) {
+  return `${bankServiceReason(rtnMsg) ?? "未提供可顯示的原因"} (${safeReturnCode(rtnCode)})`;
 }
 
 function readUbotEnvelope(payload: JsonRecord) {

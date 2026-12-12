@@ -200,7 +200,7 @@ export async function syncNextbank(
     );
   } catch (error) {
     if (error instanceof NextbankApiError && error.kind === "captcha") {
-      throw new NextbankCaptchaRequiredError("將來銀行需要重新驗證：captcha。");
+      throw new NextbankCaptchaRequiredError(error.message);
     }
     if (
       error instanceof NextbankApiError &&
@@ -211,7 +211,7 @@ export async function syncNextbank(
         "account_unavailable",
       ].includes(error.kind)
     ) {
-      throw new NeedsUserActionError(`將來銀行需要重新驗證：${error.kind}。`);
+      throw new NeedsUserActionError(error.message);
     }
     throw error;
   } finally {

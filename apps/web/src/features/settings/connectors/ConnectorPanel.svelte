@@ -6,6 +6,7 @@
     useQueryClient,
   } from "@tanstack/svelte-query";
   import {
+    ExternalLink,
     KeyRound,
     Mail,
     RefreshCw,
@@ -14,7 +15,6 @@
     Smartphone,
   } from "@lucide/svelte";
   import CaptchaBankConnectionHelp from "./CaptchaBankConnectionHelp.svelte";
-  import BankNotice from "./BankNotice.svelte";
   import ConnectionProgress from "./ConnectionProgress.svelte";
   import CtbcVerification from "./CtbcVerification.svelte";
   import SinotradeConnection from "./SinotradeConnection.svelte";
@@ -25,7 +25,7 @@
   import Select from "@/shared/ui/Select.svelte";
   import TimePicker from "@/shared/ui/TimePicker.svelte";
   import {
-    canCheckBankNotice,
+    bankNoticePages,
     connectorCatalog,
     type ConnectorCapability,
   } from "@taiwan-fin-hub/shared";
@@ -159,15 +159,7 @@
     ),
   );
   const syncBusy = $derived(Boolean(job?.running && job.phase !== "stalled"));
-  const noticeBank = $derived(
-    !demoMode &&
-      job?.configured &&
-      !job.running &&
-      job.lastStatus === "failed" &&
-      canCheckBankNotice(connectorId, job.lastErrorCode, job.lastError)
-      ? connectorId
-      : null,
-  );
+  const noticeUrl = $derived(bankNoticePages[connectorId]);
   const hasUnsavedDraftOrVerification = $derived(
     fields.some(
       (field) =>
@@ -1191,8 +1183,15 @@
 </script>
 
 {#snippet bankNotice()}
-  {#if noticeBank && job?.lastRunAt && !bankCaptchaImage && !sync.isPending && !prepareCaptchaBank.isPending && !verifyCaptchaBank.isPending && !interruptedSync && bankOperation !== "success"}
-    <BankNotice {api} bank={noticeBank} lastRunAt={job.lastRunAt} />
+  {#if noticeUrl && !demoMode && (error || job?.lastStatus === "failed" || job?.lastStatus === "needs_user_action") && !bankCaptchaImage && !syncBusy && !sync.isPending && !prepareCaptchaBank.isPending && !verifyCaptchaBank.isPending && !interruptedSync && bankOperation !== "success"}
+    <a
+      href={noticeUrl}
+      target="_blank"
+      rel="noopener noreferrer"
+      class="mt-2 inline-flex items-center gap-1 text-sm text-steel underline underline-offset-4"
+    >
+      查看銀行官方公告 <ExternalLink class="size-3.5" />
+    </a>
   {/if}
 {/snippet}
 
@@ -1818,11 +1817,6 @@
             ? `上次同步：${job.lastError}`
             : "上次同步失敗，但未取得錯誤原因。"}
       </p>
-      {#if noticeBank && (error || job?.lastError)?.endsWith("資料同步暫時無法完成。")}
-        <p class="mt-1 text-sm text-muted-foreground">
-          這次同步未記錄詳細原因，請稍後再試。
-        </p>
-      {/if}
     {/if}
     {#if interruptedSync}<p
         class="mt-2 text-sm text-muted-foreground"

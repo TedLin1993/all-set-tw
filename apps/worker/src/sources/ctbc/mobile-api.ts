@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import { CtbcVerificationRequiredError } from "./errors";
 export { CtbcVerificationRequiredError } from "./errors";
@@ -736,7 +737,9 @@ class CtbcMobileSession {
             status: response.status,
           }),
         );
-        throw new CtbcConnectionError("中國信託行動銀行服務暫時無法連線。");
+        throw new CtbcConnectionError(
+          `中國信託同步失敗，${await bankHttpFailure(response)}。`,
+        );
       }
       const text = await response.text();
       let data: unknown;
@@ -761,7 +764,11 @@ class CtbcMobileSession {
           detail: safeTransportDetail(error),
         }),
       );
-      throw new CtbcConnectionError("中國信託行動銀行服務暫時無法連線。");
+      throw new CtbcConnectionError(
+        controller.signal.aborted
+          ? "中國信託行動銀行連線逾時。"
+          : "中國信託行動銀行服務暫時無法連線。",
+      );
     } finally {
       clearTimeout(timeout);
     }
@@ -847,7 +854,13 @@ class CtbcMobileSession {
         "中國信託登入需要重新驗證，請先至官方 App 完成驗證。",
       );
     }
-    throw new CtbcConnectionError("中國信託資料同步暫時無法完成。");
+    const reason =
+      bankServiceReason(response.message) ?? bankServiceReason(response.desc);
+    throw new CtbcConnectionError(
+      reason
+        ? `中國信託同步失敗，${reason}。`
+        : "中國信託資料同步暫時無法完成。",
+    );
   }
 
   private loginDiagnostics(response: JsonRecord) {

@@ -658,11 +658,9 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 - `GET /api/sync-jobs` 以有效的 connector lock、電子發票與集保的 active run，或 queued 背景手動 run 判斷 `running`，並提供 `runId`、`phase`、`lastProgressAt`、`retryAfterSeconds`、`lastErrorCode`，以及各來源最近一筆背景手動 run（`manualRun`）。
 - `phase` 在排隊中的背景手動 run 為 `queued`，一般同步為 `lock_phase`，舊鎖沒有階段時為 `processing`；durable run 的 `stalled` 表示可以補送。有效 chunk lease 的剩餘時間是最短重試等待，不是預估完成時間。一般同步的 `lastProgressAt` 可能來自 heartbeat，durable run 則不把 lease 續租當成進度。
 
-### 銀行維護公告
+### 銀行同步失敗原因
 
-`GET /api/connectors/:connectorId/maintenance-notice` 由 `features/sync/notices` 讀取該來源最近一次 `all` 同步結果。只有可能與維護相關的失敗才會查詢銀行公開公告。成功、等待驗證、有效鎖及 Demo 模式均略過。此查詢獨立於同步執行，不更動鎖、排程、登入狀態或原始錯誤。
-
-公告以台灣時間比對失敗時間、服務範圍與海外限制。只跟進同源且符合公告路徑的明細，最多三則。樂天與遠東商銀的公告使用獨立 Browser Run 工作階段，會消耗瀏覽器額度。其餘來源直接讀取公開頁面或公告 API。公告讀取失敗時回傳 `lookupFailed`，不快取此結果。快取依銀行與失敗時間區分，保留結果十分鐘，不保存網頁原文或銀行憑證。
+同步失敗只依據該次銀行回應或連線結果。連接器保留可安全顯示的原因、HTTP 狀態或逾時資訊，不額外抓取官網公告或推論維護時段。
 
 ## 同步資料寫入
 

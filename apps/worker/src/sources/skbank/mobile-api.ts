@@ -1,3 +1,4 @@
+import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -521,24 +522,19 @@ class SkbankMobileSession {
         signal: controller.signal,
       });
       if (!response.ok) {
-        await response.body?.cancel();
+        const failure = await bankHttpFailure(response);
         if (response.status === 401 || response.status === 403) {
           throw new SkbankVerificationRequiredError(
             "新光銀行登入狀態已失效，請重新同步。",
           );
         }
-        throw requestError(path, `銀行回傳 HTTP ${response.status}`);
+        throw requestError(path, failure);
       }
       const payload = await readLimitedJson(response, path);
       if (!isRecord(payload)) throw new SkbankProtocolError();
-      if (
-        stringValue(payload.ReturnCode) !== "0000" &&
-        /系統維護中|維護作業中|系統維護期間|正在進行系統維護/.test(
-          stringValue(payload.ReturnMessage),
-        )
-      ) {
-        throw requestError(path, "銀行回報系統正在維護");
-      }
+      const reason = bankServiceReason(payload.ReturnMessage);
+      if (stringValue(payload.ReturnCode) !== "0000" && reason)
+        throw requestError(path, reason);
       return {
         returnCode: stringValue(payload.ReturnCode),
         returnMessage: stringValue(payload.ReturnMessage),

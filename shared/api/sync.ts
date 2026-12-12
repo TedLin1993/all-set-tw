@@ -92,17 +92,3 @@ export interface SyncJobResponse {
   /** 最近一次背景手動同步；電子發票與集保使用各自的 durable run，固定為 null。 */
   manualRun: ManualSyncRunSummary | null;
 }
-
-export interface BankMaintenanceNotice {
-  url: string;
-  startsAt: string;
-  endsAt: string;
-  service: "online" | "mobile" | "both" | "card" | "system";
-  overseasOnly: boolean;
-}
-
-export interface BankNoticeResponse {
-  lastRunAt: string | null;
-  notice: BankMaintenanceNotice | null;
-  lookupFailed?: boolean;
-}

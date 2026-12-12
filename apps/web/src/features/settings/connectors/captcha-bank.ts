@@ -16,7 +16,9 @@ export function captchaBankFailureMessage(error: unknown) {
   // 來源訊息若已提示重新取得驗證碼，避免重複追加。
   const needsHint =
     error instanceof ApiRequestError &&
-    !/格式已(?:變更|改變)|重新取得驗證碼/.test(message);
+    !/格式已(?:變更|改變)|重新取得驗證碼|銀行回報|銀行登入頁顯示|HTTP \d{3}|無法連線|連線逾時|回應逾時/.test(
+      message,
+    );
   return needsHint ? `${message} 請重新取得驗證碼。` : message;
 }
 

@@ -179,7 +179,7 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     preferredWeekday: 1,
     preferredWeekdays: [1],
     lastStatus: "failed",
-    lastError: "將來銀行 API：transport",
+    lastError: "將來銀行同步失敗，銀行回報系統正在維護（HTTP 503）。",
     lastErrorCode: "SYNC_FAILED" as string | null,
     lastRunAt: "2026-09-28T01:05:00Z",
     lastSuccessAt: "2026-09-27T01:05:00Z",
@@ -192,20 +192,6 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     const request = route.request();
     const path = new URL(request.url()).pathname;
     if (!path.startsWith("/api/")) return route.continue();
-    if (path === "/api/connectors/nextbank/maintenance-notice") {
-      return route.fulfill({
-        json: {
-          lastRunAt: job.lastRunAt,
-          notice: {
-            url: "https://www.nextbank.com.tw/announcement/example",
-            startsAt: "2026-09-28T00:00:00Z",
-            endsAt: "2026-09-28T02:00:00Z",
-            service: "both",
-            overseasOnly: true,
-          },
-        },
-      });
-    }
     if (path === "/api/connectors/nextbank/sync") {
       syncCalls++;
       if (request.postDataJSON()?.captcha === "A1234") {
@@ -286,14 +272,16 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
   });
   await page.goto("/#/data-sources");
   await page.getByRole("button", { name: "管理將來銀行", exact: true }).click();
-  const notice = page.getByRole("complementary", { name: "銀行公告" });
-  await expect(notice).toContainText("台灣以外地區");
-  await expect(notice).toContainText("10:00");
-  await expect(notice.getByRole("link")).toHaveAttribute(
+  const notice = page.getByRole("link", { name: "查看銀行官方公告" });
+  await expect(notice).toHaveAttribute(
     "href",
-    "https://www.nextbank.com.tw/announcement/example",
+    /^https:\/\/www\.nextbank\.com\.tw\/announcement\//,
   );
-  await expect(page.getByText(/最近失敗原因：無法連線到銀行/)).toBeVisible();
+  await expect(
+    page.getByText(
+      /最近失敗原因：將來銀行同步失敗，銀行回報系統正在維護（HTTP 503）/,
+    ),
+  ).toBeVisible();
   await page.getByRole("button", { name: "改用手動驗證", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("無法取得驗證碼");
   await expect(page.getByRole("alert")).toContainText(
