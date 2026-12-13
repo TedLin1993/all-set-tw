@@ -9,22 +9,19 @@
   } from "@/data/investments/queries";
   import type { ApiClient } from "@/shared/api/client";
   import { isFailedWithoutData } from "@/shared/api/query-state";
-  import {
-    formatCompactTwd,
-    formatCurrency,
-    rateMap,
-  } from "@/shared/format/financial";
+  import { formatCurrency, rateMap } from "@/shared/format/financial";
+  import { tick } from "svelte";
+  import NetWorthSummary, {
+    type AssetSection,
+  } from "@/shared/ui/NetWorthSummary.svelte";
+  import { createAssetSync } from "@/data/assets/asset-sync.svelte";
   import EmptyState from "@/shared/ui/EmptyState.svelte";
   import CryptoWorkspace from "./components/CryptoWorkspace.svelte";
   import InvestmentHoldings from "./components/InvestmentHoldings.svelte";
   import InstitutionDetails from "./components/InstitutionDetails.svelte";
   import InvestmentWorkspace from "./components/InvestmentWorkspace.svelte";
   import ManualAssets from "./ManualAssets.svelte";
-  import { calculateAssetSummary, isSettledManualAsset } from "./model/summary";
-  import {
-    isCryptoPosition,
-    listedHoldingCount,
-  } from "@/data/investments/holding-groups";
+  import { calculateAssetSummary } from "./model/summary";
   import type { InstitutionAssetGroup } from "./model/summary";
 
   type LedgerItem =
@@ -45,10 +42,7 @@
   const investments = createQuery(() => investmentsQuery(() => api));
   const trades = createQuery(() => investmentTransactionsQuery(() => api));
   const manual = createQuery(() => manualAssetsQuery(() => api));
-  // 筆數不含已結清（估值為 0）的資產；區塊是否顯示仍看全部，已結清的才找得到。
-  const activeManualCount = $derived(
-    (manual.data ?? []).filter((asset) => !isSettledManualAsset(asset)).length,
-  );
+  const sync = createAssetSync(() => api);
   const rates = createQuery(() => exchangeRatesQuery(() => api));
 
   const summary = $derived(
@@ -60,19 +54,12 @@
     }),
   );
   const rateLookup = $derived(rateMap(rates.data));
-  // 加密貨幣與集保等證券投資分成兩個大類；交易紀錄只有證券投資有。
-  const securityPositions = $derived(
-    (investments.data ?? []).filter((row) => !isCryptoPosition(row)),
-  );
-  const cryptoPositions = $derived(
-    (investments.data ?? []).filter(isCryptoPosition),
-  );
-  const holdingCount = $derived(
-    listedHoldingCount(securityPositions, rateLookup),
-  );
-  const cryptoHoldingCount = $derived(
-    listedHoldingCount(cryptoPositions, rateLookup),
-  );
+  const {
+    securityPositions,
+    cryptoPositions,
+    holdingCount,
+    cryptoHoldingCount,
+  } = $derived(summary);
   const exchangeCount = $derived(
     new Set(cryptoPositions.map((row) => row.connectorId)).size,
   );
@@ -126,6 +113,38 @@
   );
   const mobileExpandedKey = $derived(expandedKey);
 
+  let desktopLedger = $state<HTMLElement>();
+  async function openAsset(section: AssetSection) {
+    selectedKey =
+      section === "bank"
+        ? summary.institutionGroups.find((group) => group.accounts.length)?.key
+        : section;
+    if (section === "bank") expandedKey = null;
+    await tick();
+    if (desktopLedger?.offsetWidth) {
+      const row = desktopLedger.querySelector<HTMLButtonElement>(
+        'button[aria-pressed="true"]',
+      );
+      row?.focus({ preventScroll: true });
+      row?.scrollIntoView({ block: "nearest" });
+      desktopLedger.scrollIntoView({ block: "nearest" });
+    } else {
+      const heading = document.getElementById("asset-" + section);
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView({ block: "start" });
+    }
+  }
+
+  let pendingSection = window.history.state?.assetSection as
+    AssetSection | undefined;
+  $effect(() => {
+    if (!loading && !failed && pendingSection && ledgerItems.length) {
+      const section = pendingSection;
+      pendingSection = undefined;
+      void openAsset(section);
+    }
+  });
+
   function toggleMobile(key: string) {
     expandedKey = mobileExpandedKey === key ? null : key;
   }
@@ -156,100 +175,15 @@
       </div>
     {/if}
 
-    <section class="min-w-0 pt-3 md:pt-2" aria-label="淨資產">
-      <div>
-        <p class="text-sm text-subtle">淨資產</p>
-        <p
-          class="mt-3 break-all text-[clamp(2rem,7vw,2.75rem)] leading-tight font-semibold tracking-tight tabular-nums"
-        >
-          {formatCurrency(summary.netWorth)}
-        </p>
-        <div class="mt-3 grid gap-1 text-caption text-subtle">
-          <p>
-            {summary.hasUnknownCardBalance
-              ? "信用卡負債資料不完整"
-              : summary.cardDebt < 0
-                ? `已計入 ${formatCurrency(-summary.cardDebt)} 信用卡溢繳餘額`
-                : `已扣除 ${formatCurrency(summary.cardDebt)} 信用卡負債`}
-          </p>
-          <p>
-            {summary.hasUnknownLoanBalance
-              ? "貸款負債資料不完整"
-              : `已扣除 ${formatCurrency(summary.loanDebt)} 貸款負債`}
-          </p>
-        </div>
-      </div>
-      <div
-        class={`mt-6 grid gap-3 md:gap-6 ${cryptoPositions.length > 0 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"}`}
-      >
-        <div class="min-w-0">
-          <p class="text-caption text-subtle">銀行與現金</p>
-          <p
-            class="mt-2 text-lg font-medium tracking-tight tabular-nums md:hidden"
-          >
-            {formatCompactTwd(summary.bankTotal)}
-          </p>
-          <p
-            class="mt-2 hidden break-all text-2xl font-semibold tracking-tight tabular-nums md:block"
-          >
-            {formatCurrency(summary.bankTotal)}
-          </p>
-          <p class="mt-1 text-caption text-subtle">
-            {summary.depositAccountCount} 個帳戶
-          </p>
-        </div>
-        <div class="min-w-0">
-          <p class="text-caption text-subtle">投資</p>
-          <p
-            class="mt-2 text-lg font-medium tracking-tight tabular-nums md:hidden"
-          >
-            {formatCompactTwd(summary.investmentTotal)}
-          </p>
-          <p
-            class="mt-2 hidden break-all text-2xl font-semibold tracking-tight tabular-nums md:block"
-          >
-            {formatCurrency(summary.investmentTotal)}
-          </p>
-          <p class="mt-1 text-caption text-subtle">
-            {holdingCount} 個持倉
-          </p>
-        </div>
-        {#if cryptoPositions.length > 0}
-          <div class="min-w-0">
-            <p class="text-caption text-subtle">加密貨幣</p>
-            <p
-              class="mt-2 text-lg font-medium tracking-tight tabular-nums md:hidden"
-            >
-              {formatCompactTwd(summary.cryptoTotal)}
-            </p>
-            <p
-              class="mt-2 hidden break-all text-2xl font-semibold tracking-tight tabular-nums md:block"
-            >
-              {formatCurrency(summary.cryptoTotal)}
-            </p>
-            <p class="mt-1 text-caption text-subtle">
-              {cryptoHoldingCount} 個持倉
-            </p>
-          </div>
-        {/if}
-        <div class="min-w-0">
-          <p class="text-caption text-subtle">其他資產</p>
-          <p
-            class="mt-2 text-lg font-medium tracking-tight tabular-nums md:hidden"
-          >
-            {formatCompactTwd(summary.manualTotal)}
-          </p>
-          <p
-            class="mt-2 hidden break-all text-2xl font-semibold tracking-tight tabular-nums md:block"
-          >
-            {formatCurrency(summary.manualTotal)}
-          </p>
-          <p class="mt-1 text-caption text-subtle">
-            {activeManualCount} 筆
-          </p>
-        </div>
-      </div>
-    </section>
+    <NetWorthSummary
+      {openAsset}
+      {summary}
+      today={sync.today}
+      latestAssetSync={sync.latestAssetSync}
+      baseline={rates.data
+        ? sync.latestSyncReport.data?.previousMonthNetWorth
+        : undefined}
+    />
 
     {#if ledgerItems.length === 0}
       <EmptyState
@@ -258,6 +192,7 @@
       />
     {:else}
       <section
+        bind:this={desktopLedger}
         class="hidden h-[620px] min-w-0 grid-cols-[minmax(320px,0.9fr)_minmax(360px,1.1fr)] border-t border-ink/10 xl:grid"
         aria-label="資產清冊"
       >
@@ -384,7 +319,7 @@
                 <span class="min-w-0">
                   <strong class="block text-sm">其他資產</strong>
                   <small class="mt-1 block text-caption text-subtle">
-                    {activeManualCount} 筆 · 手動維護估值
+                    {summary.manualCount} 筆 · 手動維護估值
                   </small>
                 </span>
                 <strong class="text-sm tabular-nums text-moss">
@@ -433,7 +368,13 @@
         {#if summary.institutionGroups.length > 0}
           <div class="flex items-start justify-between gap-3 pb-1">
             <div class="min-w-0">
-              <h2 class="text-base font-semibold">金融機構</h2>
+              <h2
+                id="asset-bank"
+                tabindex="-1"
+                class="scroll-mt-24 text-base font-semibold"
+              >
+                金融機構
+              </h2>
               <p class="mt-1 text-caption text-subtle">
                 {summary.institutionGroups.length} 個機構
               </p>
@@ -522,7 +463,13 @@
           <div class="border-t border-ink/10 pt-5">
             <div class="flex items-start justify-between gap-3 pb-1">
               <div class="min-w-0">
-                <h2 class="text-base font-semibold">投資</h2>
+                <h2
+                  id="asset-investments"
+                  tabindex="-1"
+                  class="scroll-mt-24 text-base font-semibold"
+                >
+                  投資
+                </h2>
                 <p class="mt-1 text-caption text-subtle">
                   {holdingCount} 個持倉 · 交易紀錄
                 </p>
@@ -549,7 +496,13 @@
           <div class="border-t border-ink/10 pt-5">
             <div class="flex items-start justify-between gap-3 pb-1">
               <div class="min-w-0">
-                <h2 class="text-base font-semibold">加密貨幣</h2>
+                <h2
+                  id="asset-crypto"
+                  tabindex="-1"
+                  class="scroll-mt-24 text-base font-semibold"
+                >
+                  加密貨幣
+                </h2>
                 <p class="mt-1 text-caption text-subtle">
                   {cryptoHoldingCount} 個持倉 · {exchangeCount} 個交易所
                 </p>
@@ -571,9 +524,15 @@
         <div class="border-t border-ink/10 pt-5">
           <div class="flex items-start justify-between gap-3 pb-1">
             <div class="min-w-0">
-              <h2 class="text-base font-semibold">其他資產</h2>
+              <h2
+                id="asset-manual-assets"
+                tabindex="-1"
+                class="scroll-mt-24 text-base font-semibold"
+              >
+                其他資產
+              </h2>
               <p class="mt-1 text-caption text-subtle">
-                {activeManualCount} 筆 · 估值歷史
+                {summary.manualCount} 筆 · 估值歷史
               </p>
             </div>
             <div class="shrink-0 text-right">

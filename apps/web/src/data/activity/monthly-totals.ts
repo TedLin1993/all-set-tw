@@ -4,15 +4,25 @@ import type {
   InvoiceMatchingRule,
   InvoiceTransactionPreference,
 } from "@/data/invoices/types";
-import { transactionValueTwd } from "@/shared/format/financial";
+import {
+  activityDateKey,
+  activityFlowTotalTwd,
+  activityFlowAmountTwd,
+  activityCategoryTotalsTwd,
+  activityAmountTwd,
+  buildActivityItems,
+  type ActivityItem,
+} from "@taiwan-fin-hub/shared";
+import { shiftMonth } from "@/shared/date-range";
 import {
   deduplicateBankTransactions,
   matchInvoicesToTransactions,
 } from "./matching";
 
-export interface MonthlyActivityTotals {
-  income: number;
-  expense: number;
+function totals(items: ActivityItem[], rates: Record<string, number>) {
+  const income = activityFlowTotalTwd(items, "income", rates);
+  const expense = activityFlowTotalTwd(items, "expense", rates);
+  return { income, expense, net: income - expense };
 }
 
 /**
@@ -20,13 +30,14 @@ export interface MonthlyActivityTotals {
  * 本身屬於其他月份，不計入這個區間的收支。
  */
 export function calculateMonthlyActivityTotals(
+  today: string,
   bank: BankData,
   invoices: InvoiceSummaryRow[],
   mappings: InvoiceTransactionPreference[],
   rates: Record<string, number>,
   linkedTransactions: BankTransactionRow[] = [],
   rules: InvoiceMatchingRule[] = [],
-): MonthlyActivityTotals {
+) {
   const accounts = new Map(
     bank.accounts.map((account) => [account.id, account]),
   );
@@ -46,28 +57,65 @@ export function calculateMonthlyActivityTotals(
     rules,
   );
 
-  const totals = transactions.reduce(
-    (result, transaction) => {
-      if (transaction.excludedFromCalculation) return result;
-      const amount = transactionValueTwd(transaction, rates);
-      if (amount == null) return result;
-      // A merchant refund reduces spending instead of counting as income.
-      if (amount > 0 && transaction.classification?.refund)
-        result.expense -= amount;
-      else if (amount > 0) result.income += amount;
-      if (amount < 0) result.expense += Math.abs(amount);
-      return result;
-    },
-    { income: 0, expense: 0 },
-  );
-
-  totals.expense += invoices
-    .filter(
-      (invoice) =>
-        !invoice.excludedFromCalculation &&
-        !matches.invoiceToTransactionId.has(invoice.id),
-    )
-    .reduce((sum, invoice) => sum + Math.abs(invoice.amount), 0);
-
-  return totals;
+  const month = today.slice(0, 7);
+  const previousMonth = shiftMonth(month, -1);
+  // 只比較同一日之前的紀錄，上月較短時自然涵蓋到月底。
+  const previousEnd = previousMonth + today.slice(7);
+  const current: ActivityItem[] = [];
+  const elapsed: ActivityItem[] = [];
+  const previous: ActivityItem[] = [];
+  for (const item of buildActivityItems(
+    transactions,
+    invoices,
+    [],
+    accounts,
+    matches,
+  )) {
+    if (item.excludedFromCalculation || item.amount == null) continue;
+    const day = activityDateKey(item);
+    if (day.startsWith(month)) {
+      current.push(item);
+      if (day <= today) elapsed.push(item);
+    } else if (day.startsWith(previousMonth) && day <= previousEnd) {
+      previous.push(item);
+    }
+  }
+  const missingRate = (item: ActivityItem) =>
+    activityAmountTwd(item, rates) == null;
+  const categories = activityCategoryTotalsTwd(current, "expense", rates);
+  const total = categories.reduce((sum, row) => sum + row.amount, 0);
+  const monthly = totals(current, rates);
+  const missingCurrentRate = current.some(missingRate);
+  const missingPreviousRate = previous.some(missingRate);
+  const comparable =
+    previous.length > 0 && !missingCurrentRate && !missingPreviousRate;
+  // 同期差額保留退款造成的負淨額，分類占比則沿用正淨額。
+  const changes = new Map<string, number>();
+  for (const items of [elapsed, previous]) {
+    const sign = items === elapsed ? 1 : -1;
+    for (const item of items) {
+      const expense = activityFlowAmountTwd(item, "expense", rates);
+      changes.set(
+        item.category,
+        (changes.get(item.category) ?? 0) + sign * expense,
+      );
+    }
+  }
+  const expenses = categories.map((row) => ({
+    ...row,
+    percentage: (100 * row.amount) / total,
+    delta: comparable ? (changes.get(row.category) ?? 0) : null,
+  }));
+  return {
+    ...monthly,
+    savingsRate:
+      monthly.income > 0 && !missingCurrentRate
+        ? (100 * monthly.net) / monthly.income
+        : null,
+    elapsed: totals(elapsed, rates),
+    previous: previous.length ? totals(previous, rates) : null,
+    missingCurrentRate,
+    missingPreviousRate,
+    expenses,
+  };
 }

@@ -90,6 +90,18 @@ test.beforeEach(async ({ page }) => {
     }
     let body: unknown;
     if (path === "/api/runtime") body = { demoMode: true };
+    else if (path === "/api/sync-jobs") body = [];
+    else if (path === "/api/sync-reports/latest") body = null;
+    else if (path === "/api/bank") body = bankData;
+    else if (
+      [
+        "/api/invoices",
+        "/api/activity/invoice-mappings",
+        "/api/activity/invoice-matching-rules",
+        "/api/history/net-worth/chart",
+      ].includes(path)
+    )
+      body = [];
     else if (path === "/api/bank/accounts") body = bankData.accounts;
     else if (path === "/api/bank/bills")
       body = [
@@ -290,6 +302,9 @@ test("資產清冊區分待繳與未知金額，並可新增手動資產", async
     page.getByRole("heading", { name: "資產清冊", exact: true }),
   ).toBeVisible();
 
+  await expect(page.getByRole("region", { name: "淨資產" })).toContainText(
+    "信用卡負債資料不完整",
+  );
   const ledger = page
     .locator('section[aria-label="資產清冊"]')
     .filter({ visible: true });
@@ -367,11 +382,47 @@ test("資產清冊區分待繳與未知金額，並可新增手動資產", async
   // 到期回收：估值記為 0 後收進「已結清」，資產與歷史都保留，不必刪除。
   const reserve = ledger.getByRole("button", { name: /^緊急預備金/ });
   await reserve.click();
-  await ledger.getByLabel("估值（TWD）").fill("0");
-  await ledger.getByRole("button", { name: "更新估值", exact: true }).click();
+  const valuation = ledger.getByLabel("估值（TWD）");
+  const update = ledger.getByRole("button", { name: "更新估值", exact: true });
+  const draft = ledger
+    .locator("[data-block-auto-reload]")
+    .filter({ has: page.getByLabel("估值（TWD）") });
+  await valuation.fill("100");
+  await expect(draft).toBeVisible();
+  await valuation.clear();
+  await expect(draft).toHaveCount(0);
+  await expect(update).toBeDisabled();
+  await valuation.fill("0");
+  await expect(draft).toBeVisible();
+  await update.click();
   const settled = ledger.getByRole("button", { name: "已結清（1）" });
   await expect(settled).toBeVisible();
   await expect(reserve).toBeHidden();
   await settled.click();
   await expect(reserve).toBeVisible();
+});
+
+test("總覽配置以總資產為分母，桌面選取清冊、手機定位分類", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/#/overview");
+  const summary = page.getByRole("region", { name: "淨資產", exact: true });
+  const crypto = summary.getByRole("button", { name: /加密貨幣/ });
+  await expect(crypto).toContainText("3.1%");
+  await crypto.click();
+  const ledger = page.getByRole("region", { name: "資產清冊", exact: true });
+  await expect(
+    ledger.getByRole("button", { name: /^加密貨幣/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await summary.getByRole("button", { name: /其他資產/ }).click();
+  await expect(
+    ledger.getByRole("button", { name: /^其他資產/ }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.goBack();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "隱藏金額" }).click();
+  await expect(summary).not.toContainText("%");
+  await summary.getByRole("button", { name: /投資/ }).click();
+  const title = ledger.getByRole("heading", { name: "投資", exact: true });
+  await expect(title).toBeFocused();
+  await expect(title).toBeInViewport();
 });

@@ -797,7 +797,24 @@
         class="mx-auto max-w-[1440px] px-4 pb-5 pt-0 sm:px-6 md:py-5 xl:px-8 xl:py-6"
       >
         {#if view === "overview"}
-          <Overview {api} {navigate} />
+          <Overview
+            {api}
+            {navigate}
+            openAsset={(assetSection) => {
+              navigate("assets", undefined, { resetScroll: true });
+              window.history.replaceState(
+                { ...window.history.state, assetSection },
+                "",
+              );
+            }}
+            openActivity={(activityEntry, expenseCategory) => {
+              navigate("activity", undefined, { resetScroll: true });
+              window.history.replaceState(
+                { ...window.history.state, activityEntry, expenseCategory },
+                "",
+              );
+            }}
+          />
         {:else if loadedPageModule}
           {@render lazyPageContent(loadedPageModule)}
         {:else}

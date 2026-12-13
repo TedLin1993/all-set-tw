@@ -367,8 +367,39 @@ export async function hasCompletedFinancialBaseline(db: D1Database) {
   return row !== undefined;
 }
 
+// 手動修復會覆寫批次的期末快照，須按修復時間歸月，不能回填到原完成日。
+async function previousMonthNetWorth(db: D1Database, now: Date) {
+  return db
+    .prepare(
+      `
+    WITH snapshots AS (
+      SELECT MAX(COALESCE(r.recovered_at, b.completed_at)) AS captured_at,
+             b.assets_after_twd - b.credit_card_debt_after_twd - b.loan_debt_after_twd AS amount
+      FROM scheduled_sync_batches b
+      JOIN scheduled_sync_batch_results r ON r.batch_id = b.id
+      WHERE b.completed_at IS NOT NULL AND b.missing_currencies_after = '[]'
+      GROUP BY b.id
+      HAVING COUNT(*) = SUM(CASE WHEN r.status = 'success' THEN 1 ELSE 0 END)
+    )
+    SELECT date(captured_at, '+8 hours') AS date, amount
+    FROM snapshots
+    WHERE amount IS NOT NULL
+      AND date(captured_at, '+8 hours') >= date(?1, '+8 hours', 'start of month', '-1 month')
+      AND date(captured_at, '+8 hours') < date(?1, '+8 hours', 'start of month')
+    ORDER BY captured_at DESC
+    LIMIT 1
+  `,
+    )
+    .bind(now.toISOString())
+    .first<{ date: string; amount: number }>()
+    .catch((error) => {
+      throw sanitizeDatabaseError(error);
+    });
+}
+
 export async function getLatestScheduledSyncReport(
   db: D1Database,
+  now = new Date(),
 ): Promise<ScheduledSyncReport | null> {
   const batch = await createDrizzle(db)
     .select({
@@ -457,6 +488,7 @@ export async function getLatestScheduledSyncReport(
       ).length,
     },
     newRecords,
+    previousMonthNetWorth: await previousMonthNetWorth(db, now),
     financialChange:
       financialChangeUnavailableReason === null
         ? {

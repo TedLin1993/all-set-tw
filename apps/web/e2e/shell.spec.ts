@@ -43,6 +43,73 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
+test("總覽本月收支可直達收支明細與現金流，查看活動仍顯示全部", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-02-10T12:00:00+08:00"));
+  await page.route(isApiPath("/api/bank/bills"), (route) =>
+    route.fulfill({ json: [] }),
+  );
+  await page.route(
+    (url) => url.pathname === "/api/bank",
+    (route) =>
+      route.fulfill({
+        json: {
+          accounts: [],
+          transactions: [100, -50, -100].map((amount, i) => ({
+            id: String(i),
+            accountId: "example",
+            connectorId: "manual",
+            sourceId: String(i),
+            postedDate: i === 2 ? "2026-01-05" : "2026-02-05",
+            amount,
+            currency: "TWD",
+            description: i ? "測試消費" : "測試薪資",
+            classification: i
+              ? { categoryId: "food", label: "餐飲", source: "system_rule" }
+              : undefined,
+            status: "posted",
+          })),
+        },
+      }),
+  );
+  await page.goto("/");
+  const summary = page.getByRole("region", { name: "本月收支" });
+  const list = page.getByRole("region", { name: "活動列表" });
+  await expect(summary.getByRole("button", { name: /支出/ })).toContainText(
+    "↓ 50.0%",
+  );
+  await expect(summary).not.toContainText("減少 NT$50");
+  await summary.getByRole("button", { name: "查看分類比較" }).click();
+  await expect(summary.getByRole("button", { name: /餐飲/ })).toContainText(
+    "減少 NT$50",
+  );
+  await page.getByRole("button", { name: "隱藏金額" }).click();
+  await expect(summary).not.toContainText("%");
+  await expect(summary).not.toContainText("NT$");
+  await page.getByRole("button", { name: "顯示金額" }).click();
+  await summary.getByRole("button", { name: /餐飲/ }).click();
+  await expect(list.getByText("測試消費", { exact: true })).toBeVisible();
+  await expect(list.getByText("清除分類")).toBeVisible();
+  await page.goBack();
+  for (const [label, shown, hidden] of [
+    ["收入", "測試薪資", "測試消費"],
+    ["支出", "測試消費", "測試薪資"],
+  ]) {
+    await summary.getByRole("button", { name: new RegExp(label) }).click();
+    await expect(list.getByText(shown, { exact: true })).toBeVisible();
+    await expect(list.getByText(hidden, { exact: true })).toHaveCount(0);
+    await page.goBack();
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
+  await summary.getByRole("button", { name: /淨流入/ }).click();
+  await expect(page.getByRole("region", { name: "現金流趨勢" })).toBeVisible();
+  await page.goBack();
+  await summary.getByRole("button", { name: /查看活動/ }).click();
+  await expect(list.getByText("測試薪資", { exact: true })).toBeVisible();
+  await expect(list.getByText("測試消費", { exact: true })).toBeVisible();
+});
+
 test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({
   page,
 }) => {

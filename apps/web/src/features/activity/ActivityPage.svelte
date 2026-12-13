@@ -127,7 +127,11 @@
     `${initialSelectedMonth}-15T12:00:00+08:00`,
   );
   let selectedMonth = $state(initialSelectedMonth);
-  let activityView = $state<"list" | "analysis">("list");
+  // 只在進入活動頁時套用總覽捷徑，後續由使用者自由切換篩選與檢視。
+  const entry: unknown = window.history.state?.activityEntry;
+  let activityView = $state<"list" | "analysis">(
+    entry === "analysis" ? "analysis" : "list",
+  );
   const bounds = createQuery(() => activityBoundsQuery(() => api));
   const recentRange = monthRangeEndingAt(initialSelectedMonth, 6);
   const firstYear = $derived(
@@ -160,7 +164,9 @@
     classificationCategoriesQuery(() => api),
   );
   const qc = useQueryClient();
-  let flow = $state<ActivityFlowFilter>("all");
+  let flow = $state<ActivityFlowFilter>(
+    entry === "income" || entry === "expense" ? entry : "all",
+  );
   let excludedOnly = $state(false);
   let source = $state<ActivitySourceFilter>("all");
   let search = $state("");
@@ -474,7 +480,12 @@
     getListElement: () => activityListEl,
   });
   let activityListEl = $state<HTMLElement>();
-  let selectedCategory = $state<ActivityCategoryFilter | null>(null);
+  const expenseCategory: unknown = window.history.state?.expenseCategory;
+  let selectedCategory = $state<ActivityCategoryFilter | null>(
+    entry === "expense" && typeof expenseCategory === "string"
+      ? { flow: "expense", category: expenseCategory }
+      : null,
+  );
   let pending = $state<PendingCategoryUpdate | null>(null);
   let pendingCalculation = $state<PendingCalculationUpdate | null>(null);
   let mappingDialog = $state<{

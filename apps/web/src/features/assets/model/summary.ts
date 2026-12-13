@@ -1,13 +1,11 @@
 import { connectorBankCode } from "@taiwan-fin-hub/shared";
-import type { ExchangeRateRow, ManualAssetRow } from "@/data/assets/types";
 import {
   cardAccountCount,
   depositAccountCount,
 } from "@/data/bank/account-groups";
-import type { BankAccountRow, BankData } from "@/data/bank/types";
-import { isCryptoPosition } from "@/data/investments/holding-groups";
-import type { InvestmentRow } from "@/data/investments/types";
-import { missingExchangeRateCurrencies } from "@/shared/format/financial";
+import type { BankAccountRow } from "@/data/bank/types";
+import { calculateNetWorth } from "@/data/assets/net-worth";
+import { rateMap } from "@/shared/format/financial";
 
 export interface InstitutionAssetGroup {
   key: string;
@@ -28,116 +26,18 @@ export interface InstitutionAssetGroup {
   foreignCurrencies: string[];
 }
 
-export interface AssetSummary {
-  deposits: BankAccountRow[];
-  depositAccountCount: number;
-  cards: BankAccountRow[];
-  loans: BankAccountRow[];
-  bankTotal: number;
-  /** 集保等證券持倉（不含加密貨幣）。 */
-  investmentTotal: number;
-  cryptoTotal: number;
-  manualTotal: number;
-  cardDebt: number;
-  loanDebt: number;
-  hasUnknownCardBalance: boolean;
-  hasUnknownLoanBalance: boolean;
-  grossAssets: number;
-  netWorth: number;
-  institutionGroups: InstitutionAssetGroup[];
-  missingCurrencies: string[];
-}
-
-/** 最新估值為 0 的手動資產視為已結清（例如投資到期回收）；尚未估值的不算。 */
-export function isSettledManualAsset(asset: ManualAssetRow) {
-  return asset.value === 0;
-}
-
 function institutionKey(account: BankAccountRow) {
   const bankCode = account.bankCode ?? connectorBankCode(account.connectorId);
   return bankCode ? `bank:${bankCode}` : `connector:${account.connectorId}`;
 }
 
-export function calculateAssetSummary({
-  bank,
-  investments,
-  manualAssets,
-  rates,
-}: {
-  bank: BankData;
-  investments: InvestmentRow[];
-  manualAssets: ManualAssetRow[];
-  rates?: ExchangeRateRow[];
-}): AssetSummary {
-  const rateValues = Object.fromEntries(
-    (rates ?? []).map((rate) => [rate.currency, rate.rateTwd]),
-  );
+export function calculateAssetSummary(
+  input: Parameters<typeof calculateNetWorth>[0],
+) {
+  const { bank, rates } = input;
+  const rateValues = rateMap(rates);
   const toTwd = (value: number, currency: string) =>
     currency === "TWD" ? value : value * (rateValues[currency] ?? 0);
-  const deposits = bank.accounts.filter(
-    (account) =>
-      account.accountType !== "credit" && account.accountType !== "loan",
-  );
-  const cards = bank.accounts.filter(
-    (account) => account.accountType === "credit",
-  );
-  const loans = bank.accounts.filter(
-    (account) => account.accountType === "loan",
-  );
-  const missingCurrencies = missingExchangeRateCurrencies(
-    [
-      ...deposits.map((account) => ({
-        currency: account.currency,
-        amount: account.balance ?? 0,
-      })),
-      ...cards.map((account) => ({
-        currency: account.currency,
-        amount: Math.abs(account.balance ?? 0),
-      })),
-      ...loans.map((account) => ({
-        currency: account.currency,
-        amount: Math.abs(account.balance ?? 0),
-      })),
-      ...investments.map((item) => ({
-        currency: item.currency,
-        amount: (item.marketValue ?? 0) + (item.cashBalance ?? 0),
-      })),
-      ...manualAssets.map((item) => ({
-        currency: item.currency,
-        amount: item.value ?? 0,
-      })),
-    ],
-    rateValues,
-  );
-  const bankTotal = deposits.reduce(
-    (sum, account) => sum + toTwd(account.balance ?? 0, account.currency),
-    0,
-  );
-  const positionTotal = (rows: InvestmentRow[]) =>
-    rows.reduce(
-      (sum, item) =>
-        sum +
-        toTwd((item.marketValue ?? 0) + (item.cashBalance ?? 0), item.currency),
-      0,
-    );
-  const investmentTotal = positionTotal(
-    investments.filter((item) => !isCryptoPosition(item)),
-  );
-  const cryptoTotal = positionTotal(investments.filter(isCryptoPosition));
-  const manualTotal = manualAssets.reduce(
-    (sum, item) => sum + toTwd(item.value ?? 0, item.currency),
-    0,
-  );
-  const cardDebt = cards.reduce(
-    (sum, account) => sum - toTwd(account.balance ?? 0, account.currency),
-    0,
-  );
-  const loanDebt = loans.reduce(
-    (sum, account) => sum - toTwd(account.balance ?? 0, account.currency),
-    0,
-  );
-  const grossAssets = bankTotal + investmentTotal + cryptoTotal + manualTotal;
-
   const groups = bank.accounts.reduce<Record<string, BankAccountRow[]>>(
     (result, account) => {
       (result[institutionKey(account)] ??= []).push(account);
@@ -145,7 +45,7 @@ export function calculateAssetSummary({
     },
     {},
   );
-  const institutionGroups = Object.entries(groups)
+  const institutionGroups: InstitutionAssetGroup[] = Object.entries(groups)
     .map(([key, groupedAccounts]) => {
       const accounts = groupedAccounts.filter(
         (account) =>
@@ -232,22 +132,5 @@ export function calculateAssetSummary({
         a.institution.localeCompare(b.institution, "zh-TW"),
     );
 
-  return {
-    deposits,
-    depositAccountCount: depositAccountCount(deposits),
-    cards,
-    loans,
-    bankTotal,
-    investmentTotal,
-    cryptoTotal,
-    manualTotal,
-    cardDebt,
-    loanDebt,
-    hasUnknownCardBalance: cards.some((card) => card.balance == null),
-    hasUnknownLoanBalance: loans.some((loan) => loan.balance == null),
-    grossAssets,
-    netWorth: grossAssets - cardDebt - loanDebt,
-    institutionGroups,
-    missingCurrencies,
-  };
+  return { ...calculateNetWorth(input), institutionGroups };
 }
