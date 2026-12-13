@@ -359,6 +359,7 @@ npm run build
 
 #### 登入
 
+- **身分別**：官方登入表單的 `CustIdCheck` 以證號前兩碼判斷本國身分證（英文字母＋`1`／`2`）。其他格式（新、舊式居留證、大陸證件）必須點選「外國身份」（`#foreigner`，送出 `country = 12`）或「大陸身份」（`#chinese`，`country = 13`），否則只跳出「請點選身分。」而不送出登入。設定欄位 `identityType`（`national` 預設／`foreign`／`china`）由使用者選擇；非本國證號未選外國或大陸身分時，在取得瀏覽器前即以 `TaishinIdentityTypeRequiredError` 要求使用者設定，不消耗 Browser Run。填表時先觸發證號欄位 `blur`（官方 `switchID` 綁在 keyup／blur，設定 `foreignBlk`），再點選對應 radio 的 label；點選後未勾選視為登入頁結構變更，在送出前停止。
 - **密碼通知**：登入後若出現「每三個月變更一次密碼」彈窗，必須點「關閉」，不點「前往修改」或「3個月後提醒」，也不得停在彈窗就回報成功。session 確認後最多等 15 秒讓 `popupLoginChangePwd` 掛載；`PwdExpired` cookie 存在時，觸發通知內 `button[data-action="hide"]` 的官方 click handler，最多等 5 秒確認通知關閉且 cookie 已清除才查詢。任一步驟失敗都中止同步。重用既有 session 時，若 frame 上沒有通知元件也沒有 `PwdExpired`，可以直接查詢。
 - **自動驗證碼**：每次登入最多辨識六張、最多向銀行送出三次登入。辨識結果位數不符時不送出，改用表單的官方 `genAuth` click handler 換圖。每輪在記憶體比對本次已辨識圖片的 SHA-256；重複圖片再換一次，仍重複則停止。只有明確的驗證碼錯誤可重試，帳密遭拒或結果不明立即停止；耗盡時改由使用者人工驗證。
 - **換圖配對**：換圖前先註冊等待，只接受目前登入 frame 的 `POST /TIBNetBank/svc/web/login/getToken`，並以同一個 request 配對 response。Token 回應須為 HTTP 成功、`RESULT = NORMAL` 且 `ECTOKEN` 非空；圖片回應須屬於同一 frame 與台新 origin 的 `/TIBNetBank/svc/web/shuffle/NonSessionShuffle`，且 `TOKEN` 對應本次 `ECTOKEN`。只擷取完整載入且可見的 `img._field_item__verify-code`；DOM 圖片來源須等於配對的圖片網址，截圖後再確認圖片仍在文件中且來源未變。

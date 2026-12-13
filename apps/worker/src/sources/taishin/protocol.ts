@@ -12,6 +12,9 @@ export const taishinConfigSchema = z.object({
   userId: z.string().min(1).optional(),
   account: z.string().min(1).optional(),
   password: z.string().min(1).optional(),
+  // 身分別：national＝本國身分證（預設）；foreign＝外國身分（居留證）；china＝大陸身分。
+  // 證號第二碼不是 1／2 時，台新登入頁要求選擇外國或大陸身分才送出登入。
+  identityType: z.enum(["national", "foreign", "china"]).optional(),
   sessionCookies: z.string().optional(),
   sessionCreatedAt: z.string().optional(),
   browserSessionId: z.string().optional(),
@@ -27,6 +30,15 @@ export type TaishinConfig = z.infer<typeof taishinConfigSchema>;
 
 export function parseTaishinConfig(config: unknown): TaishinConfig {
   return taishinConfigSchema.parse(config);
+}
+
+/**
+ * 台新登入頁的官方 `CustIdCheck` 以證號前兩碼判斷本國身分證（英文字母＋1／2）；
+ * 其他格式（新、舊式居留證、大陸證件）必須點選外國或大陸身分，否則只跳出
+ * 「請點選身分。」而不送出登入。
+ */
+export function taishinRequiresIdentityType(userId: string): boolean {
+  return !/^[A-Za-z][12]/.test(userId.trim());
 }
 
 export type TaishinCreditCardPayloads = {

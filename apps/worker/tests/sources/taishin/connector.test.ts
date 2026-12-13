@@ -95,7 +95,7 @@ describe("台新登入前復原", () => {
       );
       await expect(
         connector.sync({
-          userId: "synthetic-id",
+          userId: "A123456789",
           account: "synthetic-user",
           password: "synthetic-password",
         }),
@@ -112,6 +112,109 @@ describe("台新登入前復原", () => {
         expect(image.dispose).toHaveBeenCalledOnce();
       }
       expect(fetch).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("居留證號未設定外國／大陸身分時，不啟動瀏覽器並要求使用者設定身分別", async () => {
+    const launch = vi.spyOn(puppeteer, "launch");
+    const fetch = vi.fn();
+    try {
+      const connector = createTaishinConnector(
+        { fetch } as unknown as Fetcher,
+        vi.fn(),
+      );
+      for (const identityType of [undefined, "national"] as const) {
+        await expect(
+          connector.sync({
+            userId: "A800000014",
+            identityType,
+            account: "synthetic-user",
+            password: "synthetic-password",
+          }),
+        ).rejects.toMatchObject({
+          name: "TaishinIdentityTypeRequiredError",
+          message: expect.stringContaining("身分別"),
+        });
+      }
+      expect(launch).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("選了外國身分但登入頁點不到身分選項時，在送出登入前停止", async () => {
+    const image = {
+      screenshot: vi.fn(),
+      dispose: vi.fn().mockResolvedValue(undefined),
+    };
+    const page = {
+      goto: vi.fn().mockResolvedValue(undefined),
+      setViewport: vi.fn().mockResolvedValue(undefined),
+      setUserAgent: vi.fn().mockResolvedValue(undefined),
+      on: vi.fn(),
+      off: vi.fn(),
+      url: () => "https://my.taishinbank.com.tw/TIBNetBank/svc/rwd/index.html",
+      createCDPSession: vi.fn().mockRejectedValue(new Error("CDP unavailable")),
+      evaluate: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce({
+        userId: "user-id",
+        account: "account",
+        password: "password",
+        captcha: "captcha",
+        identity: "unavailable",
+      }),
+      waitForFunction: vi.fn().mockResolvedValue({ dispose: vi.fn() }),
+      $: vi.fn().mockResolvedValue(image),
+      type: vi.fn(),
+    };
+    const browser = {
+      pages: vi.fn().mockResolvedValue([page]),
+      sessionId: () => "identity-session",
+      once: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+      disconnect: vi.fn().mockResolvedValue(undefined),
+    };
+    const fetch = vi
+      .fn()
+      .mockResolvedValue(new Response(null, { status: 200 }));
+    const recognizeCaptcha = vi.fn();
+    try {
+      vi.spyOn(console, "log").mockImplementation(() => {});
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      vi.spyOn(puppeteer, "limits").mockResolvedValue({
+        allowedBrowserAcquisitions: 1,
+        timeUntilNextAllowedBrowserAcquisition: 0,
+        activeSessions: [],
+        maxConcurrentSessions: 2,
+      });
+      vi.spyOn(puppeteer, "launch").mockResolvedValueOnce(
+        browser as unknown as Browser,
+      );
+      const connector = createTaishinConnector(
+        { fetch } as unknown as Fetcher,
+        recognizeCaptcha,
+      );
+      await expect(
+        connector.sync({
+          userId: "A800000014",
+          identityType: "foreign",
+          account: "synthetic-user",
+          password: "synthetic-password",
+        }),
+      ).rejects.toMatchObject({
+        name: "TaishinConnectionError",
+        message: "台新登入頁身分別欄位結構已變更。",
+      });
+      // The fill step received the identity choice and nothing was submitted.
+      expect(page.evaluate.mock.calls[1]?.[1]).toMatchObject({
+        userId: "A800000014",
+        identityType: "foreign",
+      });
+      expect(recognizeCaptcha).not.toHaveBeenCalled();
+      expect(page.type).not.toHaveBeenCalled();
+      expect(image.screenshot).not.toHaveBeenCalled();
     } finally {
       vi.restoreAllMocks();
     }
@@ -165,7 +268,7 @@ describe("台新驗證碼換圖與登入保護", () => {
       );
       await expect(
         connector.sync({
-          userId: "synthetic-id",
+          userId: "A123456789",
           account: "synthetic-user",
           password: "synthetic-password",
         }),
@@ -228,7 +331,7 @@ describe("台新驗證碼換圖與登入保護", () => {
             { fetch } as unknown as Fetcher,
             recognizeCaptcha,
           ).sync({
-            userId: "synthetic-id",
+            userId: "A123456789",
             account: "synthetic-user",
             password: "synthetic-password",
           }),
@@ -289,7 +392,7 @@ describe("台新驗證碼換圖與登入保護", () => {
             { fetch } as unknown as Fetcher,
             recognizeCaptcha,
           ).sync({
-            userId: "synthetic-id",
+            userId: "A123456789",
             account: "synthetic-user",
             password: "synthetic-password",
           }),
@@ -334,7 +437,7 @@ describe("台新驗證碼換圖與登入保護", () => {
           { fetch } as unknown as Fetcher,
           recognizeCaptcha,
         ).sync({
-          userId: "synthetic-id",
+          userId: "A123456789",
           account: "synthetic-user",
           password: "synthetic-password",
         }),
