@@ -4,7 +4,7 @@ import { mergeLegacyTransactionStatements } from "./transaction-merge";
 // 之後解析出實體卡就會多出一筆孤兒帳戶，只有單張卡時可以安全併回實體卡。
 export function reconcileSingleCardSummaryAccountStatements(
   db: D1Database,
-  connectorId: "esun" | "hncb",
+  connectorId: "hncb",
 ) {
   const mainAccountId = `(SELECT id FROM bank_accounts
     WHERE connector_id = '${connectorId}' AND source_id = 'credit:${connectorId}:main')`;

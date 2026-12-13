@@ -1,5 +1,4 @@
 import { mergeLegacyTransactionStatements } from "../../features/sync/transaction-merge";
-import { reconcileSingleCardSummaryAccountStatements } from "../../features/sync/card-reconciliation";
 
 export function reconcileEsunLifecycleShadowStatements(db: D1Database) {
   const shadowJoin = `canonical.connector_id = shadow.connector_id
@@ -18,10 +17,4 @@ export function reconcileEsunLifecycleShadowStatements(db: D1Database) {
     JOIN bank_transactions canonical ON ${shadowJoin}
     WHERE ${isLifecycleShadow}`,
   );
-}
-
-export function reconcileEsunSingleCardSummaryAccountStatements(
-  db: D1Database,
-) {
-  return reconcileSingleCardSummaryAccountStatements(db, "esun");
 }

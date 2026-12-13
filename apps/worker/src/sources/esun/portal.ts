@@ -321,24 +321,6 @@ export function buildEsunCreditTimelinePages(
   return [{ timelineList: [...months.values()] }];
 }
 
-export function esunCardNumbers(snapshot: EsunSnapshot) {
-  const numbers = new Set<string>();
-  const collect = (payload: unknown) => {
-    const body = iescData(payload);
-    for (const card of body?.cardInfoList ?? []) {
-      if (card.cardNo) numbers.add(card.cardNo);
-    }
-    for (const month of body?.transList ?? []) {
-      for (const detail of month.transDetailList ?? []) {
-        if (detail.cardNo) numbers.add(detail.cardNo);
-      }
-    }
-  };
-  collect(snapshot.realtime);
-  for (const page of snapshot.creditHistory) collect(page);
-  return [...numbers];
-}
-
 export function readEsunCardBalances(snapshot: EsunSnapshot) {
   const overview = portalData<CardOverviewBody>(snapshot.cardOverview);
   const statement =

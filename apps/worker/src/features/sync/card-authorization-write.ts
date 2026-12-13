@@ -19,6 +19,7 @@ export type CardTransactionRow = Record<string, unknown> & {
   amount: number;
   currency: string;
   description: string | null;
+  card_last4?: string | null;
   raw_payload: string;
   matched_transaction_id: string | null;
 };
