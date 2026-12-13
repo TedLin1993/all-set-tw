@@ -22,6 +22,7 @@ import {
   parseTaishinCreditCardData,
   isTaishinNoConsumption,
   taishinCardText,
+  taishinRequiresIdentityType,
   type TaishinConfig,
   type TaishinCreditCardPayloads,
 } from "./protocol";
@@ -153,6 +154,17 @@ class TaishinLoginOutcomeUnknownError extends TaishinVerificationRequiredError {
   constructor(message: string) {
     super(message);
     this.name = "TaishinLoginOutcomeUnknownError";
+  }
+}
+
+// 證號不是本國身分證格式（居留證、大陸證件）卻未設定外國／大陸身分時，
+// 台新的表單只跳出「請點選身分。」而不會送出登入。
+export class TaishinIdentityTypeRequiredError extends TaishinVerificationRequiredError {
+  constructor() {
+    super(
+      "台新證號不是本國身分證格式，請在台新資料來源的「身分別」選擇外國身分（居留證）或大陸身分後再同步。",
+    );
+    this.name = "TaishinIdentityTypeRequiredError";
   }
 }
 
@@ -1036,7 +1048,12 @@ async function openLoginAndFill(
 
   const fillLoginForm = (target: BrowserPage) =>
     target.evaluate(
-      (values: { userId: string; account: string; password: string }) => {
+      (values: {
+        userId: string;
+        account: string;
+        password: string;
+        identityType: "national" | "foreign" | "china";
+      }) => {
         const inputs = Array.from(
           document.querySelectorAll<HTMLInputElement>("input"),
         );
@@ -1144,17 +1161,46 @@ async function openLoginAndFill(
         setValue(userId, values.userId);
         setValue(account, values.account);
         setValue(password, values.password);
+        // The official form decides from the first two characters (letter + 1/2
+        // is a national ID). Other IDs must pick 外國身分 or 大陸身分: its
+        // CustIdCheck otherwise pops 「請點選身分。」 and never submits.
+        let identity: "not_required" | "selected" | "missing" | "unavailable" =
+          "not_required";
+        if (!/^[A-Za-z][12]/.test(values.userId.trim())) {
+          if (
+            values.identityType !== "foreign" &&
+            values.identityType !== "china"
+          ) {
+            identity = "missing";
+          } else {
+            // switchID (bound to keyup/blur) sets foreignBlk, which the
+            // submit check requires besides the radio's v-model value.
+            userId?.dispatchEvent(new Event("blur"));
+            const radio = document.querySelector<HTMLInputElement>(
+              values.identityType === "foreign" ? "#foreigner" : "#chinese",
+            );
+            if (radio?.type === "radio") {
+              const label = document.querySelector<HTMLLabelElement>(
+                `label[for="${CSS.escape(radio.id)}"]`,
+              );
+              (label ?? radio).click();
+            }
+            identity = radio?.checked ? "selected" : "unavailable";
+          }
+        }
         return {
           userId: mark(userId, "user-id"),
           account: mark(account, "account"),
           password: mark(password, "password"),
           captcha: mark(captcha, "captcha"),
+          identity,
         };
       },
       {
         userId: config.userId ?? "",
         account: config.account ?? "",
         password: config.password ?? "",
+        identityType: config.identityType ?? "national",
       },
     );
   let selectors: Awaited<ReturnType<typeof fillLoginForm>>;
@@ -1177,6 +1223,13 @@ async function openLoginAndFill(
     !selectors.captcha
   ) {
     throw new TaishinConnectionError("台新登入頁欄位結構已變更。");
+  }
+  if (selectors.identity === "missing") {
+    throw new TaishinIdentityTypeRequiredError();
+  }
+  if (selectors.identity === "unavailable") {
+    // Nothing was submitted; the form without the radio would not submit.
+    throw new TaishinConnectionError("台新登入頁身分別欄位結構已變更。");
   }
   return frame;
 }
@@ -1983,6 +2036,15 @@ function requireCredentials(config: TaishinConfig) {
     throw new TaishinVerificationRequiredError(
       "請先儲存台新身分證字號、使用者代號與使用者密碼。",
     );
+  }
+  // Checked before acquiring a browser: without the identity choice the bank's
+  // form never submits, so the attempt would only spend Browser Run time.
+  if (
+    taishinRequiresIdentityType(config.userId) &&
+    config.identityType !== "foreign" &&
+    config.identityType !== "china"
+  ) {
+    throw new TaishinIdentityTypeRequiredError();
   }
 }
 

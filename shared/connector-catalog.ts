@@ -221,6 +221,16 @@ export const connectorCatalog = {
     ],
     publicFields: [],
     credentialFields: [
+      {
+        key: "identityType",
+        label: "身分別",
+        type: "select",
+        options: [
+          { value: "national", label: "本國身分（身分證）" },
+          { value: "foreign", label: "外國身分（居留證）" },
+          { value: "china", label: "大陸身分" },
+        ],
+      },
       { key: "userId", label: "身分證字號／統編", type: "text" },
       { key: "account", label: "使用者代號", type: "text" },
       { key: "password", label: "使用者密碼", type: "password" },
