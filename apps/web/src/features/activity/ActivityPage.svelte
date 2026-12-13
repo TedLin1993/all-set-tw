@@ -164,7 +164,6 @@
   let excludedOnly = $state(false);
   let source = $state<ActivitySourceFilter>("all");
   let search = $state("");
-  let analysisFlow = $state<"expense" | "income">("expense");
   const analysisFlows = ["expense", "income"] as const;
   let monthlySummary = $state<HTMLElement>();
   let submittedSearch = $state("");
@@ -1766,36 +1765,21 @@
           onSelect={chooseMonth}
           dataIncomplete={activitySummaryIncomplete}
         />
-        <TabsList
-          aria-label="分析類型"
-          class="grid h-11 w-full grid-cols-2 md:hidden"
-        >
-          <TabsTrigger
-            active={analysisFlow === "expense"}
-            onclick={() => (analysisFlow = "expense")}>支出分類</TabsTrigger
-          >
-          <TabsTrigger
-            active={analysisFlow === "income"}
-            onclick={() => (analysisFlow = "income")}>收入分類</TabsTrigger
-          >
-        </TabsList>
         <div class="grid min-w-0 gap-6 md:grid-cols-2 md:gap-10">
           {#each analysisFlows as kind (kind)}
-            {#if isDesktop.current || kind === analysisFlow}
-              <ActivityCategoryChart
-                flow={kind}
-                slices={kind === "expense" ? expenseSlices : incomeSlices}
-                total={kind === "expense" ? expenseTotal : incomeTotal}
-                selectedCategory={selectedCategory?.flow === kind
-                  ? selectedCategory.category
-                  : undefined}
-                flowSelected={flow === kind && !selectedCategory}
-                dataIncomplete={activitySummaryIncomplete}
-                onSelect={(category) =>
-                  categorySheet.handleCategorySelect(kind, category)}
-                onSelectFlow={() => chooseChartFlow(kind)}
-              />
-            {/if}
+            <ActivityCategoryChart
+              flow={kind}
+              slices={kind === "expense" ? expenseSlices : incomeSlices}
+              total={kind === "expense" ? expenseTotal : incomeTotal}
+              selectedCategory={selectedCategory?.flow === kind
+                ? selectedCategory.category
+                : undefined}
+              flowSelected={flow === kind && !selectedCategory}
+              dataIncomplete={activitySummaryIncomplete}
+              onSelect={(category) =>
+                categorySheet.handleCategorySelect(kind, category)}
+              onSelectFlow={() => chooseChartFlow(kind)}
+            />
           {/each}
         </div>
         <p class="text-caption text-subtle">

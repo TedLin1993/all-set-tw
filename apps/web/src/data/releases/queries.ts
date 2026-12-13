@@ -75,10 +75,12 @@ function isRelease(value: unknown): value is Release {
 export const releasesQuery = queryOptions({
   queryKey: queryKeys.releases,
   staleTime: cacheDuration,
+  refetchOnMount: "always",
   gcTime: cacheDuration,
   queryFn: async ({ signal }): Promise<Release[]> => {
     const response = await fetch(upstreamFileUrl("releases.json"), {
       signal,
+      cache: "no-cache",
       credentials: "omit",
       referrerPolicy: "no-referrer",
     });
