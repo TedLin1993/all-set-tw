@@ -70,7 +70,8 @@ WHERE connector_id = 'esun'
       AND source_id GLOB 'credit:esun:[0-9][0-9][0-9][0-9]'
   );
 
--- 4. 若實體卡帳戶與共用主帳戶（或其他實體卡）存在相同 source_id 的交易，移轉偏好與參照後刪除重複列。
+-- 4. 若跨帳戶存在相同 source_id 的玉山信用卡交易，優先保留已建立授權配對（其次主帳戶、較新列）者，
+--    移轉偏好、卡別與外部參照後刪除重複列，避免遺失配對或觸發 matched_transaction_id 唯一約束衝突。
 WITH duplicates AS (
   SELECT
     t.id AS old_id,
@@ -83,7 +84,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -92,7 +97,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 )
 INSERT INTO bank_transaction_preferences (
   transaction_id,
@@ -130,7 +134,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -139,7 +147,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 )
 INSERT INTO classification_overrides (
   id,
@@ -174,7 +181,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -183,7 +194,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 )
 INSERT OR IGNORE INTO ai_classifications (
   transaction_id,
@@ -220,7 +230,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -229,7 +243,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -271,7 +284,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -280,7 +297,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -301,7 +317,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -310,7 +330,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -336,6 +355,7 @@ SET
 WHERE transfer_peer_id IN (SELECT old_id FROM merges)
    OR matched_transaction_id IN (SELECT old_id FROM merges);
 
+-- 4b. 刪除重複列前，將舊列的已知卡別移轉至保留列。
 WITH duplicates AS (
   SELECT
     t.id AS old_id,
@@ -348,7 +368,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -357,7 +381,50 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
+),
+merges AS (
+  SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
+)
+UPDATE bank_transactions
+SET card_last4 = COALESCE(
+  card_last4,
+  (
+    SELECT old.card_last4
+    FROM merges m
+    JOIN bank_transactions old ON old.id = m.old_id
+    WHERE m.new_id = bank_transactions.id
+      AND old.card_last4 IS NOT NULL
+    ORDER BY old.updated_at DESC, old.id ASC
+    LIMIT 1
+  )
+)
+WHERE id IN (SELECT new_id FROM merges);
+
+WITH duplicates AS (
+  SELECT
+    t.id AS old_id,
+    (
+      SELECT keep.id
+      FROM bank_transactions keep
+      JOIN bank_accounts ka ON ka.id = keep.account_id
+      WHERE keep.connector_id = 'esun'
+        AND keep.source_id = t.source_id
+        AND ka.connector_id = 'esun'
+        AND ka.account_type = 'credit'
+        AND ka.source_id LIKE 'credit:esun:%'
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
+      LIMIT 1
+    ) AS new_id
+  FROM bank_transactions t
+  JOIN bank_accounts a ON a.id = t.account_id
+  WHERE t.connector_id = 'esun'
+    AND a.connector_id = 'esun'
+    AND a.account_type = 'credit'
+    AND a.source_id LIKE 'credit:esun:%'
 ),
 merges AS (
   SELECT old_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -377,7 +444,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -386,7 +457,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -407,7 +477,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -416,7 +490,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -436,7 +509,11 @@ WITH duplicates AS (
         AND ka.connector_id = 'esun'
         AND ka.account_type = 'credit'
         AND ka.source_id LIKE 'credit:esun:%'
-      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      ORDER BY
+        (keep.matched_transaction_id IS NOT NULL) DESC,
+        (keep.account_id = 'esun:credit:esun:main') DESC,
+        keep.updated_at DESC,
+        keep.id ASC
       LIMIT 1
     ) AS new_id
   FROM bank_transactions t
@@ -445,7 +522,6 @@ WITH duplicates AS (
     AND a.connector_id = 'esun'
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
-    AND a.source_id <> 'credit:esun:main'
 ),
 merges AS (
   SELECT old_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
@@ -502,7 +578,28 @@ WHERE connector_id = 'esun'
       AND source_id <> 'credit:esun:main'
   );
 
--- 7. 合併玉山實體卡帳單至共用主帳戶：先為既有主帳戶帳單補齊缺欄與已繳狀態，再移除重複期別。
+-- 7. 合併玉山實體卡帳單至共用主帳戶：先選出每期保留列（主帳戶優先，其次較新列），從同期其他列補齊缺欄與已繳狀態，再移除重複期別。
+WITH kept_bills AS (
+  SELECT b.id
+  FROM credit_card_bills b
+  JOIN bank_accounts a ON a.id = b.account_id
+  WHERE b.connector_id = 'esun'
+    AND a.connector_id = 'esun'
+    AND a.account_type = 'credit'
+    AND a.source_id LIKE 'credit:esun:%'
+    AND b.id = (
+      SELECT keep.id
+      FROM credit_card_bills keep
+      JOIN bank_accounts ka ON ka.id = keep.account_id
+      WHERE keep.connector_id = 'esun'
+        AND keep.billing_period = b.billing_period
+        AND ka.connector_id = 'esun'
+        AND ka.account_type = 'credit'
+        AND ka.source_id LIKE 'credit:esun:%'
+      ORDER BY (keep.account_id = 'esun:credit:esun:main') DESC, keep.updated_at DESC, keep.id ASC
+      LIMIT 1
+    )
+)
 UPDATE credit_card_bills
 SET
   statement_amount = COALESCE(
@@ -513,11 +610,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.statement_amount IS NOT NULL
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
       ORDER BY legacy.updated_at DESC, legacy.id ASC
       LIMIT 1
     )
@@ -530,11 +627,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.minimum_payment IS NOT NULL
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
       ORDER BY legacy.updated_at DESC, legacy.id ASC
       LIMIT 1
     )
@@ -547,11 +644,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.paid_amount IS NOT NULL
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
       ORDER BY legacy.updated_at DESC, legacy.id ASC
       LIMIT 1
     )
@@ -564,11 +661,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.payment_due_date IS NOT NULL
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
       ORDER BY legacy.updated_at DESC, legacy.id ASC
       LIMIT 1
     )
@@ -581,11 +678,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.statement_closing_date IS NOT NULL
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
       ORDER BY legacy.updated_at DESC, legacy.id ASC
       LIMIT 1
     )
@@ -598,11 +695,11 @@ SET
       JOIN bank_accounts a ON a.id = legacy.account_id
       WHERE legacy.connector_id = 'esun'
         AND legacy.billing_period = credit_card_bills.billing_period
+        AND legacy.id <> credit_card_bills.id
         AND legacy.is_paid = 1
         AND a.connector_id = 'esun'
         AND a.account_type = 'credit'
         AND a.source_id LIKE 'credit:esun:%'
-        AND a.source_id <> 'credit:esun:main'
     ) THEN 1
     ELSE COALESCE(
       is_paid,
@@ -612,18 +709,17 @@ SET
         JOIN bank_accounts a ON a.id = legacy.account_id
         WHERE legacy.connector_id = 'esun'
           AND legacy.billing_period = credit_card_bills.billing_period
+          AND legacy.id <> credit_card_bills.id
           AND legacy.is_paid IS NOT NULL
           AND a.connector_id = 'esun'
           AND a.account_type = 'credit'
           AND a.source_id LIKE 'credit:esun:%'
-          AND a.source_id <> 'credit:esun:main'
         ORDER BY legacy.updated_at DESC, legacy.id ASC
         LIMIT 1
       )
     )
   END
-WHERE connector_id = 'esun'
-  AND account_id = 'esun:credit:esun:main';
+WHERE id IN (SELECT id FROM kept_bills);
 
 DELETE FROM credit_card_bills
 WHERE connector_id = 'esun'

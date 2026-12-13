@@ -172,7 +172,10 @@ export function reuseMatchedCardTargets(
   records: SyncWriteRecord[],
 ) {
   const byId = new Map(stored.map((row) => [row.id, row]));
-  const updated = new Map<string, SyncWriteRecord>();
+  const updated = new Map<
+    string,
+    { record: SyncWriteRecord; redirected: boolean }
+  >();
   for (const record of records) {
     const previous =
       record.entityType === "bank_transaction"
@@ -206,14 +209,16 @@ export function reuseMatchedCardTargets(
         }
       : record;
     const key = `${rewritten.entityType}:${rewritten.recordKey}`;
+    const existing = updated.get(key);
     if (
-      updated.get(key)?.payload.status === "posted" &&
-      rewritten.payload.status === "pending"
+      existing?.record.payload.status === "posted" &&
+      (rewritten.payload.status === "pending" ||
+        (!existing.redirected && Boolean(target)))
     )
       continue;
-    updated.set(key, rewritten);
+    updated.set(key, { record: rewritten, redirected: Boolean(target) });
   }
-  return [...updated.values()];
+  return [...updated.values()].map(({ record }) => record);
 }
 
 export async function prepareCardAuthorizationWrite(

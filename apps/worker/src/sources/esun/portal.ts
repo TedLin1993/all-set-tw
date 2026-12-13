@@ -334,13 +334,17 @@ export function readEsunCardBalances(snapshot: EsunSnapshot) {
   const statementBalance = numberOrUndefined(
     statement?.totalAmountDue ?? billTotal?.billTotalAmount,
   );
-  const unposted = numberOrUndefined(unpostedEntry?.unpostedAmount) ?? 0;
+  const rawUnposted = numberOrUndefined(unpostedEntry?.unpostedAmount);
+  const hasBalance =
+    statementBalance !== undefined || rawUnposted !== undefined;
+  const unposted = rawUnposted ?? 0;
   const isPaid = overview?.creditCardFeePaid === true ? true : undefined;
   // 已繳正額帳單不再計入負債；負額帳單的溢繳餘額仍須保留。
   const unpaidStatementBalance = isPaid
     ? Math.min(statementBalance ?? 0, 0)
     : (statementBalance ?? 0);
   return {
+    hasBalance,
     statementBalance,
     minimumPayment: numberOrUndefined(
       statement?.minimumAmountDue ??
@@ -922,12 +926,12 @@ function assertIescOk(value: unknown, label: string) {
 }
 
 function portalData<T>(value: unknown) {
-  const envelope = value as PortalEnvelope<T>;
-  return envelope.resultCode === "0000" ? envelope.resultBody : undefined;
+  const envelope = value as PortalEnvelope<T> | null | undefined;
+  return envelope?.resultCode === "0000" ? envelope.resultBody : undefined;
 }
 
 function iescData<T extends IescCardBody = IescCardBody>(value: unknown) {
-  return (value as IescEnvelope<T>).body;
+  return (value as IescEnvelope<T> | null | undefined)?.body;
 }
 
 function numberOrUndefined(value: number | string | null | undefined) {

@@ -269,6 +269,48 @@ describe("E.SUN credit card timeline normalization", () => {
       },
     ]);
   });
+
+  it("omits balance snapshot when both overview and bill total are unavailable, but writes explicit zero balance", () => {
+    const unavailableSnapshot: EsunSnapshot = {
+      hasCreditCard: true,
+      cardOverview: null,
+      billSummary: null,
+      billPeriod: null,
+      realtime: { body: { transList: [] } },
+      creditHistory: [],
+      twDeposits: [],
+      frDeposits: [],
+    };
+    const unavailable = buildEsunCreditCardData(
+      unavailableSnapshot,
+      new Date("2026-11-20T00:00:00.000Z"),
+    );
+    expect(unavailable.bankAccounts).toHaveLength(1);
+    expect(unavailable.bankBalanceSnapshots).toEqual([]);
+
+    const zeroSnapshot: EsunSnapshot = {
+      ...unavailableSnapshot,
+      cardOverview: {
+        resultCode: "0000",
+        resultBody: {
+          creditCardFeePaid: true,
+          currentStatement: [{ currency: "TWD", totalAmountDue: 0 }],
+          nextStatement: [{ currency: "TWD", unpostedAmount: 0 }],
+        },
+      },
+    };
+    const zero = buildEsunCreditCardData(
+      zeroSnapshot,
+      new Date("2026-11-20T00:00:00.000Z"),
+    );
+    expect(zero.bankBalanceSnapshots).toMatchObject([
+      {
+        accountId: "credit:esun:main",
+        balance: 0,
+        noPaymentNeeded: true,
+      },
+    ]);
+  });
 });
 
 // Deposit prequery answers seen on a real card-only account (fields unrelated

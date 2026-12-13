@@ -519,22 +519,26 @@ export function buildEsunCreditCardData(
       currency,
     },
   ];
-  const bankBalanceSnapshots: Scraped["bankBalanceSnapshots"] = [
-    {
-      accountId: ESUN_CREDIT_ACCOUNT_ID,
-      sourceId: `${ESUN_CREDIT_ACCOUNT_ID}:${asOfAt}`,
-      balance: creditCardLiabilityBalance(
-        balances.unpaidStatementBalance,
-        balances.unposted,
-      ),
-      statementBalance: balances.statementBalance,
-      paymentDueDate: balances.paymentDueDate,
-      statementClosingDate: balances.statementClosingDate,
-      noPaymentNeeded: balances.outstanding === 0,
-      currency,
-      asOfAt,
-    },
-  ];
+  // 無法取得任何帳單或未出帳餘額時不寫入假零快照，保留負債不完整警示；明確回傳 0 時仍寫入。
+  const bankBalanceSnapshots: Scraped["bankBalanceSnapshots"] =
+    balances.hasBalance
+      ? [
+          {
+            accountId: ESUN_CREDIT_ACCOUNT_ID,
+            sourceId: `${ESUN_CREDIT_ACCOUNT_ID}:${asOfAt}`,
+            balance: creditCardLiabilityBalance(
+              balances.unpaidStatementBalance,
+              balances.unposted,
+            ),
+            statementBalance: balances.statementBalance,
+            paymentDueDate: balances.paymentDueDate,
+            statementClosingDate: balances.statementClosingDate,
+            noPaymentNeeded: balances.outstanding === 0,
+            currency,
+            asOfAt,
+          },
+        ]
+      : [];
   const creditCardBills: Scraped["creditCardBills"] = balances.billingPeriod
     ? [
         {

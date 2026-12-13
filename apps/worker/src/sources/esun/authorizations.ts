@@ -85,11 +85,17 @@ export function matchEsunAuthorizations(
   const targeted = new Set(
     rows.map((row) => row.matched_transaction_id).filter(Boolean),
   );
+  // 僅在確認只有單一張實體卡時，讓缺卡號的授權在配對期退回該卡號；多卡有歧義時略過配對。
+  const knownCardIds = new Set(
+    rows.map(esunCardId).filter((id): id is string => Boolean(id)),
+  );
+  const singleCardFallback =
+    knownCardIds.size === 1 ? [...knownCardIds][0] : undefined;
   const candidate = (row: EsunCardRow) => ({
     id: row.id,
     sourceId: row.source_id,
     accountId: row.account_id,
-    cardId: esunCardId(row),
+    cardId: esunCardId(row) ?? singleCardFallback,
     authorizedAt: row.authorized_at,
     amount: row.amount,
     currency: row.currency,
