@@ -9,12 +9,14 @@
     Star,
     X,
   } from "@lucide/svelte";
+  import { useQueryClient } from "@tanstack/svelte-query";
   import { Dialog } from "bits-ui";
   import {
     currentVersion,
     upstreamFileUrl,
     type Release,
   } from "@/data/releases/queries";
+  import { queryKeys } from "@/shared/api/query-keys";
   import { cn } from "@/shared/utils/cn";
   import { cloudflareUpdateTarget } from "../model/release-update";
 
@@ -28,6 +30,7 @@
     class?: string;
   } = $props();
 
+  const queryClient = useQueryClient();
   const donateUrl = "https://tedlin1993.github.io/all-set-tw/sponsor/";
   const repositoryUrl = `https://github.com/${__BUILD_INFO__.repository}`;
   const pageSize = 5;
@@ -45,7 +48,10 @@
 
 <Dialog.Root
   onOpenChange={(open) => {
-    if (open) visibleCount = pageSize;
+    if (!open) return;
+    visibleCount = pageSize;
+    // 上游紀錄平時快取六小時；開啟時重新查詢，剛發布的版本才會立即出現。
+    void queryClient.invalidateQueries({ queryKey: queryKeys.releases });
   }}
 >
   {#if variant === "banner"}

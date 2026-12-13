@@ -57,11 +57,11 @@
   <div class="flex flex-wrap items-center justify-between gap-1">
     <div>
       <h3
-        class={`hidden font-semibold md:block ${flow === "income" ? "text-moss" : "text-coral"}`}
+        class={`font-semibold ${flow === "income" ? "text-moss" : "text-coral"}`}
       >
         {title}
       </h3>
-      <p class="text-caption text-subtle md:mt-1">點選分類查看該月活動</p>
+      <p class="mt-1 text-caption text-subtle">點選分類查看該月活動</p>
     </div>
     <p
       class={`shrink-0 whitespace-nowrap text-right text-lg font-semibold tracking-tight tabular-nums ${flow === "income" ? "text-moss" : "text-coral"}`}
