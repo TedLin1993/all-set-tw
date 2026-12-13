@@ -27,6 +27,8 @@ export interface ScheduledSyncReport {
     needsUserAction: number;
   };
   newRecords: SyncNewRecordCounts;
+  /** 上月最後一筆完整的排程同步淨資產，日期採台北時間。 */
+  previousMonthNetWorth: { date: string; amount: number } | null;
   financialChange: {
     assets: number;
     creditCardDebt: number;

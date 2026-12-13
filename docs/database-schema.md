@@ -11,7 +11,7 @@
 - Tables：36
 - Explicit indexes：52
 - Other objects：0
-- Migrations：81
+- Migrations：82
 
 ## Tables
 
@@ -44,7 +44,7 @@
 | [`notification_preferences`](#notification_preferences) | 此單一部署的同步推播偏好設定。 | 6 | 0 | 0 |
 | [`push_subscriptions`](#push_subscriptions) | 瀏覽器 Web Push 裝置訂閱資料。 | 6 | 0 | 0 |
 | [`scheduled_sync_batch_results`](#scheduled_sync_batch_results) | 預設排程同步批次中各工作的完成結果。 | 9 | 1 | 0 |
-| [`scheduled_sync_batches`](#scheduled_sync_batches) | 各排程同步批次的狀態與同步前後資產、信用卡及貸款負債快照。 | 14 | 0 | 2 |
+| [`scheduled_sync_batches`](#scheduled_sync_batches) | 各排程同步批次的狀態與同步前後資產、信用卡及貸款負債快照。 | 15 | 0 | 2 |
 | [`sync_activity_changes`](#sync_activity_changes) | 與金融資料 promotion 同一 transaction 保存的新增紀錄與入帳事件。 | 5 | 1 | 0 |
 | [`sync_activity_details`](#sync_activity_details) | 報告完成時沿用活動配對規則產生的活動展示快照。 | 3 | 1 | 0 |
 | [`sync_activity_runs`](#sync_activity_runs) | 同步執行與排程報告的明確關聯，涵蓋原始同步及成功的手動補救。 | 7 | 1 | 1 |
@@ -1462,6 +1462,7 @@ CREATE TABLE scheduled_sync_batch_results (
 | 12 | `missing_currencies_after` | 批次完成後缺少匯率、以新台幣 0 元計值的幣別 JSON 陣列。 | TEXT | NO | '[]' | — | — |
 | 13 | `loan_debt_before_twd` | 批次開始前以新臺幣換算的貸款負債總額；遷移前建立的報告為 NULL。 | INTEGER | YES | — | — | — |
 | 14 | `loan_debt_after_twd` | 批次完成後以新臺幣換算的貸款負債總額；遷移前建立的報告為 NULL。 | INTEGER | YES | — | — | — |
+| 15 | `debt_balances_complete_after` | 期末有效信用卡與貸款帳戶是否均有餘額快照。1 為齊全，0 為缺漏，舊批次為 NULL。 | INTEGER | YES | — | — | — |
 
 #### Foreign keys
 
@@ -1482,7 +1483,7 @@ CREATE TABLE "scheduled_sync_batches" (
   schedule_key TEXT NOT NULL DEFAULT 'default' CHECK (schedule_key = 'default'),
   notification_claimed_at TEXT,
   created_at TEXT NOT NULL
-, completed_at TEXT, is_baseline INTEGER NOT NULL DEFAULT 0, assets_before_twd INTEGER, credit_card_debt_before_twd INTEGER, missing_currencies_before TEXT NOT NULL DEFAULT '[]', assets_after_twd INTEGER, credit_card_debt_after_twd INTEGER, missing_currencies_after TEXT NOT NULL DEFAULT '[]', loan_debt_before_twd INTEGER, loan_debt_after_twd INTEGER)
+, completed_at TEXT, is_baseline INTEGER NOT NULL DEFAULT 0, assets_before_twd INTEGER, credit_card_debt_before_twd INTEGER, missing_currencies_before TEXT NOT NULL DEFAULT '[]', assets_after_twd INTEGER, credit_card_debt_after_twd INTEGER, missing_currencies_after TEXT NOT NULL DEFAULT '[]', loan_debt_before_twd INTEGER, loan_debt_after_twd INTEGER, debt_balances_complete_after INTEGER)
 ```
 
 ### `sync_activity_changes`
@@ -1993,6 +1994,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0081_unify_unbilled_card_posted.sql`](../apps/worker/migrations/0081_unify_unbilled_card_posted.sql)
 - [`0082_invoice_matching_rules.sql`](../apps/worker/migrations/0082_invoice_matching_rules.sql)
 - [`0083_d1_query_indexes.sql`](../apps/worker/migrations/0083_d1_query_indexes.sql)
+- [`0084_sync_debt_balances_complete.sql`](../apps/worker/migrations/0084_sync_debt_balances_complete.sql)
 
 ## 程式碼導覽
 

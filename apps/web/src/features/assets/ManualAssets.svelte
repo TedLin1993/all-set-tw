@@ -22,7 +22,7 @@
     manualAssetsQuery,
   } from "@/data/assets/queries";
   import type { ManualAssetRow } from "@/data/assets/types";
-  import { isSettledManualAsset } from "./model/summary";
+  import { isSettledManualAsset } from "@/data/assets/net-worth";
   import {
     formatCurrency,
     formatDate,
@@ -389,7 +389,7 @@
                 </button>
                 {#if expanded}
                   <div
-                    data-block-auto-reload={historyValue.trim().length > 0 ||
+                    data-block-auto-reload={hasAmount(historyValue) ||
                     editingHistoryDate !== null
                       ? ""
                       : undefined}

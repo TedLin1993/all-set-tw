@@ -3,12 +3,15 @@
     ChartNoAxesCombined,
     ChevronDown,
     ChevronRight,
-    CircleCheckBig,
     CreditCard,
     RefreshCw,
   } from "@lucide/svelte";
   import { createQuery } from "@tanstack/svelte-query";
-  import { onMount } from "svelte";
+  import NetWorthSummary, {
+    type AssetSection,
+  } from "@/shared/ui/NetWorthSummary.svelte";
+  import { createAssetSync } from "@/data/assets/asset-sync.svelte";
+  import { calculateNetWorth } from "@/data/assets/net-worth";
   import Button from "@/shared/ui/Button.svelte";
   import EmptyState from "@/shared/ui/EmptyState.svelte";
   import type { ApiClient } from "@/shared/api/client";
@@ -18,25 +21,17 @@
     manualAssetsQuery,
     netWorthHistoryQuery,
   } from "@/data/assets/queries";
-  import { depositAccountCount } from "@/data/bank/account-groups";
   import {
     bankRangeQuery,
     bankTransactionsByIdsQuery,
     creditCardBillsQuery,
   } from "@/data/bank/queries";
-  import { syncJobsQuery } from "@/data/connectors/queries";
   import type { ConnectorId } from "@/data/connectors/types";
-  import { latestSyncReportQuery } from "@/data/sync-reports/queries";
   import {
     getActionableSyncJobs,
-    getConfiguredSyncJobs,
     getHealthySyncJobs,
     getPendingSyncJobs,
   } from "@/data/connectors/sync-status";
-  import {
-    isCryptoPosition,
-    listedHoldingCount,
-  } from "@/data/investments/holding-groups";
   import { investmentsQuery } from "@/data/investments/queries";
   import {
     invoiceTransactionMappingsQuery,
@@ -46,21 +41,18 @@
   import { calculateMonthlyActivityTotals } from "@/data/activity/monthly-totals";
   import { missingLinkedTransactionIds } from "@/data/activity/matching";
   import type { View } from "@/app/types";
-  import { recentMonthRange } from "@/shared/date-range";
+  import { moneyState } from "@/shared/state/money-visibility.svelte";
+  import { recentMonthRange, monthRangeEndingAt } from "@/shared/date-range";
   import {
-    flowAmountSign,
-    formatCompactTwd,
     formatCurrency,
     formatDate,
     formatDateTime,
-    missingExchangeRateCurrencies,
     rateMap,
   } from "@/shared/format/financial";
   import LatestSyncReportCard from "./components/LatestSyncReportCard.svelte";
   import {
     PAYMENT_REMINDER_DAYS,
     collectPaymentReminders,
-    currentActivityMonthKey,
     describeDueDay,
   } from "@taiwan-fin-hub/shared";
   import type { PaymentReminder } from "@taiwan-fin-hub/shared";
@@ -83,15 +75,23 @@
     window.location.reload();
   }
 
-  type InsightTone = "coral" | "amber" | "moss" | "steel";
-  type InsightIcon = "sync" | "card" | "cashflow";
+  const insightColors = {
+    coral: "text-red-700 dark:text-red-400",
+    amber: "text-amber-700",
+    steel: "text-steel",
+  };
+  const insightIcons = {
+    sync: RefreshCw,
+    card: CreditCard,
+    cashflow: ChartNoAxesCombined,
+  };
 
   interface OverviewInsight {
     id: string;
     title: string;
     detail: string;
-    tone: InsightTone;
-    icon: InsightIcon;
+    tone: keyof typeof insightColors;
+    icon: keyof typeof insightIcons;
     /** 未提供時只顯示、不可點擊。 */
     view?: View;
     connectorId?: ConnectorId;
@@ -104,38 +104,35 @@
   let {
     api,
     navigate,
+    openActivity,
+    openAsset,
   }: {
     api: ApiClient;
     navigate: (view: View, connectorId?: ConnectorId) => void;
+    openAsset: (section: AssetSection) => void;
+    openActivity: (
+      entry: "income" | "expense" | "analysis",
+      month: string,
+      category?: string,
+    ) => void;
   } = $props();
 
-  // 「本月」一律是 Asia/Taipei 的月份（與活動頁相同）；toISOString 是 UTC，
-  // 台灣每月 1 日 00:00–08:00 會被算成上個月。App 開著跨月時，回到前景就重新取值。
-  let monthKey = $state(currentActivityMonthKey());
-  const currentMonthRange = $derived({ from: monthKey, to: monthKey });
-  onMount(() => {
-    const refreshMonthKey = () => {
-      monthKey = currentActivityMonthKey();
-    };
-    document.addEventListener("visibilitychange", refreshMonthKey);
-    window.addEventListener("focus", refreshMonthKey);
-    return () => {
-      document.removeEventListener("visibilitychange", refreshMonthKey);
-      window.removeEventListener("focus", refreshMonthKey);
-    };
-  });
+  const sync = createAssetSync(() => api);
+  const { jobs, latestSyncReport } = sync;
+  const today = $derived(sync.today);
+  const comparisonRange = $derived(monthRangeEndingAt(today.slice(0, 7), 2));
   const monthlyBank = createQuery(() =>
-    bankRangeQuery(() => api, currentMonthRange),
+    bankRangeQuery(() => api, comparisonRange),
   );
   const investments = createQuery(() => investmentsQuery(() => api));
   const monthlyInvoices = createQuery(() =>
-    invoicesRangeQuery(() => api, currentMonthRange),
+    invoicesRangeQuery(() => api, comparisonRange),
   );
   const invoiceMappings = createQuery(() =>
-    invoiceTransactionMappingsQuery(() => api, currentMonthRange),
+    invoiceTransactionMappingsQuery(() => api, comparisonRange),
   );
   const invoiceRules = createQuery(() => invoiceMatchingRulesQuery(() => api));
-  // 本月發票連結到上個月的刷卡時，補讀那筆交易配對，避免發票重複計入本月支出。
+  // 區間內發票連結到區間外的刷卡時，補讀那筆交易配對，避免發票重複計入支出。
   const linkedTransactions = createQuery(() =>
     bankTransactionsByIdsQuery(
       () => api,
@@ -150,8 +147,6 @@
   );
   const manualAssets = createQuery(() => manualAssetsQuery(() => api));
   const rates = createQuery(() => exchangeRatesQuery(() => api));
-  const jobs = createQuery(() => syncJobsQuery(() => api));
-  const latestSyncReport = createQuery(() => latestSyncReportQuery(() => api));
   const history = createQuery(() => netWorthHistoryQuery(() => api));
   // 本月到期的帳單通常屬於上一或上上期別。
   const reminderBills = createQuery(() =>
@@ -162,93 +157,20 @@
     monthlyBank.data ?? { accounts: [], transactions: [] },
   );
   const rateValues = $derived(rateMap(rates.data));
-  const toTwd = (value: number, currency: string) =>
-    currency === "TWD" ? value : value * (rateValues[currency] ?? 0);
-  const deposits = $derived(
-    bankData.accounts.filter(
-      (account) =>
-        account.accountType !== "credit" && account.accountType !== "loan",
-    ),
+  const summary = $derived(
+    calculateNetWorth({
+      bank: bankData,
+      investments: investments.data ?? [],
+      manualAssets: manualAssets.data ?? [],
+      rates: rates.data,
+    }),
   );
-  const cards = $derived(
-    bankData.accounts.filter((account) => account.accountType === "credit"),
-  );
-  const loans = $derived(
-    bankData.accounts.filter((account) => account.accountType === "loan"),
-  );
-  const depositTotal = $derived(
-    deposits.reduce(
-      (sum, account) => sum + toTwd(account.balance ?? 0, account.currency),
-      0,
-    ),
-  );
-  const cardDebt = $derived(
-    cards.reduce(
-      (sum, account) => sum - toTwd(account.balance ?? 0, account.currency),
-      0,
-    ),
-  );
-  const loanDebt = $derived(
-    loans.reduce(
-      (sum, account) => sum - toTwd(account.balance ?? 0, account.currency),
-      0,
-    ),
-  );
-  // 加密貨幣與證券投資分開呈現，與資產頁和淨資產走勢一致。
-  const securityPositions = $derived(
-    (investments.data ?? []).filter((item) => !isCryptoPosition(item)),
-  );
-  const cryptoPositions = $derived(
-    (investments.data ?? []).filter(isCryptoPosition),
-  );
-  const positionTotal = (rows: typeof securityPositions) =>
-    rows.reduce(
-      (sum, item) =>
-        sum +
-        toTwd((item.marketValue ?? 0) + (item.cashBalance ?? 0), item.currency),
-      0,
-    );
-  const investmentTotal = $derived(positionTotal(securityPositions));
-  const cryptoTotal = $derived(positionTotal(cryptoPositions));
-  const manualTotal = $derived(
-    (manualAssets.data ?? []).reduce(
-      (sum, item) => sum + toTwd(item.value ?? 0, item.currency),
-      0,
-    ),
-  );
-  const gross = $derived(
-    depositTotal + investmentTotal + cryptoTotal + manualTotal,
-  );
-  const netWorth = $derived(gross - cardDebt - loanDebt);
-  const allocation = $derived([
-    {
-      label: "銀行與現金",
-      value: depositTotal,
-      detail: `${depositAccountCount(deposits)} 個帳戶`,
-    },
-    {
-      label: "投資",
-      value: investmentTotal,
-      detail: `${listedHoldingCount(securityPositions, rateValues)} 個持倉`,
-    },
-    ...(cryptoPositions.length > 0
-      ? [
-          {
-            label: "加密貨幣",
-            value: cryptoTotal,
-            detail: `${listedHoldingCount(cryptoPositions, rateValues)} 個持倉`,
-          },
-        ]
-      : []),
-    {
-      label: "其他資產",
-      value: manualTotal,
-      detail: "保險、房產",
-    },
-  ]);
+  const cardDebt = $derived(summary.cardDebt);
+  const depositTotal = $derived(summary.bankTotal);
   const monthlyTotals = $derived(
     calculateMonthlyActivityTotals(
-      monthlyBank.data ?? { accounts: [], transactions: [] },
+      today,
+      bankData,
       monthlyInvoices.data ?? [],
       invoiceMappings.data ?? [],
       rateValues,
@@ -258,12 +180,52 @@
   );
   const monthlyIncome = $derived(monthlyTotals.income);
   const monthlyExpense = $derived(monthlyTotals.expense);
-  const monthlyNet = $derived(monthlyIncome - monthlyExpense);
+  const monthlyNet = $derived(monthlyTotals.net);
+  let expensesExpanded = $state(false);
+  const expenses = $derived(monthlyTotals.expenses);
+  const visibleExpenses = $derived(
+    expensesExpanded ? expenses : expenses.slice(0, 3),
+  );
+  const largestIncrease = $derived.by(() => {
+    let largest: (typeof expenses)[number] | undefined;
+    for (const row of expenses) {
+      if (
+        row.delta !== null &&
+        Math.round(row.delta) > 0 &&
+        row.delta > (largest?.delta ?? 0)
+      )
+        largest = row;
+    }
+    return largest;
+  });
+  const comparisonNote = $derived(
+    monthlyTotals.missingCurrentRate
+      ? "本月缺少匯率，僅列可換算金額，暫不比較。"
+      : monthlyTotals.missingPreviousRate
+        ? "上月同期缺少匯率，暫不比較。"
+        : !monthlyTotals.previous
+          ? "上月同期無紀錄"
+          : "",
+  );
+  const canCompare = $derived(!moneyState.hidden && !comparisonNote);
+  const showCategoryChanges = $derived(expensesExpanded && canCompare);
+  function changeText(delta: number, base?: number) {
+    if (Math.round(Math.abs(delta)) === 0) return "持平";
+    if (base !== undefined) {
+      if (base <= 0) return "—";
+      return `${delta > 0 ? "↑" : "↓"} ${((Math.abs(delta) / base) * 100).toFixed(1)}%`;
+    }
+    return `${delta > 0 ? "增加" : "減少"} ${formatCurrency(Math.abs(delta))}`;
+  }
+  function changeColor(delta: number, expense: boolean) {
+    if (Math.round(Math.abs(delta)) === 0) return "text-subtle";
+    return delta > 0 === expense ? "text-coral" : "text-moss";
+  }
   const syncJobsReady = $derived(jobs.data !== undefined);
   const syncJobRows = $derived(jobs.data ?? []);
   const unhealthy = $derived(getActionableSyncJobs(syncJobRows));
   const pendingSyncJobs = $derived(getPendingSyncJobs(syncJobRows));
-  const configuredSyncJobs = $derived(getConfiguredSyncJobs(syncJobRows));
+  const configuredSyncJobs = $derived(sync.configuredSyncJobs);
   const healthySyncJobs = $derived(getHealthySyncJobs(syncJobRows));
   const staleJobs = $derived(
     syncJobsReady
@@ -393,10 +355,10 @@
     reminders: PaymentReminder[],
     coveredCount: number,
   ): OverviewInsight {
-    const urgent = reminders.some((item) => item.state !== "confirm");
+    const needsAttention = reminders.some(isUrgentReminder);
     const base = {
       id: "payment-due",
-      tone: urgent ? ("coral" as const) : ("amber" as const),
+      tone: needsAttention ? ("coral" as const) : ("amber" as const),
       icon: "card" as const,
     };
     const coveredNote =
@@ -417,7 +379,6 @@
             reminders[0]!.currency,
           )
         : null;
-    const needsAttention = reminders.some(isUrgentReminder);
     return {
       ...base,
       title: `${needsAttention ? `${reminders.length} 筆應繳款需要留意` : `${PAYMENT_REMINDER_DAYS} 天內有 ${reminders.length} 筆應繳款`}${total ? `，合計 ${total}` : ""}`,
@@ -435,18 +396,16 @@
     if (paymentReminders.length > 0)
       items.push(paymentInsight(paymentReminders, coveredPayments));
 
-    if (!syncJobsReady) {
+    if (!syncJobsReady && jobs.isError) {
       items.push({
         id: "sync-status-unavailable",
-        title: jobs.isError ? "無法載入同步狀態" : "正在載入同步狀態",
-        detail: jobs.isError
-          ? "目前無法確認資料來源狀態，請稍後再試"
-          : "正在讀取資料來源狀態",
-        tone: jobs.isError ? "coral" : "steel",
+        title: "無法載入同步狀態",
+        detail: "目前無法確認資料來源狀態，請稍後再試",
+        tone: "coral",
         icon: "sync",
         view: "data-sources",
       });
-    } else if (sourceCount === 0) {
+    } else if (syncJobsReady && sourceCount === 0) {
       items.push({
         id: "sync-unconfigured",
         title: "尚未設定資料來源",
@@ -462,7 +421,7 @@
         detail: pendingSyncJobs.length
           ? `目前 ${healthyCount} 個來源正常，${pendingSyncJobs.length} 個等待首次同步`
           : `目前 ${healthyCount} / ${sourceCount} 個來源正常`,
-        tone: "amber",
+        tone: "coral",
         icon: "sync",
         view: "data-sources",
         connectorId: unhealthy[0]?.connectorId,
@@ -484,7 +443,7 @@
         id: "stale-sync",
         title: `${staleJobs.length} 個資料來源超過 48 小時未更新`,
         detail: "重新同步以取得最新的資產與活動資料",
-        tone: "steel",
+        tone: "amber",
         icon: "sync",
         view: "data-sources",
         connectorId: staleJobs[0]?.connectorId,
@@ -496,7 +455,7 @@
         id: "negative-cashflow",
         title: `本月支出高於收入 ${formatCurrency(Math.abs(monthlyNet))}`,
         detail: "查看活動分類，確認主要支出來源",
-        tone: "coral",
+        tone: "steel",
         icon: "cashflow",
         view: "activity",
       });
@@ -522,46 +481,9 @@
       });
     }
 
-    if (paymentReminders.length === 0 && coveredPayments > 0)
-      items.push({
-        id: "payment-covered",
-        title: `${PAYMENT_REMINDER_DAYS} 天內 ${coveredPayments} 筆扣款，帳戶餘額足夠`,
-        detail: "已依扣款帳戶目前的可用餘額確認",
-        tone: "moss",
-        icon: "card",
-      });
-
     return items.slice(0, 2);
   });
-  const missingRates = $derived(
-    rates.data !== undefined
-      ? missingExchangeRateCurrencies(
-          [
-            ...deposits.map((account) => ({
-              currency: account.currency,
-              amount: account.balance ?? 0,
-            })),
-            ...cards.map((account) => ({
-              currency: account.currency,
-              amount: Math.abs(account.balance ?? 0),
-            })),
-            ...loans.map((account) => ({
-              currency: account.currency,
-              amount: Math.abs(account.balance ?? 0),
-            })),
-            ...(investments.data ?? []).map((item) => ({
-              currency: item.currency,
-              amount: (item.marketValue ?? 0) + (item.cashBalance ?? 0),
-            })),
-            ...(manualAssets.data ?? []).map((item) => ({
-              currency: item.currency,
-              amount: item.value ?? 0,
-            })),
-          ],
-          rateValues,
-        )
-      : [],
-  );
+  const missingRates = $derived(rates.data ? summary.missingCurrencies : []);
   const loading = $derived(
     monthlyBank.isPending ||
       monthlyInvoices.isPending ||
@@ -585,19 +507,11 @@
 </script>
 
 {#snippet insightBody(insight: OverviewInsight)}
-  {#if insight.icon === "sync"}
-    <RefreshCw
-      class={`size-4 shrink-0 ${insight.tone === "amber" ? "text-amber-600" : "text-steel"}`}
-    />
-  {:else if insight.icon === "card"}
-    <CreditCard
-      class={`size-4 shrink-0 ${insight.tone === "amber" ? "text-amber-600" : insight.tone === "moss" ? "text-moss" : "text-coral"}`}
-    />
-  {:else}
-    <ChartNoAxesCombined
-      class={`size-4 shrink-0 ${insight.tone === "moss" ? "text-moss" : "text-coral"}`}
-    />
-  {/if}
+  {@const Icon = insightIcons[insight.icon]}
+  <Icon
+    class={`size-4 shrink-0 ${insightColors[insight.tone]}`}
+    aria-hidden="true"
+  />
   <span class="min-w-0 flex-1 text-left"
     ><span class="block text-caption font-medium">{insight.title}</span><span
       class="mt-1 block text-xs text-subtle">{insight.detail}</span
@@ -630,148 +544,28 @@
       </div>
     {/if}
 
-    <section class="min-w-0 pt-3 md:pt-2" aria-label="淨資產">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <p class="text-sm text-subtle">淨資產</p>
-        <p class="text-caption text-subtle">
-          {new Intl.DateTimeFormat("zh-TW", {
-            year: "numeric",
-            month: "long",
-            day: "numeric",
-          }).format(new Date())}
-        </p>
-      </div>
-      <p
-        class="mt-3 break-all text-[clamp(2rem,7vw,2.75rem)] leading-tight font-semibold tracking-tight tabular-nums"
+    <NetWorthSummary
+      {openAsset}
+      {summary}
+      today={sync.today}
+      latestAssetSync={sync.latestAssetSync}
+      baseline={rates.data
+        ? sync.latestSyncReport.data?.previousMonthNetWorth
+        : undefined}
+    />
+
+    {#if insights.length}
+      <section
+        class="min-w-0 border-t border-ink/10 pt-5"
+        aria-labelledby="overview-insights"
       >
-        {formatCurrency(netWorth)}
-      </p>
-      <div class="mt-3 grid gap-1 text-caption text-subtle">
-        <p>
-          {#if cardDebt < 0}
-            已計入 {formatCurrency(-cardDebt)} 信用卡溢繳餘額
-          {:else}
-            已扣除 {formatCurrency(cardDebt)} 信用卡負債
-          {/if}
-        </p>
-        <p>已扣除 {formatCurrency(loanDebt)} 貸款負債</p>
-      </div>
-      <div
-        class={`mt-6 grid gap-3 md:gap-6 ${allocation.length > 3 ? "grid-cols-2 md:grid-cols-4" : "grid-cols-3"}`}
-      >
-        {#each allocation as item (item.label)}
-          <div class="min-w-0">
-            <p class="text-caption text-subtle">
-              {item.label}
-            </p>
-            <p
-              class="mt-2 text-lg font-medium tracking-tight tabular-nums md:hidden"
-            >
-              {formatCompactTwd(item.value)}
-            </p>
-            <p
-              class="mt-2 hidden break-all text-2xl font-semibold tracking-tight tabular-nums md:block"
-            >
-              {formatCurrency(item.value)}
-            </p>
-            <p class="mt-1 text-caption text-subtle">
-              {item.detail}
-            </p>
-          </div>
-        {/each}
-      </div>
-    </section>
-
-    <div class="min-w-0 border-t border-ink/10 pt-6">
-      {#await chartPromise}
-        <div
-          class="flex h-[300px] items-center justify-center rounded-xl border border-ink/8 bg-paper text-sm text-subtle"
-        >
-          載入資產走勢圖中…
-        </div>
-      {:then chartModule}
-        {@const NetWorthHistoryChart = chartModule.default}
-        <NetWorthHistoryChart
-          data={history.data ?? []}
-          loading={history.isPending}
-        />
-      {:catch}
-        <div
-          class="flex h-[300px] flex-col items-center justify-center gap-3 rounded-xl border border-ink/8 bg-paper text-center"
-          role="alert"
-        >
-          <p class="text-sm text-subtle">無法載入資產走勢圖。</p>
-          <Button size="sm" variant="outline" onclick={retryChart}
-            >重新載入</Button
+        <div class="flex flex-col gap-2 md:flex-row md:items-start md:gap-6">
+          <h2
+            id="overview-insights"
+            class="shrink-0 text-caption font-medium text-subtle md:flex md:min-h-11 md:items-center md:py-1"
           >
-        </div>
-      {/await}
-    </div>
-
-    <section class="min-w-0 border-t border-ink/10 pt-5" aria-label="本月收支">
-      <div class="flex flex-wrap items-start justify-between gap-2">
-        <div class="min-w-0">
-          <h2 class="text-base font-semibold">本月收支</h2>
-          <p class="mt-1 text-caption leading-6 text-ink/70">
-            銀行與信用卡活動，含未配對發票
-          </p>
-        </div>
-        <Button variant="ghost" size="sm" onclick={() => navigate("activity")}
-          >查看活動 →</Button
-        >
-      </div>
-      <div class="mt-5 grid grid-cols-2 gap-5 md:grid-cols-3 md:gap-6">
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-ink">收入</p>
-          <p
-            class="mt-2 whitespace-nowrap text-lg font-semibold tracking-tight text-moss tabular-nums md:text-2xl"
-          >
-            {flowAmountSign("income", monthlyIncome)}{formatCurrency(
-              Math.abs(monthlyIncome),
-            )}
-          </p>
-        </div>
-        <div class="min-w-0">
-          <p class="text-sm font-medium text-ink">支出</p>
-          <p
-            class="mt-2 whitespace-nowrap text-lg font-semibold tracking-tight text-coral tabular-nums md:text-2xl"
-          >
-            {flowAmountSign("expense", monthlyExpense)}{formatCurrency(
-              Math.abs(monthlyExpense),
-            )}
-          </p>
-        </div>
-        <div class="col-span-2 min-w-0 md:col-span-1">
-          <p class="text-sm font-medium text-ink">淨流入</p>
-          <p
-            class={`mt-2 whitespace-nowrap text-lg font-semibold tracking-tight tabular-nums md:text-2xl ${monthlyNet >= 0 ? "text-moss" : "text-coral"}`}
-          >
-            {formatCurrency(monthlyNet)}
-          </p>
-        </div>
-      </div>
-    </section>
-
-    <section
-      class="min-w-0 border-t border-ink/10 pt-5"
-      aria-labelledby="overview-insights"
-    >
-      <div class="flex flex-col gap-2 md:flex-row md:items-start md:gap-6">
-        <h2
-          id="overview-insights"
-          class="shrink-0 text-caption font-medium text-subtle md:flex md:min-h-11 md:items-center md:py-1"
-        >
-          值得留意
-        </h2>
-        {#if insights.length === 0}
-          <div
-            class="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption md:min-h-11 md:py-1"
-          >
-            <CircleCheckBig class="size-4 shrink-0 text-moss" />
-            <p>目前沒有需要處理的事項</p>
-            <p class="text-subtle">同步與本月收支狀態正常</p>
-          </div>
-        {:else}
+            值得留意
+          </h2>
           <div
             class="grid min-w-0 flex-1 gap-x-8 gap-y-2 lg:grid-cols-2 lg:items-start"
           >
@@ -831,10 +625,224 @@
               {/if}
             {/each}
           </div>
-        {/if}
-      </div>
-    </section>
+        </div>
+      </section>
+    {/if}
 
+    <div
+      class="grid min-w-0 items-start gap-6 md:gap-8 lg:grid-cols-[minmax(0,3fr)_minmax(24rem,2fr)]"
+    >
+      <div class="min-w-0 border-t border-ink/10 pt-5">
+        {#await chartPromise}
+          <div
+            class="flex h-[300px] items-center justify-center rounded-xl border border-ink/8 bg-paper text-sm text-subtle"
+          >
+            載入資產走勢圖中…
+          </div>
+        {:then chartModule}
+          {@const NetWorthHistoryChart = chartModule.default}
+          <NetWorthHistoryChart
+            data={history.data ?? []}
+            loading={history.isPending}
+          />
+        {:catch}
+          <div
+            class="flex h-[300px] flex-col items-center justify-center gap-3 rounded-xl border border-ink/8 bg-paper text-center"
+            role="alert"
+          >
+            <p class="text-sm text-subtle">無法載入資產走勢圖。</p>
+            <Button size="sm" variant="outline" onclick={retryChart}
+              >重新載入</Button
+            >
+          </div>
+        {/await}
+      </div>
+
+      <section
+        class="min-w-0 border-t border-ink/10 pt-5"
+        aria-label="本月收支"
+      >
+        <div class="flex flex-wrap items-start justify-between gap-2">
+          <h2 class="text-base font-semibold leading-9">本月收支</h2>
+          <Button variant="ghost" size="sm" onclick={() => navigate("activity")}
+            >查看活動 →</Button
+          >
+        </div>
+        {#if !moneyState.hidden && comparisonNote}
+          <p
+            class="mt-1 text-caption {monthlyTotals.missingCurrentRate ||
+            monthlyTotals.missingPreviousRate
+              ? 'text-coral'
+              : 'text-subtle'}"
+          >
+            {comparisonNote}
+          </p>
+        {/if}
+        {#snippet metric(
+          entry: "income" | "expense" | "analysis",
+          label: string,
+          amount: string,
+          color: string,
+        )}
+          <button
+            type="button"
+            class="group min-w-0 rounded-lg p-2 text-left transition-colors hover:bg-ink/5 active:bg-ink/10"
+            onclick={() => openActivity(entry, today.slice(0, 7))}
+          >
+            <span class="flex items-center gap-1 text-sm font-medium text-ink">
+              {label}<span class="sr-only"
+                >{entry === "analysis"
+                  ? "，查看現金流趨勢"
+                  : "，查看本月明細"}</span
+              >
+              <ChevronRight
+                class="size-4 text-subtle group-hover:text-steel"
+                aria-hidden="true"
+              />
+            </span>
+            <span
+              class="mt-2 block break-all text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {color}"
+              >{amount}</span
+            >
+            {#if entry !== "analysis" && monthlyTotals.previous && canCompare}
+              {@const base = monthlyTotals.previous[entry]}
+              {@const delta = monthlyTotals.elapsed[entry] - base}
+              <span
+                class="mt-1 block text-caption font-medium tabular-nums {changeColor(
+                  delta,
+                  entry === 'expense',
+                )}"
+                >{changeText(delta, base)}
+                <span class="font-normal text-subtle">較上月同期</span></span
+              >
+            {/if}
+          </button>
+        {/snippet}
+        <div
+          class="-mx-2 mt-3 grid grid-cols-2 items-start gap-1 md:grid-cols-4 md:gap-2 lg:grid-cols-2"
+        >
+          {@render metric(
+            "income",
+            "收入",
+            formatCurrency(monthlyIncome),
+            "text-moss",
+          )}
+          {@render metric(
+            "expense",
+            "支出",
+            formatCurrency(monthlyExpense),
+            "text-coral",
+          )}
+          {@render metric(
+            "analysis",
+            "淨流入",
+            (monthlyNet > 0 && !moneyState.hidden ? "+" : "") +
+              formatCurrency(monthlyNet),
+            monthlyNet >= 0 ? "text-moss" : "text-coral",
+          )}
+          <div class="min-w-0 p-2">
+            <p class="text-sm font-medium">儲蓄率</p>
+            <p
+              class="mt-2 text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {moneyState.hidden ||
+              monthlyTotals.savingsRate === null
+                ? 'text-subtle'
+                : monthlyNet < 0
+                  ? 'text-coral'
+                  : 'text-moss'}"
+            >
+              {moneyState.hidden
+                ? "••••"
+                : monthlyTotals.savingsRate === null
+                  ? "—"
+                  : monthlyTotals.savingsRate.toFixed(1) + "%"}
+            </p>
+          </div>
+        </div>
+        {#if expenses.length}
+          <div class="mt-4 border-t border-ink/8 pt-4">
+            <div class="mb-1 flex items-center justify-between gap-2">
+              <h3 class="text-sm font-semibold">主要支出分類</h3>
+              {#if showCategoryChanges}
+                <span class="text-caption text-subtle">較上月同期</span>
+              {/if}
+            </div>
+            <div
+              class="-mx-2 grid grid-cols-[fit-content(32%)_minmax(0,1fr)_auto_auto] gap-x-2"
+            >
+              {#each visibleExpenses as row (row.category)}
+                <button
+                  type="button"
+                  class="group col-span-full grid min-h-11 grid-cols-subgrid items-center rounded-lg px-2 py-2 text-sm hover:bg-ink/5 active:bg-ink/10"
+                  onclick={() =>
+                    openActivity("expense", today.slice(0, 7), row.category)}
+                >
+                  <span class="truncate text-left font-medium"
+                    >{row.category}</span
+                  >
+                  <span aria-hidden="true" class="min-w-0">
+                    {#if !moneyState.hidden}
+                      <span
+                        class="block h-1.5 overflow-hidden rounded-full bg-ink/8"
+                      >
+                        <span
+                          class="block h-full rounded-full bg-coral"
+                          style:width={row.percentage + "%"}
+                        ></span>
+                      </span>
+                    {/if}
+                  </span>
+                  <span class="text-right tabular-nums">
+                    <span class="block font-semibold"
+                      >{formatCurrency(row.amount)}</span
+                    >
+                    {#if showCategoryChanges && row.delta !== null}
+                      <span
+                        class="mt-1 block text-caption {changeColor(
+                          row.delta,
+                          true,
+                        )}"
+                      >
+                        {changeText(row.delta)}
+                      </span>
+                    {/if}
+                  </span>
+                  <ChevronRight
+                    class="size-4 shrink-0 text-subtle group-hover:text-steel"
+                    aria-hidden="true"
+                  />
+                </button>
+              {/each}
+            </div>
+            {#if showCategoryChanges && largestIncrease && largestIncrease.delta !== null}
+              <p class="mt-1 text-caption text-subtle">
+                同期增加最多 · {largestIncrease.category}
+                <span class="font-medium text-coral"
+                  >+{formatCurrency(largestIncrease.delta)}</span
+                >
+              </p>
+            {/if}
+            {#if expenses.length > 3 || canCompare}
+              <button
+                type="button"
+                class="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-steel"
+                aria-expanded={expensesExpanded}
+                onclick={() => (expensesExpanded = !expensesExpanded)}
+              >
+                {expensesExpanded
+                  ? "收合分類"
+                  : expenses.length > 3
+                    ? `查看全部 ${expenses.length} 個分類`
+                    : "查看分類比較"}
+                <ChevronDown
+                  class="size-4 {expensesExpanded ? 'rotate-180' : ''}"
+                  aria-hidden="true"
+                />
+              </button>
+            {/if}
+          </div>
+        {/if}
+      </section>
+    </div>
     <LatestSyncReportCard
       {api}
       report={latestSyncReport.data}

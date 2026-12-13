@@ -4,7 +4,9 @@ import {
   calculateCurrentFinancialSnapshot,
   getLatestScheduledSyncReport,
   hasCompletedFinancialBaseline,
+  recoverLatestScheduledSyncSource,
 } from "../../../src/features/sync/reports/repository";
+import { claimCompletedDefaultScheduleBatch } from "../../../src/features/sync/scheduling/batch-repository";
 
 describe("scheduled financial snapshot loan debt", () => {
   let harness: Awaited<ReturnType<typeof createTestD1>>;
@@ -61,7 +63,77 @@ describe("scheduled financial snapshot loan debt", () => {
       creditCardDebtTwd: 10_000,
       loanDebtTwd: 40_000,
       missingCurrencies: [],
+      debtBalancesComplete: true,
     });
+
+    for (const account of accounts.slice(1)) {
+      await db
+        .prepare("DELETE FROM bank_balance_snapshots WHERE id = ?")
+        .bind(`${account.id}:snapshot`)
+        .run();
+      expect(
+        (await calculateCurrentFinancialSnapshot(db)).debtBalancesComplete,
+      ).toBe(false);
+      await db
+        .prepare(
+          `INSERT INTO bank_balance_snapshots (
+             id, connector_id, account_id, source_id, balance, currency,
+             as_of_at, created_at, updated_at
+           ) VALUES (?, 'cathaybk', ?, 'current', ?, 'TWD', '2026-10-07T00:00:00.000Z', '2026-10-07', '2026-10-07')`,
+        )
+        .bind(`${account.id}:snapshot`, account.id, account.balance)
+        .run();
+    }
+
+    // 排程完成與手動修復皆須落盤 debt_balances_complete_after。
+    await db
+      .prepare("DELETE FROM bank_balance_snapshots WHERE id = 'card:snapshot'")
+      .run();
+    await db.batch([
+      db.prepare(
+        `INSERT INTO scheduled_sync_batches (id, created_at) VALUES ('batch-1', '2026-10-07T00:00:00.000Z')`,
+      ),
+      db.prepare(
+        `INSERT INTO scheduled_sync_batch_results
+             (batch_id, job_id, connector_id, status, completed_at)
+           VALUES ('batch-1', 'job-1', 'cathaybk', 'failed', '2026-10-07T00:01:00.000Z')`,
+      ),
+    ]);
+    await claimCompletedDefaultScheduleBatch(db, "batch-1");
+    await expect(
+      db
+        .prepare(
+          "SELECT debt_balances_complete_after AS complete FROM scheduled_sync_batches WHERE id = 'batch-1'",
+        )
+        .first<{ complete: number | null }>(),
+    ).resolves.toEqual({ complete: 0 });
+
+    await db
+      .prepare(
+        `INSERT INTO bank_balance_snapshots (
+           id, connector_id, account_id, source_id, balance, currency,
+           as_of_at, created_at, updated_at
+         ) VALUES ('card:snapshot', 'cathaybk', 'card', 'current', -10000, 'TWD', '2026-10-07T00:00:00.000Z', '2026-10-07', '2026-10-07')`,
+      )
+      .run();
+    await expect(
+      recoverLatestScheduledSyncSource(db, {
+        connectorId: "cathaybk",
+        batchId: "batch-1",
+        newRecords: {
+          invoices: 0,
+          bankTransactions: 0,
+          investmentTransactions: 0,
+        },
+      }),
+    ).resolves.toBe(true);
+    await expect(
+      db
+        .prepare(
+          "SELECT debt_balances_complete_after AS complete FROM scheduled_sync_batches WHERE id = 'batch-1'",
+        )
+        .first<{ complete: number | null }>(),
+    ).resolves.toEqual({ complete: 1 });
 
     await db
       .prepare("UPDATE bank_accounts SET inactive_at = ? WHERE id = 'loan'")
@@ -72,6 +144,7 @@ describe("scheduled financial snapshot loan debt", () => {
       creditCardDebtTwd: 10_000,
       loanDebtTwd: 0,
       missingCurrencies: [],
+      debtBalancesComplete: true,
     });
     await expect(
       db
@@ -80,6 +153,51 @@ describe("scheduled financial snapshot loan debt", () => {
         )
         .first<{ snapshotCount: number }>(),
     ).resolves.toEqual({ snapshotCount: 1 });
+  });
+
+  it("以台北上月最後完整快照扣除卡債與貸款，排除跨月修復與缺匯率的批次", async () => {
+    const now = new Date("2026-01-31T16:00:00Z");
+    for (const [id, stamp, missing, recovered] of [
+      ["valid", "2026-01-31T12:00:00Z", "[]", null],
+      ["legacy", "2026-01-31T12:15:00Z", "[]", null],
+      ["unknown-debt", "2026-01-31T12:30:00Z", "[]", null],
+      ["partial", "2026-01-31T13:00:00Z", "[]", null],
+      ["missing", "2026-01-31T14:00:00Z", '["USD"]', null],
+      ["repaired", "2026-01-31T15:00:00Z", "[]", now.toISOString()],
+      ["next", now.toISOString(), "[]", null],
+    ]) {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO scheduled_sync_batches
+          (id, created_at, completed_at, notification_claimed_at, assets_after_twd, credit_card_debt_after_twd, loan_debt_after_twd, missing_currencies_after, debt_balances_complete_after)
+          VALUES (?, ?, ?, ?, ?, 10, 20, ?, ?)`,
+          )
+          .bind(
+            id,
+            stamp,
+            stamp,
+            stamp,
+            id === "valid" ? 130 : 300,
+            missing,
+            id === "legacy" ? null : id === "unknown-debt" ? 0 : 1,
+          ),
+        db
+          .prepare(
+            `INSERT INTO scheduled_sync_batch_results
+          (batch_id, job_id, connector_id, status, completed_at, recovered_at)
+          VALUES (?, 'job', 'cathaybk', ?, ?, ?)`,
+          )
+          .bind(id, id === "partial" ? "failed" : "success", stamp, recovered),
+      ]);
+    }
+    expect(
+      (await getLatestScheduledSyncReport(db, now))?.previousMonthNetWorth,
+    ).toEqual({ date: "2026-01-31", amount: 100 });
+    expect(
+      (await getLatestScheduledSyncReport(db, new Date("2026-04-01T00:00:00Z")))
+        ?.previousMonthNetWorth,
+    ).toBeNull();
   });
 
   it("treats legacy batches with NULL loan snapshots as a completed baseline", async () => {

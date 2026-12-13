@@ -125,6 +125,7 @@ export const scheduledSyncBatches = sqliteTable(
     assetsAfterTwd: integer("assets_after_twd"),
     creditCardDebtAfterTwd: integer("credit_card_debt_after_twd"),
     loanDebtAfterTwd: integer("loan_debt_after_twd"),
+    debtBalancesCompleteAfter: integer("debt_balances_complete_after"),
     missingCurrenciesAfter: text("missing_currencies_after")
       .notNull()
       .default(sql`'[]'`),

@@ -173,26 +173,27 @@ function subtractCalendarMonth(date: string) {
   return value.toISOString().slice(0, 10);
 }
 
-/**
- * Compares the latest valid snapshot with the latest snapshot on or before
- * the requested target date. Missing dates are expected for this history.
- */
+/** 以選取日為準，在依日期升冪排列的完整走勢中往前找最近的有效快照。 */
 export function getNetWorthComparison(
   points: NetWorthChartPoint[],
   period: NetWorthComparisonPeriod,
+  current: NetWorthChartPoint | undefined,
 ): NetWorthComparison | null {
   const option = NET_WORTH_COMPARISON_PERIODS.find(
     (option) => option.key === period,
   );
-  if (!option || points.length === 0) return null;
-  const sorted = points.slice().sort((a, b) => a.date.localeCompare(b.date));
-  const current = sorted.at(-1);
-  if (!current) return null;
+  if (!option || !current) return null;
   const targetDate =
     option.days === undefined
       ? subtractCalendarMonth(current.date)
       : subtractDays(current.date, option.days);
-  const previous = sorted.filter((point) => point.date <= targetDate).at(-1);
+  let previous: NetWorthChartPoint | undefined;
+  for (let i = points.length - 1; i >= 0; i--) {
+    if (points[i].date <= targetDate) {
+      previous = points[i];
+      break;
+    }
+  }
   if (!previous) return null;
   const changeValue = current.selectedTotal - previous.selectedTotal;
   return {

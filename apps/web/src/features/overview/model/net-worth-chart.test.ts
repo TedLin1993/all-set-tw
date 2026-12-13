@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildNetWorthChartData,
+  getNetWorthComparison,
   getStockUnrealizedPnl,
   restoreIncludedNetWorthAssets,
 } from "./net-worth-chart";
@@ -159,4 +160,20 @@ describe("淨資產走勢的加密貨幣系列", () => {
     expect(restoreIncludedNetWorthAssets(["bogus"], null)).toBeNull();
     expect(restoreIncludedNetWorthAssets("x", null)).toBeNull();
   });
+});
+
+it("選取歷史日期後以該日比較，缺少目標日則採用之前最近一筆", () => {
+  const points = [
+    { date: "2026-02-27", selectedTotal: 100 },
+    { date: "2026-03-30", selectedTotal: 130 },
+    { date: "2026-03-31", selectedTotal: 160 },
+  ];
+  expect(getNetWorthComparison(points, "month", points[1])).toMatchObject({
+    currentDate: "2026-03-30",
+    targetDate: "2026-02-28",
+    previousDate: "2026-02-27",
+    changeValue: 30,
+    changePercent: 30,
+  });
+  expect(getNetWorthComparison(points, "day", points[0])).toBeNull();
 });
