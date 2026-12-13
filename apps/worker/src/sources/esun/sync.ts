@@ -29,8 +29,8 @@ import {
   linkCanonicalBankAccountsStatement,
 } from "../../features/sync/connector-repository";
 import {
+  reconcileEsunCreditAccountStatements,
   reconcileEsunLifecycleShadowStatements,
-  reconcileEsunSingleCardSummaryAccountStatements,
 } from "./repository";
 import { prepareEsunAuthorizationWrite } from "./authorizations";
 import {
@@ -114,7 +114,7 @@ export async function syncEsun(
         ? [linkCanonicalBankAccountsStatement(env.DB)]
         : []),
       ...reconcileEsunLifecycleShadowStatements(env.DB),
-      ...reconcileEsunSingleCardSummaryAccountStatements(env.DB),
+      ...reconcileEsunCreditAccountStatements(env.DB),
       ...prepared.afterPromoteStatements,
     ],
     finalizeStatements,

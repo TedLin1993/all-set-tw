@@ -34,6 +34,49 @@ function isRealtimeAuthorization(row: EsunCardRow) {
   );
 }
 
+function esunCardId(row: EsunCardRow) {
+  if (typeof row.card_last4 === "string" && /^\d{4}$/.test(row.card_last4)) {
+    return row.card_last4;
+  }
+  return (
+    row.source_id.match(/:credit:esun:(\d{4}):/)?.[1] ??
+    row.account_id.match(/:credit:esun:(\d{4})$/)?.[1]
+  );
+}
+
+/**
+ * 舊實體卡交易遷移至共用帳戶時保留原 id；重同步以相同 (account_id, source_id)
+ * 寫入時對齊既有 id，讓授權重導向與配對操作命中同一筆資料。
+ */
+function alignStoredEsunTransactionIds(
+  stored: EsunCardRow[],
+  records: SyncWriteRecord[],
+) {
+  const byConflictKey = new Map(
+    stored.map((row) => [`${row.account_id}\0${row.source_id}`, row.id]),
+  );
+  return records.map((record) => {
+    if (
+      record.entityType !== "bank_transaction" ||
+      record.payload.connector_id !== "esun"
+    ) {
+      return record;
+    }
+    const existingId = byConflictKey.get(
+      `${String(record.payload.account_id ?? "")}\0${String(record.payload.source_id ?? "")}`,
+    );
+    if (!existingId || existingId === record.recordKey) return record;
+    return {
+      ...record,
+      recordKey: existingId,
+      payload: {
+        ...record.payload,
+        id: existingId,
+      },
+    };
+  });
+}
+
 // Realtime and statement feeds name the same purchase differently (payment
 // channel vs. merchant), so pairing relies on card, day, currency and amount.
 export function matchEsunAuthorizations(
@@ -42,11 +85,17 @@ export function matchEsunAuthorizations(
   const targeted = new Set(
     rows.map((row) => row.matched_transaction_id).filter(Boolean),
   );
+  // 僅在確認只有單一張實體卡時，讓缺卡號的授權在配對期退回該卡號；多卡有歧義時略過配對。
+  const knownCardIds = new Set(
+    rows.map(esunCardId).filter((id): id is string => Boolean(id)),
+  );
+  const singleCardFallback =
+    knownCardIds.size === 1 ? [...knownCardIds][0] : undefined;
   const candidate = (row: EsunCardRow) => ({
     id: row.id,
     sourceId: row.source_id,
     accountId: row.account_id,
-    cardId: row.account_id.match(/:credit:esun:(\d{4})$/)?.[1],
+    cardId: esunCardId(row) ?? singleCardFallback,
     authorizedAt: row.authorized_at,
     amount: row.amount,
     currency: row.currency,
@@ -144,7 +193,8 @@ export async function prepareEsunAuthorizationWrite(
       .bind(CARD_SOURCE_PATTERN)
       .all<EsunCardRow>()
   ).results;
-  const preparedRecords = reuseMatchedCardTargets(stored, records);
+  const alignedRecords = alignStoredEsunTransactionIds(stored, records);
+  const preparedRecords = reuseMatchedCardTargets(stored, alignedRecords);
   const incoming = preparedRecords.filter(
     (record) =>
       record.entityType === "bank_transaction" &&

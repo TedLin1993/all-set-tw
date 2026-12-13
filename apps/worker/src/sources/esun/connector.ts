@@ -8,7 +8,6 @@ import {
   buildEsunCreditTimelinePages,
   collectEsunBrowserSnapshot,
   collectEsunSnapshot,
-  esunCardNumbers,
   readEsunCardBalances,
   type EsunBrowserSession,
   type EsunDepositDetail,
@@ -330,6 +329,7 @@ type EsunTimelineCandidate = {
   timelinePage: EsunTimelinePage;
   timelineMonth: EsunTimelineMonth;
   accountId: string;
+  cardLast4?: string;
   authorizedAt: string;
   postedDate?: string;
   amount: number;
@@ -410,10 +410,11 @@ export function normalizeEsunTimelineTransactions(
         const currency = txn.payCur?.trim() || txn.consumerCur?.trim() || "TWD";
         const description = txn.storeName?.trim() || "玉山信用卡交易";
         const amount = signedCreditCardAmount(rawAmount, description);
-        const accountId = creditCardSourceId(txn.cardNo);
+        const cardLast4 = extractEsunCardLast4(txn.cardNo);
+        const legacyCardSourceId = creditCardSourceId(txn.cardNo);
         const sourceKey = [
           identityAuthorizedAt,
-          accountId,
+          legacyCardSourceId,
           description,
           rawAmount,
           currency,
@@ -422,7 +423,8 @@ export function normalizeEsunTimelineTransactions(
           transaction: txn,
           timelinePage,
           timelineMonth: month,
-          accountId,
+          accountId: ESUN_CREDIT_ACCOUNT_ID,
+          cardLast4,
           authorizedAt,
           postedDate,
           amount,
@@ -476,6 +478,7 @@ export function normalizeEsunTimelineTransactions(
       description: candidate.description,
       counterparty: candidate.description,
       status: candidate.status,
+      ...(candidate.cardLast4 ? { cardLast4: candidate.cardLast4 } : {}),
       raw: {
         ...candidate.transaction,
         timelineYear: candidate.timelineMonth.year,
@@ -488,12 +491,14 @@ export function normalizeEsunTimelineTransactions(
   });
 }
 
-async function scrapeCreditCards(client: EsunHttpClient): Promise<Scraped> {
-  const snapshot = requiredSnapshot(client);
-  const asOfAt = new Date().toISOString();
-  const cutoffDate = new Date();
+export function buildEsunCreditCardData(
+  snapshot: EsunSnapshot,
+  now = new Date(),
+): Scraped {
+  const asOfAt = now.toISOString();
+  const cutoffDate = new Date(now);
   cutoffDate.setMonth(cutoffDate.getMonth() - BANK_SYNC_MONTHS);
-  const scrapedTransactions = normalizeEsunTimelineTransactions(
+  const bankTransactions = normalizeEsunTimelineTransactions(
     buildEsunCreditTimelinePages(snapshot),
   ).filter((transaction) => {
     const timestamp = transaction.authorizedAt ?? transaction.postedDate;
@@ -501,67 +506,51 @@ async function scrapeCreditCards(client: EsunHttpClient): Promise<Scraped> {
     const date = new Date(timestamp);
     return Number.isNaN(date.getTime()) || date >= cutoffDate;
   });
-  const mainSourceId = "credit:esun:main";
-  const physicalCardSourceIds = new Set([
-    ...esunCardNumbers(snapshot).map((cardNo) => creditCardSourceId(cardNo)),
-    ...scrapedTransactions
-      .map((transaction) => transaction.accountId)
-      .filter((accountId) => accountId !== mainSourceId),
-  ]);
-  const balanceAccountId = esunCreditBalanceAccountId(physicalCardSourceIds);
-  const bankTransactions = scrapedTransactions.map((transaction) =>
-    transaction.accountId === mainSourceId && balanceAccountId !== mainSourceId
-      ? { ...transaction, accountId: balanceAccountId }
-      : transaction,
-  );
-  const accountIds = new Set<string>([
-    ...physicalCardSourceIds,
-    ...bankTransactions.map((transaction) => transaction.accountId),
-  ]);
-  accountIds.delete("");
-  accountIds.add(balanceAccountId);
 
   const balances = readEsunCardBalances(snapshot);
-  const bankAccounts: Scraped["bankAccounts"] = Array.from(accountIds).map(
-    (sourceId) => ({
-      sourceId,
-      institutionName: "玉山銀行",
-      accountName:
-        sourceId === mainSourceId
-          ? "玉山信用卡"
-          : `玉山信用卡 ${sourceId.slice(-4)}`,
-      accountType: "credit",
-      currency: balances.currency || "TWD",
-    }),
-  );
-  const bankBalanceSnapshots: Scraped["bankBalanceSnapshots"] = [
+  const currency = balances.currency || "TWD";
+  // 玉山所有信用卡共用帳單與負債，統一收斂為單一共用帳戶，各卡明細改以 cardLast4 區分。
+  const bankAccounts: Scraped["bankAccounts"] = [
     {
-      accountId: balanceAccountId,
-      sourceId: `${balanceAccountId}:${asOfAt}`,
-      balance: creditCardLiabilityBalance(
-        balances.unpaidStatementBalance,
-        balances.unposted,
-      ),
-      statementBalance: balances.statementBalance,
-      paymentDueDate: balances.paymentDueDate,
-      statementClosingDate: balances.statementClosingDate,
-      noPaymentNeeded: balances.outstanding === 0,
-      currency: balances.currency || "TWD",
-      asOfAt,
+      sourceId: ESUN_CREDIT_ACCOUNT_ID,
+      institutionName: "玉山銀行",
+      accountName: "玉山信用卡",
+      accountType: "credit",
+      currency,
     },
   ];
+  // 無法取得任何帳單或未出帳餘額時不寫入假零快照，保留負債不完整警示；明確回傳 0 時仍寫入。
+  const bankBalanceSnapshots: Scraped["bankBalanceSnapshots"] =
+    balances.hasBalance
+      ? [
+          {
+            accountId: ESUN_CREDIT_ACCOUNT_ID,
+            sourceId: `${ESUN_CREDIT_ACCOUNT_ID}:${asOfAt}`,
+            balance: creditCardLiabilityBalance(
+              balances.unpaidStatementBalance,
+              balances.unposted,
+            ),
+            statementBalance: balances.statementBalance,
+            paymentDueDate: balances.paymentDueDate,
+            statementClosingDate: balances.statementClosingDate,
+            noPaymentNeeded: balances.outstanding === 0,
+            currency,
+            asOfAt,
+          },
+        ]
+      : [];
   const creditCardBills: Scraped["creditCardBills"] = balances.billingPeriod
     ? [
         {
-          accountId: balanceAccountId,
-          sourceId: `${balanceAccountId}:bill:${balances.billingPeriod}`,
+          accountId: ESUN_CREDIT_ACCOUNT_ID,
+          sourceId: `${ESUN_CREDIT_ACCOUNT_ID}:bill:${balances.billingPeriod}`,
           billingPeriod: balances.billingPeriod,
           statementAmount: balances.statementBalance,
           minimumPayment: balances.minimumPayment,
           isPaid: balances.isPaid,
           paymentDueDate: balances.paymentDueDate,
           statementClosingDate: balances.statementClosingDate,
-          currency: balances.currency || "TWD",
+          currency,
         },
       ]
     : [];
@@ -572,6 +561,10 @@ async function scrapeCreditCards(client: EsunHttpClient): Promise<Scraped> {
     bankTransactions,
     creditCardBills,
   };
+}
+
+async function scrapeCreditCards(client: EsunHttpClient): Promise<Scraped> {
+  return buildEsunCreditCardData(requiredSnapshot(client));
 }
 
 function requiredSnapshot(client: EsunHttpClient) {
@@ -803,22 +796,15 @@ function signedCreditCardAmount(rawAmount: number, description: string) {
   return isCredit ? Math.abs(rawAmount) : -Math.abs(rawAmount);
 }
 
-function creditCardSourceId(cardNo: string | null | undefined) {
-  const last4 = cardNo?.match(/(\d{4})$/)?.[1];
-  return last4 ? `credit:esun:${last4}` : "credit:esun:main";
+const ESUN_CREDIT_ACCOUNT_ID = "credit:esun:main";
+
+function extractEsunCardLast4(cardNo: string | null | undefined) {
+  return cardNo?.match(/(\d{4})$/)?.[1];
 }
 
-export function esunCreditBalanceAccountId(
-  physicalCardSourceIds: Iterable<string>,
-) {
-  const accountIds = [
-    ...new Set(
-      [...physicalCardSourceIds].filter(
-        (accountId) => accountId !== "credit:esun:main",
-      ),
-    ),
-  ];
-  return accountIds.length === 1 ? accountIds[0]! : "credit:esun:main";
+function creditCardSourceId(cardNo: string | null | undefined) {
+  const last4 = extractEsunCardLast4(cardNo);
+  return last4 ? `credit:esun:${last4}` : ESUN_CREDIT_ACCOUNT_ID;
 }
 
 function normalizeEsunMonthDay(year: string, monthDay: string) {

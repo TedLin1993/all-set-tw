@@ -11,7 +11,7 @@
 - Tables：36
 - Explicit indexes：52
 - Other objects：0
-- Migrations：82
+- Migrations：83
 
 ## Tables
 
@@ -1995,6 +1995,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0082_invoice_matching_rules.sql`](../apps/worker/migrations/0082_invoice_matching_rules.sql)
 - [`0083_d1_query_indexes.sql`](../apps/worker/migrations/0083_d1_query_indexes.sql)
 - [`0084_sync_debt_balances_complete.sql`](../apps/worker/migrations/0084_sync_debt_balances_complete.sql)
+- [`0085_consolidate_esun_credit_account.sql`](../apps/worker/migrations/0085_consolidate_esun_credit_account.sql)
 
 ## 程式碼導覽
 

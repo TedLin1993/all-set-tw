@@ -7,6 +7,7 @@ import {
   type EsunSnapshot,
 } from "../../../src/sources/esun/portal";
 import {
+  buildEsunCreditCardData,
   normalizeEsunTimelineTransactions,
   type EsunTimelinePage,
   type EsunTimelineTransaction,
@@ -119,6 +120,8 @@ describe("E.SUN credit card timeline normalization", () => {
       "2026-07-05T00:00:00.000Z:credit:esun:1204:全支付﹘全聯:252:TWD:1",
     );
     expect(rows[0]).toMatchObject({
+      accountId: "credit:esun:main",
+      cardLast4: "1204",
       amount: -252,
       status: "posted",
       authorizedAt: "2026-07-05",
@@ -166,6 +169,146 @@ describe("E.SUN credit card timeline normalization", () => {
 
     expect(rows.map((row) => row.amount).sort((a, b) => a - b)).toEqual([
       -199, 199,
+    ]);
+  });
+
+  it("consolidates single-card and multi-card E.SUN snapshots into one shared main account with cardLast4", () => {
+    const snapshot: EsunSnapshot = {
+      hasCreditCard: true,
+      cardOverview: {
+        resultCode: "0000",
+        resultBody: {
+          creditCardFeePaid: false,
+          currentStatement: [{ currency: "TWD", totalAmountDue: "3,000" }],
+          nextStatement: [{ currency: "TWD", unpostedAmount: "500" }],
+        },
+      },
+      billSummary: { body: { billInfo: {} } },
+      billPeriod: "202611",
+      realtime: {
+        body: {
+          cardInfoList: [{ cardNo: "****1204" }, { cardNo: "****9876" }],
+          transList: [],
+        },
+      },
+      creditHistory: [
+        {
+          body: {
+            transList: [
+              {
+                year: "2026",
+                month: "11",
+                transDetailList: [
+                  {
+                    merchantName: "超商甲",
+                    cardNo: "4751-XXXX-XXXX-1204",
+                    transMonthDay: "1105",
+                    paymentAmount: 120,
+                    paymentCurrency: "TWD",
+                    statusName: "已入帳",
+                  },
+                  {
+                    merchantName: "超商甲",
+                    cardNo: "5241-XXXX-XXXX-9876",
+                    transMonthDay: "1105",
+                    paymentAmount: 120,
+                    paymentCurrency: "TWD",
+                    statusName: "已入帳",
+                  },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+      twDeposits: [],
+      frDeposits: [],
+    };
+
+    const result = buildEsunCreditCardData(
+      snapshot,
+      new Date("2026-11-20T00:00:00.000Z"),
+    );
+
+    expect(result.bankAccounts).toEqual([
+      {
+        sourceId: "credit:esun:main",
+        institutionName: "玉山銀行",
+        accountName: "玉山信用卡",
+        accountType: "credit",
+        currency: "TWD",
+      },
+    ]);
+    expect(result.bankBalanceSnapshots).toMatchObject([
+      {
+        accountId: "credit:esun:main",
+        balance: -3500,
+        statementBalance: 3000,
+        currency: "TWD",
+      },
+    ]);
+    expect(result.creditCardBills).toMatchObject([
+      {
+        accountId: "credit:esun:main",
+        billingPeriod: "2026-11",
+        statementAmount: 3000,
+      },
+    ]);
+    expect(result.bankTransactions).toMatchObject([
+      {
+        accountId: "credit:esun:main",
+        cardLast4: "1204",
+        sourceId: "2026-11-05T00:00:00.000Z:credit:esun:1204:超商甲:120:TWD:1",
+        amount: -120,
+      },
+      {
+        accountId: "credit:esun:main",
+        cardLast4: "9876",
+        sourceId: "2026-11-05T00:00:00.000Z:credit:esun:9876:超商甲:120:TWD:1",
+        amount: -120,
+      },
+    ]);
+  });
+
+  it("omits balance snapshot when both overview and bill total are unavailable, but writes explicit zero balance", () => {
+    const unavailableSnapshot: EsunSnapshot = {
+      hasCreditCard: true,
+      cardOverview: null,
+      billSummary: null,
+      billPeriod: null,
+      realtime: { body: { transList: [] } },
+      creditHistory: [],
+      twDeposits: [],
+      frDeposits: [],
+    };
+    const unavailable = buildEsunCreditCardData(
+      unavailableSnapshot,
+      new Date("2026-11-20T00:00:00.000Z"),
+    );
+    expect(unavailable.bankAccounts).toHaveLength(1);
+    expect(unavailable.bankBalanceSnapshots).toEqual([]);
+
+    const zeroSnapshot: EsunSnapshot = {
+      ...unavailableSnapshot,
+      cardOverview: {
+        resultCode: "0000",
+        resultBody: {
+          creditCardFeePaid: true,
+          currentStatement: [{ currency: "TWD", totalAmountDue: 0 }],
+          nextStatement: [{ currency: "TWD", unpostedAmount: 0 }],
+        },
+      },
+    };
+    const zero = buildEsunCreditCardData(
+      zeroSnapshot,
+      new Date("2026-11-20T00:00:00.000Z"),
+    );
+    expect(zero.bankBalanceSnapshots).toMatchObject([
+      {
+        accountId: "credit:esun:main",
+        balance: 0,
+        noPaymentNeeded: true,
+      },
     ]);
   });
 });
