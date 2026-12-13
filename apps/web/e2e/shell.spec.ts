@@ -43,10 +43,10 @@ test.beforeEach(async ({ page }) => {
   });
 });
 
-test("總覽本月收支可直達收支明細與現金流，查看活動仍顯示全部", async ({
+test("總覽本月收支可直達收支明細與現金流，跨夜更新同期且捷徑歷程保留原月份", async ({
   page,
 }) => {
-  await page.clock.setFixedTime(new Date("2026-02-10T12:00:00+08:00"));
+  await page.clock.install({ time: new Date("2026-02-10T23:59:50+08:00") });
   await page.route(isApiPath("/api/bank/bills"), (route) =>
     route.fulfill({ json: [] }),
   );
@@ -56,16 +56,54 @@ test("總覽本月收支可直達收支明細與現金流，查看活動仍顯�
       route.fulfill({
         json: {
           accounts: [],
-          transactions: [100, -50, -100].map((amount, i) => ({
-            id: String(i),
+          transactions: [
+            {
+              id: "0",
+              postedDate: "2026-02-05",
+              amount: 100,
+              description: "測試薪資",
+            },
+            {
+              id: "1",
+              postedDate: "2026-02-05",
+              amount: -50,
+              description: "測試消費",
+              category: true,
+            },
+            {
+              id: "2",
+              postedDate: "2026-01-05",
+              amount: -50,
+              description: "上月前期消費",
+              category: true,
+            },
+            {
+              id: "3",
+              postedDate: "2026-01-11",
+              amount: -50,
+              description: "上月跨日消費",
+              category: true,
+            },
+            {
+              id: "4",
+              postedDate: "2026-03-01",
+              amount: 100,
+              description: "下月薪資",
+            },
+            {
+              id: "5",
+              postedDate: "2026-03-01",
+              amount: -30,
+              description: "下月消費",
+              category: true,
+            },
+          ].map(({ category, ...item }) => ({
+            ...item,
             accountId: "example",
             connectorId: "manual",
-            sourceId: String(i),
-            postedDate: i === 2 ? "2026-01-05" : "2026-02-05",
-            amount,
+            sourceId: item.id,
             currency: "TWD",
-            description: i ? "測試消費" : "測試薪資",
-            classification: i
+            classification: category
               ? { categoryId: "food", label: "餐飲", source: "system_rule" }
               : undefined,
             status: "posted",
@@ -76,6 +114,11 @@ test("總覽本月收支可直達收支明細與現金流，查看活動仍顯�
   await page.goto("/");
   const summary = page.getByRole("region", { name: "本月收支" });
   const list = page.getByRole("region", { name: "活動列表" });
+  await expect(summary.getByRole("button", { name: /支出/ })).toContainText(
+    "持平",
+  );
+  // 停留跨台北午夜，不依賴視窗焦點事件即納入上月 11 日消費。
+  await page.clock.fastForward(15_000);
   await expect(summary.getByRole("button", { name: /支出/ })).toContainText(
     "↓ 50.0%",
   );
@@ -101,13 +144,26 @@ test("總覽本月收支可直達收支明細與現金流，查看活動仍顯�
     await expect(list.getByText(hidden, { exact: true })).toHaveCount(0);
     await page.goBack();
   }
+  // 跨月後按前進回到先前點擊的「支出」捷徑，仍顯示原本的 2 月支出。
+  await page.clock.setSystemTime(new Date("2026-03-01T12:00:00+08:00"));
+  await page.goForward();
+  await expect(
+    page.getByRole("button", { name: "2026 年 2 月" }),
+  ).toBeVisible();
+  await expect(list.getByText("測試消費", { exact: true })).toBeVisible();
+  await expect(list.getByText("下月消費", { exact: true })).toHaveCount(0);
+  await page.goBack();
   await page.setViewportSize({ width: 390, height: 844 });
   await summary.getByRole("button", { name: /淨流入/ }).click();
   await expect(page.getByRole("region", { name: "現金流趨勢" })).toBeVisible();
   await page.goBack();
   await summary.getByRole("button", { name: /查看活動/ }).click();
-  await expect(list.getByText("測試薪資", { exact: true })).toBeVisible();
-  await expect(list.getByText("測試消費", { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole("button", { name: "2026 年 3 月" }),
+  ).toBeVisible();
+  await expect(list.getByText("下月薪資", { exact: true })).toBeVisible();
+  await expect(list.getByText("下月消費", { exact: true })).toBeVisible();
+  await expect(list.getByText("測試消費", { exact: true })).toHaveCount(0);
 });
 
 test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({

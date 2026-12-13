@@ -85,8 +85,18 @@ const taipeiDateFormatter = new Intl.DateTimeFormat("en-CA", {
   day: "2-digit",
 });
 
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 export function todayStr(now: Date = new Date()) {
   return taipeiDateFormatter.format(now);
+}
+
+/** 距離下一個 Asia/Taipei 午夜的毫秒數；台灣無夏令時間，固定為 UTC+8。 */
+export function msUntilTaipeiMidnight(now: Date = new Date()) {
+  const taipeiMs = now.getTime() + TAIPEI_OFFSET_MS;
+  const elapsed = ((taipeiMs % DAY_MS) + DAY_MS) % DAY_MS;
+  return DAY_MS - elapsed;
 }
 
 /** 帳戶沒有名稱時的顯示；存款末碼已由 Worker 依 sourceId 整理進 `accountName`，前端不另行解析。 */

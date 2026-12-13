@@ -126,9 +126,20 @@
   const activityMonthAnchor = new Date(
     `${initialSelectedMonth}-15T12:00:00+08:00`,
   );
-  let selectedMonth = $state(initialSelectedMonth);
   // 只在進入活動頁時套用總覽捷徑，後續由使用者自由切換篩選與檢視。
   const entry: unknown = window.history.state?.activityEntry;
+  const hasShortcutEntry =
+    entry === "income" || entry === "expense" || entry === "analysis";
+  const rawShortcutMonth: unknown = window.history.state?.activityMonth;
+  const shortcutMonth =
+    hasShortcutEntry &&
+    typeof rawShortcutMonth === "string" &&
+    /^\d{4}-(0[1-9]|1[0-2])$/.test(rawShortcutMonth) &&
+    rawShortcutMonth >= "2000-01" &&
+    rawShortcutMonth <= initialSelectedMonth
+      ? rawShortcutMonth
+      : initialSelectedMonth;
+  let selectedMonth = $state(shortcutMonth);
   let activityView = $state<"list" | "analysis">(
     entry === "analysis" ? "analysis" : "list",
   );
@@ -137,10 +148,13 @@
   const firstYear = $derived(
     Math.min(
       Number((bounds.data?.earliestMonth ?? recentRange.from).slice(0, 4)),
+      Number(shortcutMonth.slice(0, 4)),
       Number(initialSelectedMonth.slice(0, 4)),
     ),
   );
-  let trendEnd = $state(initialSelectedMonth);
+  let trendEnd = $state(
+    shortcutMonth < recentRange.from ? shortcutMonth : initialSelectedMonth,
+  );
   const activityRange = $derived(monthRangeEndingAt(trendEnd, 6));
   // 手動配對允許發票日前 14 天至後 45 天的交易，跨月時保留兩端候選，不納入所選月份的統計。
   const matchingEnd = $derived(shiftMonth(activityRange.to, 2));

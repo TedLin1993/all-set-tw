@@ -112,6 +112,7 @@
     openAsset: (section: AssetSection) => void;
     openActivity: (
       entry: "income" | "expense" | "analysis",
+      month: string,
       category?: string,
     ) => void;
   } = $props();
@@ -686,7 +687,7 @@
           <button
             type="button"
             class="group min-w-0 rounded-lg p-2 text-left transition-colors hover:bg-ink/5 active:bg-ink/10"
-            onclick={() => openActivity(entry)}
+            onclick={() => openActivity(entry, today.slice(0, 7))}
           >
             <span class="flex items-center gap-1 text-sm font-medium text-ink">
               {label}<span class="sr-only"
@@ -772,7 +773,8 @@
                 <button
                   type="button"
                   class="group col-span-full grid min-h-11 grid-cols-subgrid items-center rounded-lg px-2 py-2 text-sm hover:bg-ink/5 active:bg-ink/10"
-                  onclick={() => openActivity("expense", row.category)}
+                  onclick={() =>
+                    openActivity("expense", today.slice(0, 7), row.category)}
                 >
                   <span class="truncate text-left font-medium"
                     >{row.category}</span

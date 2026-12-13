@@ -277,6 +277,7 @@ export async function claimCompletedDefaultScheduleBatch(
            assets_after_twd = ?,
            credit_card_debt_after_twd = ?,
            loan_debt_after_twd = ?,
+           debt_balances_complete_after = ?,
            missing_currencies_after = ?
        WHERE id = ?
          AND notification_claimed_at IS NULL
@@ -298,6 +299,7 @@ export async function claimCompletedDefaultScheduleBatch(
       snapshot.assetsTwd,
       snapshot.creditCardDebtTwd,
       snapshot.loanDebtTwd,
+      Number(snapshot.debtBalancesComplete),
       JSON.stringify(snapshot.missingCurrencies),
       batchId,
       batchId,

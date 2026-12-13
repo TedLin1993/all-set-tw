@@ -462,6 +462,7 @@
         "missing_currencies_before": "批次開始前缺少匯率、以新台幣 0 元計值的幣別 JSON 陣列。",
         "assets_after_twd": "批次完成後以新臺幣換算的資產總額。",
         "credit_card_debt_after_twd": "批次完成後以新臺幣換算的信用卡負債總額。",
+        "debt_balances_complete_after": "期末有效信用卡與貸款帳戶是否均有餘額快照。1 為齊全，0 為缺漏，舊批次為 NULL。",
         "missing_currencies_after": "批次完成後缺少匯率、以新台幣 0 元計值的幣別 JSON 陣列。",
         "loan_debt_before_twd": "批次開始前以新臺幣換算的貸款負債總額；遷移前建立的報告為 NULL。",
         "loan_debt_after_twd": "批次完成後以新臺幣換算的貸款負債總額；遷移前建立的報告為 NULL。"

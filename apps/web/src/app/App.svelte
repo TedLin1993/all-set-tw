@@ -807,10 +807,15 @@
                 "",
               );
             }}
-            openActivity={(activityEntry, expenseCategory) => {
+            openActivity={(activityEntry, activityMonth, expenseCategory) => {
               navigate("activity", undefined, { resetScroll: true });
               window.history.replaceState(
-                { ...window.history.state, activityEntry, expenseCategory },
+                {
+                  ...window.history.state,
+                  activityEntry,
+                  activityMonth,
+                  expenseCategory,
+                },
                 "",
               );
             }}

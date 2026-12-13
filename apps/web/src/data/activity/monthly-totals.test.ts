@@ -5,7 +5,7 @@ import type {
   InvoiceTransactionPreference,
 } from "@/data/invoices/types";
 import { calculateMonthlyActivityTotals } from "./monthly-totals";
-import { todayStr } from "@/shared/format/financial";
+import { msUntilTaipeiMidnight, todayStr } from "@/shared/format/financial";
 
 function transaction(
   input: Partial<BankTransactionRow> &
@@ -271,5 +271,11 @@ describe("todayStr", () => {
   it("以台北時區計算日期，不在凌晨 00:00–08:00 退回前一天", () => {
     expect(todayStr(new Date("2026-07-02T16:30:00.000Z"))).toBe("2026-07-03");
     expect(todayStr(new Date("2026-07-02T15:59:59.000Z"))).toBe("2026-07-02");
+    expect(msUntilTaipeiMidnight(new Date("2026-07-02T15:59:59.000Z"))).toBe(
+      1_000,
+    );
+    expect(msUntilTaipeiMidnight(new Date("2026-07-02T16:00:00.000Z"))).toBe(
+      24 * 60 * 60 * 1000,
+    );
   });
 });
