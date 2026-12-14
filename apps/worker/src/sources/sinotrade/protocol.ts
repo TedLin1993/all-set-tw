@@ -752,7 +752,7 @@ export type SinotradeRealizedRow = {
 
 /**
  * 解析新理財網 `Equity/RealPrtlosSum`。`ttype` 0 是現股，其他交易別語意未確認，不猜測；
- * 每列必須滿足 profit = scost - bcost，且官方的合計列必須等於逐列加總。
+ * 直接採用官方 profit，數量、賣出淨收入、成本與損益各自核對合計列。
  */
 export function parseTaiwanRealizedResponse(
   payload: unknown,
@@ -800,11 +800,6 @@ function readTaiwanRealizedResponse(payload: unknown): SinotradeRealizedRow[] {
       const proceeds = fields.number("scost", "> 0");
       const cost = fields.number("bcost");
       const profit = fields.number("profit");
-      if (sumOf([proceeds - cost]) !== sumOf([profit]))
-        protocolError(
-          "與賣出收入扣除成本後的金額不符",
-          "profit_sum[].profit ≠ scost − bcost",
-        );
       return {
         tradeDate: calendarDate(
           fields.string("tdate"),

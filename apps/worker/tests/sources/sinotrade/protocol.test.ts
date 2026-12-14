@@ -813,7 +813,7 @@ describe("Sinotrade 已實現損益", () => {
     );
     const bad: unknown[] = [
       { success: "False", result: { msg: "查詢區間設限為12個月的區間" } },
-      realized([realizedRow({ profit: "98" })]),
+      realized([realizedRow({ profit: "無效" })]),
       realized([realizedRow({ ttype: "2" })]),
       realized([realizedRow({ currency: "USD" })]),
       realized([realizedRow({ tdate: "20260230" })]),
@@ -832,10 +832,13 @@ describe("Sinotrade 已實現損益", () => {
 
   it("只在官方有正數買進成本時，把損益對到同一筆賣出", () => {
     const buy = sell({ side: "B", amount: -501, key: "buy" });
-    const rows = parseTaiwanRealizedResponse(realized([realizedRow()]));
+    // 官方損益與賣出淨收入減成本不同時，仍採用通過合計核對的官方損益。
+    const rows = parseTaiwanRealizedResponse(
+      realized([realizedRow({ profit: "98" })]),
+    );
     const [bought, sold] = applyRealizedPnl([buy, sell()], rows);
     expect(bought).toEqual(buy);
-    expect(sold).toMatchObject({ realizedPnl: 97, realizedCost: 500 });
+    expect(sold).toMatchObject({ realizedPnl: 98, realizedCost: 500 });
     // 同一筆賣出被拆成多個成本批次時加總。
     const lots = parseTaiwanRealizedResponse(
       realized([
