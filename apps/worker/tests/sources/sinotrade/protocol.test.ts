@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
+  classifySyncError,
+  syncFailureInput,
+} from "../../../src/features/sync/error-response";
+import {
   applyRealizedPnl,
   parseForeignUnrealizedResponse,
   parseSavingsAssetHtml,
@@ -234,7 +238,9 @@ describe("Sinotrade 持倉協定解析", () => {
           },
         },
       }),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(
+      /^永豐證券：台股持倉包含尚未支援的庫存類型，目前僅支援現股（診斷資訊：unreal_sum\[\]\.ttypename=融券，預期 現股）$/,
+    );
   });
 
   it("安全解析豐存美股 inline assetDatas 並保留小數與負損益", () => {
@@ -276,7 +282,9 @@ describe("Sinotrade 持倉協定解析", () => {
         market: "US",
         currency: "USD",
       }),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(
+      /^永豐證券：豐存美股持倉回應格式錯誤（診斷資訊：找不到 assetDatas）$/,
+    );
 
     expect(() =>
       parseSavingsAssetHtml(
@@ -289,7 +297,9 @@ describe("Sinotrade 持倉協定解析", () => {
         market: "TW",
         currency: "TWD",
       }),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(
+      /^永豐證券：豐存台股持倉包含尚未支援的庫存類型，目前僅支援現股（診斷資訊：assetDatas\[\]\.AssetType\[\]=1，預期 0）$/,
+    );
     expect(() =>
       parseSavingsAssetHtml(
         savingsUsHtml.replace(
@@ -298,7 +308,34 @@ describe("Sinotrade 持倉協定解析", () => {
         ),
         { market: "US", currency: "USD" },
       ),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(
+      /^永豐證券：豐存美股持倉需要重新計算，請稍後再試（診斷資訊：assetDatas\[\]\.NeedReCalculate 為 true）$/,
+    );
+  });
+
+  it("同步結果保留欄位路徑與型別，不帶回原始資料", () => {
+    for (const [cost, actual] of [
+      [null, "null"],
+      [undefined, "缺少欄位"],
+      ["", "空字串"],
+      ["不可公開的內容", "string"],
+      [{ privateValue: "不可公開的內容" }, "object"],
+    ] as const) {
+      try {
+        parseForeignUnrealizedResponse({
+          ...foreignResponse,
+          result: {
+            ...foreignResponse.result,
+            data: [{ ...foreignResponse.result.data[0], cost }],
+          },
+        });
+        throw new Error("應拒絕格式錯誤的成本");
+      } catch (error) {
+        const message = `永豐證券：美股持倉回應格式錯誤（診斷資訊：result.data[].cost，預期 number 或數字字串，實際 ${actual}）`;
+        expect(classifySyncError(error).message).toBe(message);
+        expect(syncFailureInput(error).errorMessage).toBe(message);
+      }
+    }
   });
 
   it("驗證海外外層與 nested success，並從原幣欄位建立持倉", () => {
@@ -320,7 +357,9 @@ describe("Sinotrade 持倉協定解析", () => {
         ...foreignResponse,
         success: false,
       }),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(
+      /^永豐證券：美股持倉查詢未成功（診斷資訊：success 回報失敗）$/,
+    );
 
     expect(() =>
       parseForeignUnrealizedResponse({
@@ -535,11 +574,26 @@ describe("Sinotrade 交易紀錄解析", () => {
   });
 
   it("台股對帳單：總計不符、未知交易別、買賣欄位矛盾或日期不合法時不寫入", () => {
+    expect(() =>
+      parseTaiwanStatementResponse(statement([statementRow({ ttype: "2" })])),
+    ).toThrowError("result.data[].ttype=2，預期 1 或 Z");
+    expect(() =>
+      parseTaiwanStatementResponse(
+        statement([statementRow({ ttype: "不可顯示的原始值" })]),
+      ),
+    ).toThrowError(
+      /^永豐證券：台股交易明細包含尚未支援的交易類型（診斷資訊：result\.data\[\]\.ttype=未公開，預期 1 或 Z）$/,
+    );
+    expect(() =>
+      parseTaiwanStatementResponse(
+        statement([statementRow()], { amt_sum: 999 }),
+      ),
+    ).toThrowError(
+      /^永豐證券：台股交易明細合計金額與逐筆加總不符（診斷資訊：result\.data\[\]\.amt 加總與 result\.amt_sum 不符）$/,
+    );
     const bad: unknown[] = [
       { success: "False", result: {} },
-      statement([statementRow()], { amt_sum: 999 }),
       statement([statementRow()], { payable_sum: 1 }),
-      statement([statementRow({ ttype: "2" })]),
       statement([statementRow({ bs: "X" })]),
       statement([statementRow({ currency: "USD" })]),
       statement([statementRow({ payable: 1001, receivable: 5 })]),
@@ -637,7 +691,7 @@ describe("Sinotrade 交易紀錄解析", () => {
       );
     expect(() =>
       parseSavingsTransactionTable(null, { market: "US", currency: "TWD" }),
-    ).toThrowError(SinotradeProtocolError);
+    ).toThrowError(/^永豐證券：豐存美股成交紀錄回應格式錯誤$/);
   });
 });
 
@@ -742,15 +796,8 @@ describe("Sinotrade 已實現損益", () => {
         result: { msg: "查無資料" },
       }),
     ).toEqual([]);
-    const bad: unknown[] = [
-      { success: "False", result: { msg: "查詢區間設限為12個月的區間" } },
-      realized([realizedRow({ profit: "98" })]),
-      realized([realizedRow({ ttype: "2" })]),
-      realized([realizedRow({ currency: "USD" })]),
-      realized([realizedRow({ tdate: "20260230" })]),
-      realized([realizedRow({ dseq: "" })]),
-      realized([realizedRow({ cqty: "0" })]),
-      {
+    expect(() =>
+      parseTaiwanRealizedResponse({
         success: "True",
         result: {
           profit_sums: {
@@ -760,7 +807,18 @@ describe("Sinotrade 已實現損益", () => {
             ],
           },
         },
-      },
+      }),
+    ).toThrowError(
+      /^永豐證券：台股已實現損益合計金額與逐筆加總不符（診斷資訊：profit_sum\[\]\.profit 加總與合計列不符）$/,
+    );
+    const bad: unknown[] = [
+      { success: "False", result: { msg: "查詢區間設限為12個月的區間" } },
+      realized([realizedRow({ profit: "98" })]),
+      realized([realizedRow({ ttype: "2" })]),
+      realized([realizedRow({ currency: "USD" })]),
+      realized([realizedRow({ tdate: "20260230" })]),
+      realized([realizedRow({ dseq: "" })]),
+      realized([realizedRow({ cqty: "0" })]),
       {
         success: "True",
         result: { profit_sums: { profit_sum: [realizedRow()] } },
@@ -822,7 +880,7 @@ describe("Sinotrade 已實現損益", () => {
         SinotradeProtocolError,
       );
     expect(() => applyRealizedPnl([], row())).toThrowError(
-      SinotradeProtocolError,
+      /^永豐證券：台股已實現損益無法對應到對帳單的賣出紀錄$/,
     );
     // 同委託單同價有兩筆賣出時無法分配損益，不猜測。
     const twins = [sell(), sell({ key: "twin#2" })];
