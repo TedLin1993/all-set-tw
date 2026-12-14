@@ -124,6 +124,7 @@ test.beforeEach(async ({ page }) => {
           sourceId: "bill-1",
           billingPeriod: "2026-08",
           statementAmount: 10_060,
+          paidAmount: 3_060,
           isPaid: 0,
           paymentDueDate: "2026-08-20",
           currency: "TWD",
@@ -319,20 +320,24 @@ test("資產清冊區分待繳與未知金額，並可新增手動資產", async
     .locator("../..");
   await expect(jpyCard).toContainText("−JP¥10,000");
   await expect(jpyCard).toContainText("本期待繳 JP¥10,000");
+  await expect(jpyCard).toContainText("未繳款");
   await expect(
     ledger.getByText("餘額未知的信用卡", { exact: true }).locator("../.."),
   ).toContainText("剩餘應繳金額未取得");
   await ledger.getByRole("button", { name: /^台新銀行/ }).click();
+  await expect(
+    ledger.getByText("本期待繳 NT$7,000", { exact: false }),
+  ).toContainText("部分繳款 · 已繳 NT$3,060 · 期限 2026/8/20");
   await ledger
     .locator("summary")
     .filter({ hasText: "查看信用卡帳單" })
     .first()
     .click();
   await expect(
-    ledger.getByText("2026-08 · 期限 2026/8/20 · 待繳"),
+    ledger.getByText("2026-08 · 期限 2026/8/20 · 部分繳款 · 已繳 NT$3,060"),
   ).toBeVisible();
   await expect(
-    ledger.getByText("2026-07 · 期限 2026/7/20 · 狀態未提供"),
+    ledger.getByText("2026-07 · 期限 2026/7/20 · 狀態未知"),
   ).toBeVisible();
   await ledger.getByRole("button", { name: /^投資/ }).click();
   await expect(

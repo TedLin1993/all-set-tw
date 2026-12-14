@@ -10,6 +10,7 @@
     formatCurrency,
     formatDate,
   } from "@/shared/format/financial";
+  import { cardPayment } from "../model/card-payment";
   import type { InstitutionAssetGroup } from "../model/summary";
   import PaymentAccountSelect from "./PaymentAccountSelect.svelte";
 
@@ -98,40 +99,18 @@
 
   function cardPaymentLabel(card: BankAccountRow) {
     if (card.balance != null && card.balance > 0) return "溢繳餘額，無需繳款";
-    const latestBill = institutionBills.find(
-      (bill) => bill.accountId === card.id,
-    );
-    if (latestBill?.isPaid === 1) {
-      return latestBill.paymentDueDate
-        ? `最近帳單已繳 · 期限 ${formatDate(latestBill.paymentDueDate)}`
-        : "最近帳單已繳";
+    const bill = institutionBills.find((item) => item.accountId === card.id);
+    if (!bill) {
+      if (card.paymentDueDate)
+        return `繳款期限 ${formatDate(card.paymentDueDate)}`;
+      return card.balance == null ? "繳款期限待同步" : "繳款期限尚未提供";
     }
-    const dueDate = card.paymentDueDate ?? latestBill?.paymentDueDate;
-    if (latestBill?.isPaid === 0) {
-      // 右側是含未出帳的總欠款；本期帳單扣掉已繳後的金額另列，與首頁繳款提醒一致。
-      const status =
-        latestBill.statementAmount != null
-          ? `本期待繳 ${formatCurrency(
-              Math.max(
-                latestBill.statementAmount - (latestBill.paidAmount ?? 0),
-                0,
-              ),
-              latestBill.currency,
-            )}`
-          : "帳單待繳";
-      return dueDate ? `${status} · 期限 ${formatDate(dueDate)}` : status;
-    }
-    if (dueDate) return `繳款期限 ${formatDate(dueDate)}`;
-    return card.balance == null ? "繳款期限待同步" : "繳款期限尚未提供";
-  }
-
-  function paymentStatusLabel(bill: CreditCardBillRow) {
-    if (bill.isPaid === 1)
-      return bill.statementAmount != null && bill.statementAmount <= 0
-        ? "無需繳款"
-        : "已繳";
-    if (bill.isPaid === 0) return "待繳";
-    return "狀態未提供";
+    const { status, remaining } = cardPayment(bill);
+    const dueDate = bill.paymentDueDate ?? card.paymentDueDate;
+    const detail = dueDate ? `${status} · 期限 ${formatDate(dueDate)}` : status;
+    return remaining == null
+      ? detail
+      : `本期待繳 ${formatCurrency(remaining, bill.currency)}\n${detail}`;
   }
 
   function loanPaymentLabel(loan: BankAccountRow) {
@@ -341,7 +320,7 @@
                 <p class="break-words text-sm font-semibold">
                   {cardGroupName(members)}
                 </p>
-                <p class="mt-1 text-caption text-subtle">
+                <p class="mt-1 whitespace-pre-line text-caption text-subtle">
                   {cardPaymentLabel(card)}
                 </p>
                 {#if api}
@@ -371,7 +350,9 @@
                         {cardAmount(member)}
                       </span>
                     </div>
-                    <p class="mt-1 text-caption text-subtle">
+                    <p
+                      class="mt-1 whitespace-pre-line text-caption text-subtle"
+                    >
                       {cardPaymentLabel(member)}
                     </p>
                     {#if api}
@@ -418,7 +399,7 @@
                 <p class="mt-1 text-caption text-subtle">
                   {bill.billingPeriod} · {bill.paymentDueDate
                     ? `期限 ${formatDate(bill.paymentDueDate)}`
-                    : "期限未提供"} · {paymentStatusLabel(bill)}
+                    : "期限未提供"} · {cardPayment(bill).status}
                 </p>
               </div>
               <p class="text-sm font-medium tabular-nums">
