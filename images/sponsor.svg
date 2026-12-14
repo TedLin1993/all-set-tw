@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="145" height="36" viewBox="0 0 145 36" role="img" aria-labelledby="title">
+  <title id="title">請我喝杯咖啡</title>
+  <rect x=".5" y=".5" width="144" height="35" rx="6.5" fill="#fff3ed" stroke="#efad89"/>
+  <path transform="translate(17 8.5) scale(.79167)" fill="none" stroke="#9b431e" stroke-width="1.8" stroke-linecap="round" d="M3 8h14v7a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5zM17 9h2a3 3 0 0 1 0 6h-2M6 2v3m4-3v3m4-3v3"/>
+  <text x="44" y="23" fill="#9b431e" font-family="system-ui, sans-serif" font-size="14" font-weight="600">請我喝杯咖啡</text>
+</svg>

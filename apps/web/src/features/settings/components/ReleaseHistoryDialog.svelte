@@ -2,8 +2,8 @@
   import {
     ChevronDown,
     ChevronRight,
+    Coffee,
     ExternalLink,
-    Heart,
     NotebookText,
     Sparkles,
     Star,
@@ -271,10 +271,10 @@
             href={donateUrl}
             target="_blank"
             rel="noreferrer"
-            class="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 font-semibold text-coral underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
+            class="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 font-semibold text-[#9b431e] dark:text-coral underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ring"
           >
-            <Heart aria-hidden="true" class="size-4" />
-            隨喜贊助
+            <Coffee aria-hidden="true" class="size-4" />
+            請我喝杯咖啡
           </a>
         </div>
       </footer>

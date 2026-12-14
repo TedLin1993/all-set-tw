@@ -6,7 +6,40 @@
 
 **ALL SET — 自動同步銀行、信用卡、投資與電子發票的自架個人財務整合工具。**
 
+[![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
+
 **可免費自架：** 所有功能都能在 [Cloudflare Workers Free Plan](https://developers.cloudflare.com/workers/platform/pricing/) 內使用，一鍵部署，不需要自行準備伺服器或升級付費方案；每日用量依免費額度而定，詳見[免費部署](#免費部署)。
+
+## 目前介面
+
+桌機和手機都能查看淨資產與資產走勢。打開總覽，就能看到這個月存下多少錢、哪幾類支出最多。
+
+| 桌面版總覽                                                                                                                         | 手機版總覽                                                                                                                                     |
+| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| <a href="images/screenshots/01-dashboard.png"><img src="images/screenshots/01-dashboard.png" alt="桌面版總覽畫面" width="720"></a> | <a href="images/screenshots/02-overview-mobile.png"><img src="images/screenshots/02-overview-mobile.png" alt="手機版總覽畫面" width="260"></a> |
+
+### 每月的錢都花在哪裡？
+
+在「活動 → 分析」比較近半年的收入、支出與淨流入。選一個月份，就能查看各類收支占比。已配對的刷卡交易與電子發票只算一次。
+
+<table>
+  <tr>
+    <th width="60%">活動分析</th>
+    <th width="40%">資產清冊</th>
+  </tr>
+  <tr>
+    <td rowspan="3"><a href="images/screenshots/04-activity.png"><img src="images/screenshots/04-activity.png" alt="近半年現金流趨勢與當月收支分類占比"></a></td>
+    <td><a href="images/screenshots/03-assets.png"><img src="images/screenshots/03-assets.png" alt="按金融機構查看帳戶餘額與投資持倉"></a></td>
+  </tr>
+  <tr>
+    <th>排程同步與 AI 自動分類</th>
+  </tr>
+  <tr>
+    <td><a href="images/screenshots/05-settings.png"><img src="images/screenshots/05-settings.png" alt="設定總覽顯示資料來源同步狀態、每日排程與 AI 分類結果"></a></td>
+  </tr>
+</table>
+
+以上畫面使用匿名 Demo 資料，點選圖片可放大查看。
 
 ## 主要功能
 
@@ -21,18 +54,6 @@
 - **繳款提醒**：總覽與推播提醒 3 天內要繳的信用卡與貸款；可設定扣款帳戶，餘額足夠時不提醒，不足時優先提醒。
 - **手機與推播**：可加入手機主畫面，推播同步結果、信用卡與貸款繳款提醒，以及當天到期的定存。
 - **AI 助理連線**：透過 MCP 讓 Codex、ChatGPT 等 AI 助理查詢淨資產、收支、持倉與繳款提醒，也能編輯分類與設定、觸發同步、記錄現金收支；網頁版「設定 → AI 助理」提供這個部署的連線網址與可複製的指令，完整設定見 [AI 助理連線（MCP）](docs/006-mcp.md)。
-
-## 目前介面
-
-以下畫面使用匿名 Demo 資料，取自目前版本。
-
-| 桌面版總覽                                                                                                                         | 手機版總覽                                                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| <a href="images/screenshots/01-dashboard.png"><img src="images/screenshots/01-dashboard.png" alt="桌面版總覽畫面" width="720"></a> | <a href="images/screenshots/02-overview-mobile.png"><img src="images/screenshots/02-overview-mobile.png" alt="手機版總覽畫面" width="260"></a> |
-
-| 資產清冊                                                                                                       | 活動分析                                                                                                           | 設定與資料來源                                                                                                           |
-| -------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
-| <a href="images/screenshots/03-assets.png"><img src="images/screenshots/03-assets.png" alt="資產清冊畫面"></a> | <a href="images/screenshots/04-activity.png"><img src="images/screenshots/04-activity.png" alt="活動分析畫面"></a> | <a href="images/screenshots/05-settings.png"><img src="images/screenshots/05-settings.png" alt="設定與資料來源畫面"></a> |
 
 ## 支援資料來源
 
