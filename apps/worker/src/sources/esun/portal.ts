@@ -338,7 +338,10 @@ export function readEsunCardBalances(snapshot: EsunSnapshot) {
   const hasBalance =
     statementBalance !== undefined || rawUnposted !== undefined;
   const unposted = rawUnposted ?? 0;
-  const isPaid = overview?.creditCardFeePaid === true ? true : undefined;
+  const isPaid =
+    typeof overview?.creditCardFeePaid === "boolean"
+      ? overview.creditCardFeePaid
+      : undefined;
   // 已繳正額帳單不再計入負債；負額帳單的溢繳餘額仍須保留。
   const unpaidStatementBalance = isPaid
     ? Math.min(statementBalance ?? 0, 0)

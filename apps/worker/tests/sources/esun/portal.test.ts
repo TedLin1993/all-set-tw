@@ -43,7 +43,8 @@ function transaction(
 describe("E.SUN bill payment status", () => {
   it.each([
     [true, true, 12040],
-    [false, undefined, 27248],
+    [false, false, 27248],
+    ["false", undefined, 27248],
     [undefined, undefined, 27248],
   ])(
     "maps creditCardFeePaid %s to %s and excludes paid debt",
@@ -252,6 +253,7 @@ describe("E.SUN credit card timeline normalization", () => {
         accountId: "credit:esun:main",
         billingPeriod: "2026-11",
         statementAmount: 3000,
+        isPaid: false,
       },
     ]);
     expect(result.bankTransactions).toMatchObject([
