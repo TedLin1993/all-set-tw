@@ -8,6 +8,7 @@ import {
   taipeiDateKey,
   connectorCatalog,
   type ActivityItem,
+  type CashFlowInclusion,
   type PaymentReminder,
 } from "@taiwan-fin-hub/shared";
 import { getActivityItemsInRange } from "../activity/service";
@@ -26,7 +27,7 @@ import { parseKeysetPagination } from "../../platform/http";
 import { resolveMonthDateRange } from "../../platform/month-range";
 
 // MCP 回傳內容會送到使用者選用的 AI 服務：只保留回答問題所需的欄位，
-// 帳號只留末四碼，不回傳內部 ID、raw_payload 與來源設定。活動標題與 App
+// 帳號只留末四碼，除可編輯交易的 ID 外，不回傳內部 ID、raw_payload 與來源設定。活動標題與 App
 // 畫面相同，可能是銀行交易備註；帳號遮蔽由各來源正規化時負責。
 
 const HOLDINGS_LIMIT = 500;
@@ -190,6 +191,10 @@ async function loadCashFlowMonths(db: D1Database, from: string, to: string) {
 }
 
 export interface McpActivitySearchInput {
+  minAmount?: number;
+  maxAmount?: number;
+  cashFlowInclusion?: CashFlowInclusion;
+
   query?: string;
   category?: string;
   from?: string;
@@ -218,6 +223,9 @@ export async function searchActivities(
     db,
     {
       q: input.query ?? "",
+      minAmount: input.minAmount,
+      maxAmount: input.maxAmount,
+      cashFlowInclusion: input.cashFlowInclusion,
       categoryLabel: input.category,
       from: input.from,
       to: input.to,
@@ -244,8 +252,14 @@ export async function searchActivities(
       excludedFromCalculation: item.excludedFromCalculation ?? false,
       ...(item.stalePending ? { stalePending: true } : {}),
       status: item.status,
-      // 手動記錄可由 AI 助理修改或刪除，因此附上識別碼。
-      ...(item.manual ? { manualTransactionId: item.transactionId } : {}),
+      ...(item.manual
+        ? { manualTransactionId: item.transactionId }
+        : item.transactionId
+          ? {
+              transactionId: item.transactionId,
+              hasMatchedInvoice: Boolean(item.invoiceId),
+            }
+          : {}),
     })),
     truncated: Boolean(result.nextCursor),
     nextCursor: result.nextCursor,

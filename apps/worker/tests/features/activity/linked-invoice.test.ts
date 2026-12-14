@@ -201,10 +201,43 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
 
   it("MCP 省略關鍵字時列出日期範圍內的活動，並可依分類名稱篩選", async () => {
     const dates = { from: "2026-10-01", to: "2026-10-31" };
-    const all = await searchActivities(db, dates);
+    const all = await searchActivities(db, {
+      ...dates,
+      cashFlowInclusion: "all",
+    });
     expect(
       all.items.map((item) => item.amount ?? 0).sort((a, b) => a - b),
     ).toEqual([-500, -480]);
+
+    const exact = await searchActivities(db, {
+      ...dates,
+      minAmount: 500,
+      maxAmount: 500,
+      cashFlowInclusion: "included",
+    });
+    expect(exact.items).toEqual([
+      expect.objectContaining({
+        amount: -500,
+        transactionId: "delayed-debit",
+        hasMatchedInvoice: true,
+      }),
+    ]);
+    expect(
+      (await searchActivities(db, { ...dates, cashFlowInclusion: "excluded" }))
+        .items,
+    ).toEqual([]);
+    const request = (query: string) =>
+      activityRoutes.request("/activity/search?" + query, undefined, {
+        DB: db,
+      });
+    const response = await request(
+      "maxAmount=480&from=2026-10-01&to=2026-10-31",
+    );
+    expect(await response.json()).toMatchObject({
+      items: [{ transactionId: "different-amount" }],
+    });
+    expect((await request("minAmount=501&maxAmount=500")).status).toBe(400);
+    expect((await request("minAmount=-1")).status).toBe(400);
 
     const category = all.items[0]!.category;
     const filtered = await searchActivities(db, { ...dates, category });
@@ -299,9 +332,38 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     `,
       )
       .run();
+    await db
+      .prepare(
+        "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, created_at, updated_at) VALUES ('page-0', 1, '2025-12-31', '2025-12-31')",
+      )
+      .run();
+    const search = async (filter: string) => {
+      const response = await activityRoutes.request(
+        "/activity/search?maxAmount=2&to=2025-12-31" + filter,
+        undefined,
+        { DB: db },
+      );
+      const { items } = (await response.json()) as {
+        items: { transactionId: string }[];
+      };
+      return items.map((item) => item.transactionId).sort();
+    };
+    expect(await search("&cashFlowInclusion=all")).toEqual([
+      "page-0",
+      "page-1",
+    ]);
+    expect(await search("")).toEqual(["page-0", "page-1"]);
+    expect(await search("&cashFlowInclusion=included")).toEqual(["page-1"]);
+    expect(await search("&cashFlowInclusion=excluded")).toEqual(["page-0"]);
     const input = { q: "分頁測試", from: "2025-11-26", to: "2025-11-27" };
     const result = await searchActivity(db, input);
     expect(result.items).toHaveLength(8);
+    const large = await searchActivity(db, {
+      q: "",
+      minAmount: 140,
+      to: "2025-12-31",
+    });
+    expect(large.items).toHaveLength(9);
     const first = await searchActivity(db, { q: input.q });
     expect(first.items).toHaveLength(30);
     const second = await searchActivity(db, { q: input.q }, first.items.at(-1));

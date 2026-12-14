@@ -252,6 +252,40 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   expect(ranges[1]).toBe("2024-09/2025-05");
   expect(ranges).toHaveLength(2);
   const search = page.getByLabel("搜尋所有活動");
+  await page.getByRole("button", { name: "金額", exact: true }).click();
+  const amount = page.getByRole("dialog", { name: "金額範圍" });
+  await amount.getByRole("button", { name: "5,000 以上", exact: true }).click();
+  await amount.getByLabel("最高金額").fill("4000");
+  await expect(amount.getByRole("button", { name: "套用" })).toBeDisabled();
+  await amount.getByLabel("最高金額").fill("6000");
+  const request = page.waitForRequest(
+    (req) => new URL(req.url()).searchParams.get("minAmount") === "5000",
+  );
+  await amount.getByRole("button", { name: "套用" }).click();
+  const params = new URL((await request).url()).searchParams;
+  expect(params.get("maxAmount")).toBe("6000");
+  expect(params.get("cashFlowInclusion")).toBe("all");
+  await page.goBack();
+  await expect(range).toBeVisible();
+  await page.goForward();
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "金額", exact: true }).click();
+  await expect(amount.getByLabel("最低金額")).toHaveValue("5000");
+  await amount.getByRole("button", { name: "關閉金額篩選" }).click();
+  await page.getByRole("button", { name: "篩選", exact: true }).click();
+  const sheet = page.getByRole("dialog", { name: "搜尋篩選" });
+  const included = page.waitForRequest(
+    (req) =>
+      new URL(req.url()).searchParams.get("cashFlowInclusion") === "included",
+  );
+  await sheet.getByLabel("搜尋收支統計").selectOption("included");
+  await included;
+  await sheet.getByRole("button", { name: "查看結果" }).click();
+  await expect(page.getByRole("button", { name: "計入收支 ×" })).toBeVisible();
+  await page.getByRole("button", { name: "$5,000 ～ $6,000 ×" }).click();
+  await page.setViewportSize(viewport);
+  await expect(range).toBeVisible();
   await search.fill("測試");
   await search.press("Enter");
   const results = page.getByRole("region", { name: "活動搜尋" });

@@ -1,4 +1,5 @@
 import {
+  activityAmountTwd,
   activityDateKey,
   buildActivityItems,
   compareActivityItems,
@@ -10,6 +11,7 @@ import {
   type ActivityOrderKey,
 } from "@taiwan-fin-hub/shared";
 import { z } from "zod";
+import { getExchangeRates } from "../exchange-rates/service";
 import { listBankAccounts } from "../bank/repository";
 import { normalizeBankAccountDisplay } from "../bank/display";
 import { getBankRange } from "../bank/service";
@@ -43,11 +45,33 @@ export async function searchActivity(
   input: ActivitySearchInput,
   cursor?: ActivityOrderKey,
 ) {
-  const [accountRows, preferences, rules] = await Promise.all([
+  const filterAmount = input.minAmount != null || input.maxAmount != null;
+  const [accountRows, preferences, rules, rateRows] = await Promise.all([
     listBankAccounts(db),
     listInvoiceTransactionPreferences(db),
     listInvoiceMatchingRules(db),
+    filterAmount ? getExchangeRates(db) : [],
   ]);
+  const rates = Object.fromEntries(
+    rateRows.map((rate) => [rate.currency, rate.rateTwd]),
+  );
+  function matchesFilters(item: ActivityItem) {
+    if (input.cashFlowInclusion && input.cashFlowInclusion !== "all") {
+      if (
+        item.source === "investment" ||
+        Boolean(item.excludedFromCalculation) !==
+          (input.cashFlowInclusion === "excluded")
+      )
+        return false;
+    }
+    if (!filterAmount) return true;
+    const amount = activityAmountTwd(item, rates);
+    return (
+      amount != null &&
+      Math.abs(amount) >= (input.minAmount ?? 0) &&
+      (input.maxAmount == null || Math.abs(amount) <= input.maxAmount)
+    );
+  }
   const accounts = accountRows.map(normalizeBankAccountDisplay);
   const accountMap = new Map(
     accounts.map((account) => [
@@ -161,6 +185,7 @@ export async function searchActivity(
             item.transactionId && linkedTransactionIds.has(item.transactionId)
           ) &&
           !(item.source === "invoice" && linkedInvoiceIds.has(item.id)) &&
+          matchesFilters(item) &&
           (!input.categoryLabel || item.category === input.categoryLabel) &&
           (!cursor || compareActivityItems(item, cursor) > 0),
       ),

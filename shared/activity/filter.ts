@@ -2,6 +2,9 @@ import { activityCashFlow, type ActivityFlow } from "./flow";
 import { activityDateKey } from "./list";
 import type { ActivityItem } from "./types";
 
+export const CASH_FLOW_INCLUSIONS = ["all", "included", "excluded"] as const;
+export type CashFlowInclusion = (typeof CASH_FLOW_INCLUSIONS)[number];
+
 export type ActivityFlowFilter = "all" | ActivityFlow;
 export type ActivitySourceFilter =
   "all" | "bank" | "card" | "invoice" | "manual";
