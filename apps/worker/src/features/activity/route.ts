@@ -1,8 +1,9 @@
 import type { Hono } from "hono";
-import type {
-  ActivityBoundsResponse,
-  InvoiceMatchingRule,
-  InvoiceTransactionPreference,
+import {
+  CASH_FLOW_INCLUSIONS,
+  type ActivityBoundsResponse,
+  type InvoiceMatchingRule,
+  type InvoiceTransactionPreference,
 } from "@taiwan-fin-hub/shared";
 import { zValidator } from "@hono/zod-validator";
 import { z } from "zod";
@@ -31,6 +32,13 @@ import {
   MappingTransactionNotFoundError,
   MappingTransactionUnavailableError,
 } from "./service";
+
+const searchAmount = z
+  .string()
+  .trim()
+  .min(1)
+  .pipe(z.coerce.number<string>().nonnegative())
+  .optional();
 
 const mappingSchema = z.object({
   transactionId: z.string().trim().min(1),
@@ -64,7 +72,10 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
       "query",
       z
         .object({
-          q: z.string().trim().min(1).max(200),
+          q: z.string().trim().max(200).default(""),
+          minAmount: searchAmount,
+          maxAmount: searchAmount,
+          cashFlowInclusion: z.enum(CASH_FLOW_INCLUSIONS).optional(),
           from: z.string().date().optional(),
           to: z.string().date().optional(),
           source: z
@@ -73,6 +84,20 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
           flow: z.enum(["all", "income", "expense"]).optional(),
           category: z.string().max(100).optional(),
         })
+        .refine(
+          (value) =>
+            Boolean(value.q) ||
+            value.minAmount != null ||
+            value.maxAmount != null,
+          "Missing search criteria.",
+        )
+        .refine(
+          (value) =>
+            value.minAmount == null ||
+            value.maxAmount == null ||
+            value.minAmount <= value.maxAmount,
+          "Invalid amount range.",
+        )
         .refine(
           (value) => !value.from || !value.to || value.from <= value.to,
           "Invalid date range.",

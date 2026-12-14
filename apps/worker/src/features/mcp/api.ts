@@ -86,7 +86,7 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "移除單筆交易的手動分類，路徑同上。",
   "GET /activity/bounds": "最早的活動月份（YYYY-MM），沒有活動時為 null。",
   "GET /activity/search":
-    "搜尋活動。query：q（必填）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",
+    "搜尋活動。query：q、minAmount?、maxAmount?（台幣絕對值，關鍵字與金額至少提供一項）、cashFlowInclusion?（all 全部、included 計入收支、excluded 不計入收支）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",
   "GET /activity/invoice-mappings": `發票與交易的手動配對。${MONTH_RANGE}`,
   "PUT /activity/invoice-mappings/:invoiceId":
     "手動配對發票與交易。body 含 transactionId。選填 summaryPrefix 可為本次配對的賣方建立刷卡摘要前綴規則，限同日台幣刷卡支出高於發票金額。",
@@ -105,7 +105,7 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "依 ID 讀取交易。query：ids（可重複，1–100 個交易 ID）；不存在或已隱藏的交易不回傳。",
   "GET /bank/bills": `信用卡帳單。${MONTH_RANGE}`,
   "PATCH /bank/transactions/:transactionId/calculation":
-    "設定交易是否排除統計。body：excludedFromCalculation（boolean）。",
+    "設定交易是否排除統計。transactionId 可從 search_activity 取得。body：excludedFromCalculation（boolean）。",
   "PUT /bank/transactions/:transactionId/note":
     "設定交易備註，會覆寫原有內容。body：note（字串，最多 500 字；空字串清除備註）。",
   "GET /investments": `最新投資持倉。${PAGINATION}`,

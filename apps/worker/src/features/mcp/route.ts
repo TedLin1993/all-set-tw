@@ -4,6 +4,7 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import {
+  CASH_FLOW_INCLUSIONS,
   connectorCatalog,
   PAYMENT_REMINDER_DAYS,
   type ConnectorId,
@@ -154,7 +155,7 @@ function createServer(
     "search_activity",
     {
       description:
-        "列出或搜尋銀行交易、刷卡與電子發票（含品項）。query 為關鍵字，也會比對使用者寫的交易備註；省略 query 時列出日期範圍內的全部活動，須帶 from。category 以分類名稱篩選（名稱見 get_monthly_cash_flow 或結果的 category），例如某月餐飲的明細：category、from、to 加上 flow 為 expense。由新到舊每次最多回傳 30 筆，note 為備註。truncated 為 true 表示還有更多結果：以相同的參數加上 cursor（上一次回傳的 nextCursor）取得下一頁，或縮小日期範圍。金額負數為支出。",
+        "列出或搜尋銀行交易、刷卡與電子發票（含品項）。query 為關鍵字，也會比對使用者寫的交易備註；省略 query 時列出日期範圍內的全部活動，須帶 from。category 以分類名稱篩選（名稱見 get_monthly_cash_flow 或結果的 category），例如某月餐飲的明細：category、from、to 加上 flow 為 expense。由新到舊每次最多回傳 30 筆，note 為備註。truncated 為 true 表示還有更多結果：以相同的參數加上 cursor（上一次回傳的 nextCursor）取得下一頁，或縮小日期範圍。金額負數為支出。amount 為原幣，金額篩選以目前匯率折算台幣，無匯率時略過。銀行與信用卡交易附 transactionId 及是否已配對發票的 hasMatchedInvoice。",
       inputSchema: z
         .object({
           query: z
@@ -180,6 +181,22 @@ function createServer(
               "bank 為存款帳戶、card 為信用卡、invoice 為電子發票、manual 為手動記錄的現金收支。",
             ),
           flow: z.enum(["all", "income", "expense"]).optional(),
+          minAmount: z
+            .number()
+            .nonnegative()
+            .optional()
+            .describe("活動總額絕對值下限（新台幣，含）。"),
+          maxAmount: z
+            .number()
+            .nonnegative()
+            .optional()
+            .describe("活動總額絕對值上限（新台幣，含）。"),
+          cashFlowInclusion: z
+            .enum(CASH_FLOW_INCLUSIONS)
+            .optional()
+            .describe(
+              "all 查全部活動（預設），included 只查計入收支，excluded 只查不計入收支。",
+            ),
           cursor: z
             .string()
             .max(500)
@@ -189,6 +206,13 @@ function createServer(
         .refine(
           (value) => !value.from || !value.to || value.from <= value.to,
           "from 不可晚於 to。",
+        )
+        .refine(
+          (value) =>
+            value.minAmount == null ||
+            value.maxAmount == null ||
+            value.minAmount <= value.maxAmount,
+          "minAmount 不可大於 maxAmount。",
         )
         .refine(
           (value) => value.query !== undefined || value.from !== undefined,

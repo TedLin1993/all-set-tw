@@ -1,4 +1,5 @@
 <script lang="ts">
+  import type { CashFlowInclusion } from "@taiwan-fin-hub/shared";
   import { SlidersHorizontal, X } from "@lucide/svelte";
   import Button from "@/shared/ui/Button.svelte";
   import Select from "@/shared/ui/Select.svelte";
@@ -14,6 +15,9 @@
     source = $bindable<ActivitySourceFilter>("all"),
     flow = $bindable<ActivityFlowFilter>("all"),
     category = $bindable(""),
+    cashFlowInclusion = $bindable("all"),
+    amountLabel,
+    clearAmount,
     month,
     categories,
   }: {
@@ -23,6 +27,9 @@
     source?: ActivitySourceFilter;
     flow?: ActivityFlowFilter;
     category?: string;
+    cashFlowInclusion?: CashFlowInclusion;
+    amountLabel: string;
+    clearAmount: () => void;
     month: string;
     categories: { id: string; label: string }[];
   } = $props();
@@ -80,6 +87,8 @@
     source = "all";
     flow = "all";
     category = "";
+    cashFlowInclusion = "all";
+    if (amountLabel) clearAmount();
   }
 </script>
 
@@ -129,6 +138,18 @@
       ></Select
     ></label
   >
+  <label class="grid gap-1 text-caption text-subtle"
+    >收支統計
+    <Select
+      aria-label="搜尋收支統計"
+      class="h-11"
+      bind:value={cashFlowInclusion}
+    >
+      <option value="all">全部</option>
+      <option value="included">計入收支</option>
+      <option value="excluded">不計入收支</option>
+    </Select>
+  </label>
 {/snippet}
 
 <div class="hidden flex-wrap items-end gap-3 md:flex">{@render fields()}</div>
@@ -175,7 +196,16 @@
       onclick={() => (category = "")}
       >{categories.find((c) => c.id === category)?.label ?? "發票"} ×</button
     >{/if}
-  {#if time !== "all" || source !== "all" || flow !== "all" || category}<button
+  {#if amountLabel}<button
+      class="min-h-11 rounded-full bg-paper px-3 text-caption"
+      onclick={clearAmount}>{amountLabel} ×</button
+    >{/if}
+  {#if cashFlowInclusion !== "all"}<button
+      class="min-h-11 rounded-full bg-paper px-3 text-caption"
+      onclick={() => (cashFlowInclusion = "all")}
+      >{cashFlowInclusion === "included" ? "計入收支" : "不計入收支"} ×</button
+    >{/if}
+  {#if amountLabel || cashFlowInclusion !== "all" || time !== "all" || source !== "all" || flow !== "all" || category}<button
       class="min-h-11 px-2 text-caption text-steel"
       onclick={reset}>清除篩選</button
     >{/if}
