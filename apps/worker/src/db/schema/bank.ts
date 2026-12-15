@@ -274,3 +274,69 @@ export const creditCardBills = sqliteTable(
     }),
   ],
 );
+
+export const manualRecurringExpenses = sqliteTable(
+  "manual_recurring_expenses",
+  {
+    id: text("id").primaryKey().notNull(),
+    accountId: text("account_id").references(() => bankAccounts.id, {
+      onDelete: "set null",
+    }),
+    name: text("name").notNull(),
+    kind: text("kind")
+      .$type<import("@taiwan-fin-hub/shared").ManualRecurringInput["kind"]>()
+      .notNull(),
+    amount: real("amount").notNull(),
+    interval: integer("interval_months").notNull(),
+    next: text("next_date").notNull(),
+  },
+  () => [
+    check("manual_recurring_expenses_check_1", sql`amount > 0`),
+    check(
+      "manual_recurring_expenses_check_2",
+      sql`interval_months IN (1, 2, 3, 6, 12)`,
+    ),
+  ],
+);
+
+export const recurringExpensePreferences = sqliteTable(
+  "recurring_expense_preferences",
+  {
+    key: text("series_key").primaryKey().notNull(),
+    accountId: text("account_id")
+      .notNull()
+      .references(() => bankAccounts.id, { onDelete: "cascade" }),
+    name: text("name"),
+    excluded: integer("excluded", { mode: "boolean" }).notNull().default(false),
+    kind: text("kind").$type<
+      import("@taiwan-fin-hub/shared").ManualRecurringInput["kind"]
+    >(),
+    manualId: text("manual_id")
+      .unique()
+      .references(() => manualRecurringExpenses.id, { onDelete: "set null" }),
+    distinctId: text("distinct_id").references(
+      () => manualRecurringExpenses.id,
+      { onDelete: "set null" },
+    ),
+    cancelledAt: text("cancelled_at"),
+  },
+  (table) => [
+    index("idx_recurring_expense_preferences_account").on(table.accountId),
+    check("recurring_expense_preferences_check_1", sql`excluded IN (0, 1)`),
+  ],
+);
+
+export const recurringExpenseSnapshot = sqliteTable(
+  "recurring_expense_snapshot",
+  {
+    id: integer("id").primaryKey(),
+    analyzedAt: text("analyzed_at"),
+    token: text("token").notNull(),
+    items: text("items", { mode: "json" }).$type<
+      import("@taiwan-fin-hub/shared").RecurringExpense[]
+    >(),
+  },
+  (table) => [
+    check("recurring_expense_snapshot_check_1", sql`${table.id} = 1`),
+  ],
+);

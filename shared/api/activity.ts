@@ -2,3 +2,66 @@ export interface ActivityBoundsResponse {
   /** 最早一筆活動的台北月份（YYYY-MM），沒有活動時為 null。 */
   earliestMonth: string | null;
 }
+
+export const RECURRING_INTERVALS = [1, 2, 3, 6, 12] as const;
+export const RECURRING_KINDS = ["固定轉帳", "生活帳單", "訂閱服務"] as const;
+export interface ManualRecurringInput {
+  name: string;
+  amount: number;
+  interval: number;
+  kind: (typeof RECURRING_KINDS)[number];
+  next: string;
+  accountId: string | null;
+}
+export interface RecurringPreference {
+  kind?: ManualRecurringInput["kind"] | null;
+  manualId?: string | null;
+  distinctId?: string | null;
+  name?: string | null;
+  excluded?: boolean;
+  /** 決定所對應的最後扣款日，恢復扣款後不再生效。 */
+  cancelledAt?: string | null;
+}
+export type RecurringPreferences = Record<string, RecurringPreference>;
+export interface RecurringPreferenceUpdate {
+  key: string;
+  changes: RecurringPreference;
+  onlyIfMissing?: boolean;
+}
+
+type RecurringCharge = { date: string; amount: number; pending: boolean };
+export type RecurringExpense = {
+  accountId: string | null;
+  manual?: boolean;
+  anchor?: string;
+  /** 合併的手動項目 ID。 */
+  mergedKey?: string;
+  originalName?: string;
+  key: string;
+  name: string;
+  kind: ManualRecurringInput["kind"];
+  currency: string;
+  history: RecurringCharge[];
+  interval: number;
+  next: string;
+  amount: number;
+  variable: boolean;
+  stopped: boolean;
+  priceChanged: boolean;
+  duplicate: boolean;
+};
+
+export interface RecurringExpensesResponse {
+  suggestions: { manualKey: string; autoKey: string }[];
+  analyzedAt: string;
+  today: string;
+  preferences: RecurringPreferences;
+  active: RecurringExpense[];
+  paused: RecurringExpense[];
+  excluded: RecurringExpense[];
+  totals: Record<RecurringExpense["kind"], number>;
+  monthly: number;
+  remaining: number;
+  count: number;
+  missing: string[];
+}

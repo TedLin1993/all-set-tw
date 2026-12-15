@@ -347,6 +347,43 @@
         "updated_at": "明細最後更新的時間。"
       }
     },
+    "recurring_expense_snapshot": {
+      "description": "全站近十二個月的定期支出辨識結果。",
+      "notes": "預設排程結案、首次使用或手動分析時更新，分析途中保留上次成功結果。",
+      "columns": {
+        "id": "固定為 1，僅保留一份快照。",
+        "analyzed_at": "最後成功分析時間，首次分析完成前為空值。",
+        "token": "分析識別碼，避免較舊分析覆蓋新結果。",
+        "items": "辨識項目、扣款歷程與每期預估金額的 JSON，空值表示尚未產生結果。"
+      }
+    },
+    "manual_recurring_expenses": {
+      "description": "手動建立的定期支出預估，不產生交易。",
+      "notes": "解除連結後保留手動項目並清除扣款帳戶。",
+      "columns": {
+        "id": "手動項目識別碼。",
+        "account_id": "選填的扣款帳戶。",
+        "name": "支出名稱。",
+        "kind": "支出類型。",
+        "amount": "每期新台幣金額。",
+        "interval_months": "每期間隔月數。",
+        "next_date": "推算未來各期的基準扣款日。"
+      }
+    },
+    "recurring_expense_preferences": {
+      "description": "定期支出的自訂名稱及追蹤決定。",
+      "notes": "按帳戶、幣別、正規化摘要及必要的方案金額識別。刪除帳戶時連帶刪除設定。",
+      "columns": {
+        "series_key": "定期支出識別鍵。",
+        "kind": "自訂類型。",
+        "manual_id": "合併後採用的手動項目。",
+        "distinct_id": "已確認為不同支出的手動項目。",
+        "account_id": "對應銀行或信用卡帳戶。",
+        "name": "自訂名稱，空值表示沿用自動辨識名稱。",
+        "excluded": "是否排除追蹤。",
+        "cancelled_at": "確認取消時對應的最後扣款日。"
+      }
+    },
     "invoice_matching_rules": {
       "description": "使用者在手動配對時建立的部分金額發票配對規則。",
       "notes": "同一賣方與刷卡摘要前綴的組合只儲存一次。",

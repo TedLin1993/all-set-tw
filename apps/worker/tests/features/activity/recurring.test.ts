@@ -1,0 +1,209 @@
+import { expect, it } from "vitest";
+import type { BankTransactionResponse as BankTransactionRow } from "@taiwan-fin-hub/shared";
+import {
+  detectRecurring,
+  recurringSummary,
+} from "../../../src/features/activity/recurring";
+
+function charges(
+  dates: string[],
+  overrides: Partial<BankTransactionRow> = {},
+): BankTransactionRow[] {
+  return dates.map((date, i) => ({
+    id: date + i,
+    connectorId: "fixture",
+    accountId: "primary",
+    sourceId: date + i,
+    postedDate: date,
+    status: "posted",
+    description: "測試月刊",
+    currency: "TWD",
+    amount: -180,
+    excludedFromCalculation: false,
+    ...overrides,
+  }));
+}
+const dates = ["2025-12-31", "2026-01-31", "2026-02-28"];
+it("同一期相近扣款只估一次，保留月底並排除手續費、互轉及排除項目", () => {
+  const transactions = [
+    ...charges(dates),
+    ...charges(["2026-02-28"], { status: "pending" }),
+    ...charges(dates, { description: "境外手續費" }),
+    ...charges(dates, { description: "測試匯款", transferPeerId: "peer" }),
+    ...charges(dates, {
+      description: "測試費用",
+      excludedFromCalculation: true,
+    }),
+  ];
+  const items = detectRecurring({ accounts: [], transactions }, "2026-03-01");
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    next: "2026-03-31",
+    duplicate: true,
+    amount: 180,
+  });
+  expect(items[0].history[0].pending).toBe(false);
+});
+it("雙月帳單按月攤提，本月待扣保留整期金額，缺匯率時不假設原幣等於台幣", () => {
+  const transactions = charges(["2026-01-02", "2026-03-03", "2026-05-02"], {
+    currency: "USD",
+  });
+  transactions[1].amount = -150;
+  const today = "2026-07-01";
+  const items = detectRecurring({ accounts: [], transactions }, today);
+  expect(recurringSummary(items, {}, {}, today)).toMatchObject({
+    monthly: 0,
+    missing: ["USD"],
+  });
+  const account = {
+    id: "primary",
+    currency: "USD",
+    connectorId: "fixture",
+    sourceId: "test",
+    asOfAt: "2026-11-06",
+  };
+  const data = { accounts: [account], transactions };
+  expect(detectRecurring(data, "2026-11-05")[0]).toMatchObject({
+    interval: 2,
+    stopped: true,
+  });
+  expect(detectRecurring(data, "2026-11-06")).toEqual([]);
+  expect(recurringSummary(items, {}, { USD: 30 }, today)).toMatchObject({
+    monthly: 2550,
+    remaining: 5100,
+    count: 1,
+  });
+});
+it("轉帳按遮罩收款對象比對，兩期未扣暫停、三期移除，恢復規律扣款後重新列出", () => {
+  const transactions: BankTransactionRow[] = charges(dates).map((t, i) => ({
+    ...t,
+    description: "轉出 · 流水" + i + "****1234",
+  }));
+  const today = "2026-05-10";
+  expect(
+    detectRecurring({ accounts: [], transactions }, today)[0],
+  ).toMatchObject({ kind: "固定轉帳", stopped: false });
+  const analyze = (date: string, asOfAt = date) =>
+    detectRecurring(
+      {
+        accounts: [
+          {
+            id: "primary",
+            currency: "TWD",
+            connectorId: "fixture",
+            sourceId: "test",
+            asOfAt,
+          },
+        ],
+        transactions,
+      },
+      date,
+    );
+  expect(analyze("2026-05-03")[0].stopped).toBe(false);
+  const items = analyze(today);
+  expect(items[0].stopped).toBe(true);
+  expect(recurringSummary(items, {}, {}, today).monthly).toBe(0);
+  expect(analyze("2026-06-04", "2026-06-03")[0].stopped).toBe(true);
+  expect(analyze("2026-06-03")[0].stopped).toBe(true);
+  expect(analyze("2026-06-04")).toEqual([]);
+  const resumed = charges(["2026-08-31", "2026-09-30", "2026-10-31"], {
+    description: "轉出 · 流水****1234",
+  });
+  transactions.push(...resumed);
+  expect(analyze("2026-11-01")).toMatchObject([
+    { key: items[0].key, stopped: false, next: "2026-11-30" },
+  ]);
+});
+it("同一代收商可有並存方案，單一方案變價不會重複估算", () => {
+  const transactions = [...charges(dates), ...charges(dates, { amount: -250 })];
+  expect(
+    detectRecurring({ accounts: [], transactions }, "2026-03-01"),
+  ).toHaveLength(2);
+  const changed = charges(dates);
+  changed[2].amount = -250;
+  const today = "2026-03-01";
+  const [item] = detectRecurring(
+    { accounts: [], transactions: changed },
+    today,
+  );
+  const plan = {
+    id: "plan",
+    name: "我的月刊",
+    kind: "生活帳單" as const,
+    amount: 180,
+    interval: 1,
+    next: "2026-03-05",
+    accountId: null,
+  };
+  const prefs = { [item.key]: { manualId: plan.id } };
+  const merged = (items: (typeof item)[]) =>
+    recurringSummary(items, prefs, {}, today, [plan]);
+  expect(merged([item])).toMatchObject({
+    monthly: 250,
+    remaining: 250,
+    count: 1,
+    suggestions: [],
+    active: [
+      {
+        name: plan.name,
+        kind: plan.kind,
+        priceChanged: true,
+        amount: 250,
+        history: item.history,
+        next: item.next,
+      },
+    ],
+  });
+  expect(merged([{ ...item, stopped: true }])).toMatchObject({
+    monthly: 0,
+    active: [],
+    paused: [{ key: item.key }],
+  });
+  expect(merged([])).toMatchObject({
+    monthly: 0,
+    active: [],
+    paused: [],
+    excluded: [],
+    suggestions: [],
+    remaining: 0,
+    count: 0,
+  });
+  expect(merged([{ ...item, amount: 300 }])).toMatchObject({
+    monthly: 300,
+    count: 1,
+    active: [
+      {
+        key: item.key,
+        mergedKey: plan.id,
+        name: plan.name,
+        kind: plan.kind,
+        amount: 300,
+      },
+    ],
+  });
+});
+
+it("手動年繳按月攤提，閏日短月調整不改變下一次閏年的日期", () => {
+  const plan = {
+    id: "annual",
+    name: "虛構年費",
+    amount: 12000,
+    interval: 12,
+    accountId: null,
+    kind: "生活帳單" as const,
+    next: "2024-02-29",
+  };
+  const summary = (date: string) => recurringSummary([], {}, {}, date, [plan]);
+  expect(summary("2025-02-28")).toMatchObject({
+    monthly: 1000,
+    remaining: 12000,
+    count: 1,
+    active: [{ next: "2025-02-28", currency: "TWD" }],
+  });
+  expect(summary("2027-03-01")).toMatchObject({
+    monthly: 1000,
+    remaining: 0,
+    count: 0,
+    active: [{ next: "2028-02-29" }],
+  });
+});

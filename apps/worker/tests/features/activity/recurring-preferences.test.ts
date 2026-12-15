@@ -1,0 +1,262 @@
+import { claimCompletedDefaultScheduleBatch } from "../../../src/features/sync/scheduling/batch-repository";
+import {
+  bankAccountRecord,
+  bankTransactionRecord,
+} from "../../../src/features/sync/record-mapper";
+import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
+import { taipeiDay } from "../../../src/features/bank/stale-authorization";
+import { shiftMonth } from "../../../src/features/activity/recurring";
+import {
+  finishRecurringSnapshot,
+  readRecurringSnapshot,
+  saveRecurringPreference,
+} from "../../../src/features/activity/repository";
+import { expect, it } from "vitest";
+import { createTestD1 } from "../../helpers/d1";
+import { activityRoutes } from "../../../src/features/activity/route";
+
+it("跨裝置更新僅改指定欄位，舊設定不覆蓋復原決定，刪除帳戶時一併清除", async () => {
+  const { binding: db, mf } = await createTestD1();
+  try {
+    await db
+      .prepare(
+        "INSERT INTO bank_accounts (id, connector_id, source_id, created_at, updated_at) VALUES ('sample', 'test', 'test', '2026-01-01', '2026-01-01')",
+      )
+      .run();
+    const key = JSON.stringify(["sample", "TWD", "虛構服務"]) + ":320";
+    const request = (init?: RequestInit) =>
+      activityRoutes.request("/activity/recurring-preferences", init, {
+        DB: db,
+      });
+    const read = async () => (await request()).json();
+    const patch = async (changes: object, onlyIfMissing = false) =>
+      request({
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key, changes, onlyIfMissing }),
+      });
+    expect((await patch({ name: "舊名稱" }, true)).status).toBe(200);
+    expect((await patch({ excluded: true })).status).toBe(200);
+    expect(await read()).toMatchObject({
+      [key]: { name: "舊名稱", excluded: true },
+    });
+    await patch({ excluded: false, cancelledAt: "2026-04-20" });
+    await patch({ name: "新名稱" });
+    await patch({ excluded: true, name: "其他裝置舊值" }, true);
+    expect(await read()).toMatchObject({
+      [key]: { excluded: false, name: "新名稱", cancelledAt: "2026-04-20" },
+    });
+    expect((await patch({ cancelledAt: "錯誤日期" })).status).toBe(400);
+    await patch({ cancelledAt: null, name: null });
+    expect(await read()).toMatchObject({
+      [key]: { cancelledAt: null, name: null },
+    });
+    await db.prepare("DELETE FROM bank_accounts WHERE id='sample'").run();
+    expect(await read()).toEqual({});
+  } finally {
+    await mf.dispose();
+  }
+}, 60000);
+
+it("首次查詢建立快照，只有預設批次結案與手動分析會更新辨識結果", async () => {
+  const { binding: db, mf } = await createTestD1();
+  try {
+    const now = new Date().toISOString();
+    const month = taipeiDay(now)!.slice(0, 7);
+    const account = bankAccountRecord(
+      "sinopac",
+      { sourceId: "sample", currency: "TWD", accountType: "credit" },
+      now,
+    );
+    const transactions = [1, 2, 3].map((n) =>
+      bankTransactionRecord(
+        "sinopac",
+        {
+          accountId: "sample",
+          sourceId: String(n),
+          description: "虛構服務",
+          amount: -200,
+          currency: "TWD",
+          status: "posted",
+          postedDate: shiftMonth(month, -n) + "-05",
+        },
+        now,
+      ),
+    );
+    await persistStagedSyncWrite(db, { records: [account, ...transactions] });
+    expect(await readRecurringSnapshot(db)).toBeUndefined();
+    const report = async (refresh = false) =>
+      (
+        await activityRoutes.request(
+          "/activity/recurring-expenses" + (refresh ? "/analyze" : ""),
+          { method: refresh ? "POST" : "GET" },
+          { DB: db },
+        )
+      ).json();
+    expect(await report()).toMatchObject({
+      monthly: 200,
+      analyzedAt: expect.any(String),
+    });
+    const snapshot = await readRecurringSnapshot(db);
+    const item = snapshot!.items![0];
+    await persistStagedSyncWrite(db, { records: [account, ...transactions] });
+    expect(await report()).toMatchObject({
+      monthly: 200,
+      active: [{ key: item.key }],
+    });
+    const write = (path: string, method: string, body?: object) =>
+      activityRoutes.request(
+        "/activity/" + path,
+        {
+          method,
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        { DB: db },
+      );
+    const path = "recurring-expenses/manual";
+    const input = {
+      name: item.name,
+      amount: 12000,
+      kind: "生活帳單",
+      interval: 12,
+      next: taipeiDay(now),
+      accountId: null,
+    };
+    expect(
+      (await write(path, "POST", { ...input, currency: "TWD" })).status,
+    ).toBe(400);
+    expect((await write(path, "POST", { ...input, interval: 5 })).status).toBe(
+      400,
+    );
+    const { id } = (await (await write(path, "POST", input)).json()) as {
+      id: string;
+    };
+    expect(await report()).toMatchObject({
+      monthly: 1200,
+      suggestions: [{ manualKey: id, autoKey: item.key }],
+    });
+    const patch = async (changes: object) =>
+      expect(
+        (
+          await write("recurring-preferences", "PATCH", {
+            key: item.key,
+            changes,
+          })
+        ).status,
+      ).toBe(200);
+    await patch({ manualId: id });
+    expect(await report(true)).toMatchObject({
+      monthly: 200,
+      remaining: item.next >= taipeiDay(now)! ? 200 : 0,
+      active: [
+        {
+          key: item.key,
+          mergedKey: id,
+          history: item.history,
+          amount: item.amount,
+          interval: item.interval,
+          next: item.next,
+          kind: input.kind,
+        },
+      ],
+    });
+    expect(
+      (await write(path + "/" + id, "PUT", { ...input, amount: 6000 })).status,
+    ).toBe(200);
+    expect(await report()).toMatchObject({ monthly: 200 });
+    await patch({ manualId: null });
+    expect(await report()).toMatchObject({
+      monthly: 700,
+      suggestions: [{ manualKey: id, autoKey: item.key }],
+      active: expect.arrayContaining([
+        expect.objectContaining({
+          key: id,
+          amount: 6000,
+          interval: 12,
+          anchor: input.next,
+        }),
+      ]),
+    });
+    await patch({ distinctId: id });
+    expect(await report()).toMatchObject({ monthly: 700, suggestions: [] });
+    await patch({ manualId: id, distinctId: null });
+    expect((await write(path + "/" + id, "DELETE")).status).toBe(200);
+    expect(await report()).toMatchObject({
+      monthly: 200,
+      active: [{ key: item.key }],
+    });
+    for (const changes of [
+      { amount: 1200 },
+      { interval: 6 },
+      { next: taipeiDay(now) },
+    ]) {
+      expect(
+        (
+          await write("recurring-preferences", "PATCH", {
+            key: item.key,
+            changes,
+          })
+        ).status,
+      ).toBe(400);
+    }
+    await patch({ kind: "固定轉帳" });
+    expect(await report(true)).toMatchObject({
+      monthly: 200,
+      active: [{ interval: 1, amount: 200, next: item.next, kind: "固定轉帳" }],
+    });
+    await patch({ kind: null });
+    expect(await report()).toMatchObject({
+      monthly: 200,
+      active: [{ interval: 1, amount: 200 }],
+    });
+    const refreshed = await readRecurringSnapshot(db);
+    await saveRecurringPreference(db, account.recordKey, {
+      key: item.key,
+      changes: { excluded: true },
+    });
+    expect(await report()).toMatchObject({
+      monthly: 0,
+      excluded: [{ key: item.key }],
+    });
+    expect((await readRecurringSnapshot(db))?.token).toBe(refreshed!.token);
+    await db
+      .prepare(
+        "INSERT INTO bank_transaction_preferences(transaction_id,excluded_from_calculation,created_at,updated_at) VALUES (?,1,?,?)",
+      )
+      .bind(transactions[0].recordKey, now, now)
+      .run();
+    expect(await report()).toMatchObject({
+      analyzedAt: refreshed!.analyzedAt,
+      excluded: [{ key: item.key }],
+    });
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO scheduled_sync_batches(id,created_at) VALUES ('batch',?)",
+        )
+        .bind(now),
+      db
+        .prepare(
+          "INSERT INTO scheduled_sync_batch_results(batch_id,job_id,connector_id,status,completed_at) VALUES ('batch','job','sinopac','failed',?)",
+        )
+        .bind(now),
+    ]);
+    await claimCompletedDefaultScheduleBatch(db, "batch");
+    const completed = await readRecurringSnapshot(db);
+    expect(completed?.items).toEqual([]);
+    await db.prepare("DELETE FROM bank_transaction_preferences").run();
+    await claimCompletedDefaultScheduleBatch(db, "batch");
+    expect(await report()).toMatchObject({ active: [], excluded: [] });
+    expect((await readRecurringSnapshot(db))?.token).toBe(completed!.token);
+    expect(await report(true)).toMatchObject({ excluded: [{ key: item.key }] });
+    expect(await finishRecurringSnapshot(db, snapshot!.token, [], now)).toBe(
+      false,
+    );
+    await db.prepare("DELETE FROM bank_transactions").run();
+    await db.prepare("DELETE FROM bank_accounts").run();
+    expect((await readRecurringSnapshot(db))?.items).toEqual([]);
+  } finally {
+    await mf.dispose();
+  }
+}, 60000);
