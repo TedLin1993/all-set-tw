@@ -8,7 +8,8 @@ import {
   matchCardAuthorizations,
   matchCrossDayCardAuthorizations,
 } from "../../features/sync/card-authorization-matching";
-import { normalizeMerchantName } from "./protocol";
+import { mergeLegacyTransactionStatements } from "../../features/sync/transaction-merge";
+import { normalizeMerchantName, taishinCardText } from "./protocol";
 
 type CardRow = {
   id: string;
@@ -16,6 +17,7 @@ type CardRow = {
   source_id: string;
   status: string;
   authorized_at: string | null;
+  posted_date: string | null;
   amount: number;
   currency: string;
   description: string | null;
@@ -61,7 +63,7 @@ export async function prepareTaishinAuthorizationWrite(
   const stored = (
     await db
       .prepare(
-        `SELECT id, account_id, source_id, status, authorized_at, amount, currency,
+        `SELECT id, account_id, source_id, status, authorized_at, posted_date, amount, currency,
       description, raw_payload, matched_transaction_id FROM bank_transactions
     WHERE connector_id = 'taishin' AND source_id LIKE 'taishin:card:tx:v2:%'`,
       )
@@ -164,8 +166,41 @@ export async function prepareTaishinAuthorizationWrite(
   const posted = [...rows.values()].filter(
     (row) => row.status === "posted" && !targeted.has(row.id),
   );
+  // Older statements used the unmasked merchant text in the v2 identity.
+  // Only replace that segment, preserving the card, date, amount and occurrence.
+  const bySource = new Map(
+    [...rows.values()]
+      .filter((row) => row.status === "posted")
+      .map((row) => [row.source_id, row]),
+  );
+  const merges: { old: string; new: string }[] = [];
+  for (const old of stored) {
+    if (
+      old.status !== "posted" ||
+      !old.description ||
+      !old.posted_date ||
+      old.authorized_at?.length !== 10 ||
+      targeted.has(old.id) ||
+      presentIds.has(old.id)
+    )
+      continue;
+    const masked = taishinCardText(old.description);
+    if (masked === old.description || !masked.includes("****")) continue;
+    const parts = old.source_id.split(":");
+    if (parts[8] !== normalizeMerchantName(old.description)) continue;
+    parts[8] = normalizeMerchantName(masked);
+    const target = bySource.get(parts.join(":"));
+    if (
+      target &&
+      target.description === masked &&
+      target.posted_date === old.posted_date &&
+      samePurchase(old, target)
+    )
+      merges.push({ old: old.id, new: target.id });
+  }
+  const obsolete = new Set(merges.map((pair) => pair.old));
   const authorizations = pending.map(candidate);
-  const details = posted.map(candidate);
+  const details = posted.filter((row) => !obsolete.has(row.id)).map(candidate);
   const sameDayLinks = matchCardAuthorizations(authorizations, details);
   const links = [
     ...sameDayLinks,
@@ -173,11 +208,16 @@ export async function prepareTaishinAuthorizationWrite(
   ];
   return {
     records: [...updated.values()],
-    afterPromoteStatements: cardAuthorizationLinkStatements(
-      db,
-      "taishin",
-      links,
-      encryptedConfig,
-    ),
+    afterPromoteStatements: [
+      ...cardAuthorizationLinkStatements(db, "taishin", links, encryptedConfig),
+      ...(merges.length
+        ? mergeLegacyTransactionStatements(
+            db,
+            `SELECT json_extract(value, '$.old') AS old_id, json_extract(value, '$.new') AS new_id
+       FROM json_each(?)`,
+            JSON.stringify(merges),
+          )
+        : []),
+    ],
   };
 }

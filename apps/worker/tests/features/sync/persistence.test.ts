@@ -3348,6 +3348,40 @@ describe("同步資料完整性（隔離 D1）", () => {
     ).toBe(postedId);
   });
 
+  it("台新修復舊版遮罩前後的已入帳副本，保留同日同額的另一筆消費", async () => {
+    await taishinSettings();
+    const feed = structuredClone(unbilled);
+    const lines = feed.value.unpostedTx["001TWD"].data[0].txlist;
+    lines.push([...lines[0]]);
+    lines[0][2] = "DEMO 5555 123456";
+    const data = parseTaishinCreditCardData(
+      { ...taishinBase, unbilled: feed },
+      bankNow,
+    );
+    const masked = data.bankTransactions.find(
+      (row) => row.description === "DEMO ****3456",
+    )!;
+    const old = {
+      ...masked,
+      description: lines[0][2],
+      sourceId: masked.sourceId.replace("****3456", "5555123456"),
+    };
+    await persistStagedSyncWrite(db, {
+      records: [
+        ...taishinRecords(data),
+        bankTransactionRecord("taishin", old, now),
+      ],
+    });
+    const empty = parseTaishinCreditCardData(taishinBase, bankNow);
+    await writeTaishin(empty);
+    await writeTaishin(data);
+    expect(
+      (await listBankTransactions(db, 20))
+        .map((row) => row.description)
+        .sort((a, b) => (a ?? "").localeCompare(b ?? "", "en")),
+    ).toEqual(["DEMO ****3456", "DEMO SHOP TAIPEI"]);
+  });
+
   it("台新相同 ID 入帳及舊版借用授權 ID 的正式紀錄維持一筆", async () => {
     await taishinSettings();
     const pending = parseTaishinCreditCardData(
