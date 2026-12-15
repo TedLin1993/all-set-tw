@@ -28,6 +28,7 @@ it("同一期相近扣款只估一次，保留月底並排除手續費、互轉�
   const transactions = [
     ...charges(dates),
     ...charges(["2026-02-28"], { status: "pending" }),
+    ...charges(["2026-01-31"], { amount: -181 }),
     ...charges(dates, { description: "境外手續費" }),
     ...charges(dates, { description: "測試匯款", transferPeerId: "peer" }),
     ...charges(dates, {
@@ -40,8 +41,13 @@ it("同一期相近扣款只估一次，保留月底並排除手續費、互轉�
   expect(items[0]).toMatchObject({
     next: "2026-03-31",
     duplicate: true,
+    additionalCharges: [
+      { date: "2026-02-28", pending: true, amount: 180 },
+      { date: "2026-01-31", pending: false, amount: 181 },
+    ],
     amount: 180,
   });
+  expect(items[0].history).toHaveLength(3);
   expect(items[0].history[0].pending).toBe(false);
 });
 it("雙月帳單按月攤提，本月待扣保留整期金額，缺匯率時不假設原幣等於台幣", () => {

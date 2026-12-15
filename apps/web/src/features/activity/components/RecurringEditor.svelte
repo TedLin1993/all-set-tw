@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { untrack } from "svelte";
+  import { untrack, type Snippet } from "svelte";
   import {
     RECURRING_KINDS,
     RECURRING_INTERVALS,
@@ -17,6 +17,10 @@
     submitManual,
     submitPreference,
     cancel,
+    overview,
+    children,
+    deleting,
+    failed,
   }: {
     item?: RecurringExpense;
     accounts: BankAccountResponse[];
@@ -28,7 +32,12 @@
       changes: Pick<RecurringPreference, "name" | "kind">,
     ) => void;
     cancel: () => void;
+    overview: Snippet;
+    children: Snippet;
+    deleting: boolean;
+    failed: boolean;
   } = $props();
+  const formId = $props.id();
   const initial = untrack(() => item);
   const manual = !initial || initial.manual;
   let name = $state(initial?.name ?? "");
@@ -46,7 +55,7 @@
   };
   const changed = $derived(
     !initial ||
-      name !== initial.name ||
+      name.trim() !== initial.name ||
       kind !== initial.kind ||
       (initial.manual &&
         (amount !== initial.amount ||
@@ -54,23 +63,14 @@
           next !== initial.next ||
           accountId !== (initial.accountId ?? ""))),
   );
-  function discardChanges() {
-    if (!initial) return cancel();
-    amount = initial.amount;
-    interval = initial.interval;
-    next = initial.next;
-    accountId = initial.accountId ?? "";
-    name = initial.name;
-    kind = initial.kind;
-  }
   function save(event: SubmitEvent) {
     event.preventDefault();
-    if (!changed || !name.trim() || busy) return;
+    if (!changed || !name.trim() || busy || deleting) return;
     if (initial && !initial.manual) {
       const changes: Pick<RecurringPreference, "name" | "kind"> = {};
       if (name.trim() !== initial.name) changes.name = name.trim();
       if (kind !== initial.kind) changes.kind = kind;
-      if (!Object.keys(changes).length) return discardChanges();
+
       return submitPreference(initial, changes);
     }
     if (!amount) return;
@@ -88,94 +88,116 @@
   }
 </script>
 
-<form
-  aria-label={!manual
-    ? "編輯追蹤設定"
-    : initial
-      ? "編輯定期支出"
-      : "新增定期支出"}
-  class="rounded-xl border border-ink/10 bg-card p-4 text-sm sm:p-6"
-  onsubmit={save}
->
-  {#if !initial}<h3 class="mb-1 text-base font-semibold">新增定期支出</h3>{/if}
-  <p class="mb-4 text-caption text-subtle">
-    {manual
-      ? "僅用於支出預估，不會建立交易。"
-      : "金額、週期和下次扣款日會依交易紀錄自動更新。"}
-  </p>
-  <fieldset disabled={busy} class="grid min-w-0 grid-cols-2 gap-3">
-    <label class="col-span-2"
-      >定期支出名稱<Input
-        required
-        maxlength="80"
-        class="mt-1 text-base"
-        bind:value={name}
-      /></label
+<div class="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
+  {@render overview()}
+  <form
+    id={formId}
+    aria-label={!manual
+      ? "編輯追蹤設定"
+      : initial
+        ? "編輯定期支出"
+        : "新增定期支出"}
+    onsubmit={save}
+  >
+    <p class="mb-4 text-caption text-subtle">
+      {manual
+        ? "僅用於支出預估，不會建立交易。"
+        : "金額、週期和下次扣款日會依交易紀錄自動更新。"}
+    </p>
+    <fieldset
+      disabled={busy || deleting}
+      class="grid min-w-0 grid-cols-2 gap-3"
     >
-    {#if manual}<label class="col-span-2">
-        每期金額（NT$）
-        <Input
-          required
-          type="number"
-          min="0.000001"
-          step="any"
-          inputmode="decimal"
-          class="mt-1 text-base"
-          bind:value={amount}
-        />
-      </label>
-    {/if}
-    <label class:col-span-2={!manual}
-      >類型<select bind:value={kind}
-        >{#each RECURRING_KINDS as label}<option>{label}</option>{/each}</select
-      ></label
-    >
-    {#if manual}<label
-        >週期<select bind:value={interval}
-          >{#each RECURRING_INTERVALS as months}<option value={months}
-              >{labels[months]}</option
-            >{/each}</select
-        ></label
-      >
       <label class="col-span-2"
-        >下次扣款日<Input
+        >定期支出名稱<Input
           required
-          type="date"
-          class="mt-1 min-w-0 text-base"
-          bind:value={next}
+          maxlength="80"
+          class="mt-1 text-base"
+          bind:value={name}
         /></label
       >
-      <label class="col-span-2"
-        >扣款帳戶（選填）<select bind:value={accountId}
-          ><option value="">未指定</option>
-          {#if accountId && !accounts.some((a) => a.id === accountId)}<option
-              value={accountId}>原扣款帳戶</option
-            >{/if}
-          {#each accounts as account}<option value={account.id}
-              >{[
-                account.institutionName,
-                account.accountName,
-                account.accountLast4,
-              ]
-                .filter(Boolean)
-                .join(" · ") || account.sourceId}</option
+      {#if manual}<label class="col-span-2">
+          每期金額（NT$）
+          <Input
+            required
+            type="number"
+            min="0.000001"
+            step="any"
+            inputmode="decimal"
+            class="mt-1 text-base"
+            bind:value={amount}
+          />
+        </label>
+      {/if}
+      <label class:col-span-2={!manual}
+        >類型<select bind:value={kind}
+          >{#each RECURRING_KINDS as label}<option>{label}</option
             >{/each}</select
         ></label
       >
-    {/if}
-    {#if changed}
-      <div class="col-span-2 flex justify-end gap-4 pt-2">
-        <button type="button" class="px-2 text-steel" onclick={discardChanges}
-          >取消</button
-        ><button
-          disabled={!name.trim()}
-          class="min-h-11 rounded-lg bg-steel-solid px-5 text-white disabled:opacity-50"
-          >{initial ? "儲存變更" : "新增支出"}</button
+      {#if manual}<label
+          >週期<select bind:value={interval}
+            >{#each RECURRING_INTERVALS as months}<option value={months}
+                >{labels[months]}</option
+              >{/each}</select
+          ></label
         >
-      </div>
-    {/if}
-  </fieldset>
-</form>
+        <label class="col-span-2"
+          >下次扣款日<Input
+            required
+            type="date"
+            class="mt-1 min-w-0 text-base"
+            bind:value={next}
+          /></label
+        >
+        <label class="col-span-2"
+          >扣款帳戶（選填）<select bind:value={accountId}
+            ><option value="">未指定</option>
+            {#if accountId && !accounts.some((a) => a.id === accountId)}<option
+                value={accountId}>原扣款帳戶</option
+              >{/if}
+            {#each accounts as account}<option value={account.id}
+                >{[
+                  account.institutionName,
+                  account.accountName,
+                  account.accountLast4,
+                ]
+                  .filter(Boolean)
+                  .join(" · ") || account.sourceId}</option
+              >{/each}</select
+          ></label
+        >
+      {/if}
+    </fieldset>
+  </form>
+  {@render children()}
+</div>
+<div
+  class="shrink-0 border-t border-ink/10 px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+>
+  {#if failed}<p role="alert" class="mb-2 text-coral">
+      定期支出未儲存，請確認資料後重試。
+    </p>{/if}
+  <div class="flex justify-end gap-3">
+    <button
+      type="button"
+      disabled={busy}
+      class="min-h-11 rounded-lg px-5 text-steel hover:bg-ink/5"
+      onclick={cancel}>取消</button
+    >
+    <button
+      form={formId}
+      type="submit"
+      disabled={busy ||
+        deleting ||
+        !changed ||
+        !name.trim() ||
+        (manual && (!amount || !next))}
+      class="min-h-11 rounded-lg bg-steel-solid px-5 font-medium text-white disabled:opacity-50"
+      >{initial ? "儲存變更" : "新增支出"}</button
+    >
+  </div>
+</div>
 
 <style>
   label {

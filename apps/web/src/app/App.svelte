@@ -141,7 +141,7 @@
         typeof import("@/features/activity/components/RecurringExpenses.svelte").default
       >
     >();
-  const recurringBack = $derived(recurringPanel?.backAction());
+
   // 只保留已開啟的來源頁，直接載入子頁時不查詢背景的交易或總覽。
   let retainParent = $state(!initialRoute?.recurring);
   let connectorTarget = $state<ConnectorId | null>(
@@ -271,7 +271,7 @@
     restoreScrollFor(view, null, true);
   }
   function closeRecurring() {
-    if (recurringBack) return recurringBack.run();
+    if (recurringPanel?.dismissDialog()) return;
     if (window.history.state?.recurringParent === view) {
       window.history.back();
       return;
@@ -525,8 +525,9 @@
                 class="inline-flex min-h-10 items-center gap-1 text-sm font-medium text-steel"
                 onclick={closeRecurring}
               >
-                <ArrowLeft class="size-4" />{recurringBack?.label ??
-                  (view === "overview" ? "返回總覽" : "返回活動")}</button
+                <ArrowLeft class="size-4" />{view === "overview"
+                  ? "返回總覽"
+                  : "返回活動"}</button
               >
               <h1
                 class="border-l border-ink/15 pl-3 text-xl font-semibold tracking-tight sm:text-2xl xl:text-3xl"
