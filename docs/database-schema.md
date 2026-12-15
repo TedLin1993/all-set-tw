@@ -8,10 +8,10 @@
 
 ## 目錄
 
-- Tables：36
-- Explicit indexes：52
-- Other objects：0
-- Migrations：83
+- Tables：39
+- Explicit indexes：53
+- Other objects：1
+- Migrations：84
 
 ## Tables
 
@@ -39,10 +39,13 @@
 | [`invoice_transaction_preferences`](#invoice_transaction_preferences) | 使用者對電子發票與銀行交易是否關聯的決策。 | 5 | 2 | 3 |
 | [`invoices`](#invoices) | 電子發票的抬頭與總額主檔。 | 11 | 0 | 3 |
 | [`manual_assets`](#manual_assets) | 使用者手動登錄、無法由銀行或投資連接器同步的資產。 | 6 | 0 | 0 |
+| [`manual_recurring_expenses`](#manual_recurring_expenses) | 手動建立的定期支出預估，不產生交易。 | 7 | 1 | 0 |
 | [`manual_sync_runs`](#manual_sync_runs) | 使用者按下同步後交由 Queue consumer 執行的背景手動同步，讓前端離開或重新整理不影響同步。 | 11 | 0 | 2 |
 | [`net_worth_history`](#net_worth_history) | 按日期保存的淨資產或資產類別歷史數值，用於圖表與歷史查詢。 | 6 | 0 | 2 |
 | [`notification_preferences`](#notification_preferences) | 此單一部署的同步推播偏好設定。 | 6 | 0 | 0 |
 | [`push_subscriptions`](#push_subscriptions) | 瀏覽器 Web Push 裝置訂閱資料。 | 6 | 0 | 0 |
+| [`recurring_expense_preferences`](#recurring_expense_preferences) | 定期支出的自訂名稱及追蹤決定。 | 8 | 3 | 1 |
+| [`recurring_expense_snapshot`](#recurring_expense_snapshot) | 全站近十二個月的定期支出辨識結果。 | 4 | 0 | 0 |
 | [`scheduled_sync_batch_results`](#scheduled_sync_batch_results) | 預設排程同步批次中各工作的完成結果。 | 9 | 1 | 0 |
 | [`scheduled_sync_batches`](#scheduled_sync_batches) | 各排程同步批次的狀態與同步前後資產、信用卡及貸款負債快照。 | 15 | 0 | 2 |
 | [`sync_activity_changes`](#sync_activity_changes) | 與金融資料 promotion 同一 transaction 保存的新增紀錄與入帳事件。 | 5 | 1 | 0 |
@@ -1230,6 +1233,47 @@ CREATE TABLE "manual_assets" (
 , currency TEXT NOT NULL DEFAULT 'TWD')
 ```
 
+### `manual_recurring_expenses`
+
+> 用途：手動建立的定期支出預估，不產生交易。
+> 注意：解除連結後保留手動項目並清除扣款帳戶。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `id` | 手動項目識別碼。 | TEXT | NO | — | 1 | — |
+| 2 | `account_id` | 選填的扣款帳戶。 | TEXT | YES | — | — | — |
+| 3 | `name` | 支出名稱。 | TEXT | NO | — | — | — |
+| 4 | `kind` | 支出類型。 | TEXT | NO | — | — | — |
+| 5 | `amount` | 每期新台幣金額。 | REAL | NO | — | — | — |
+| 6 | `interval_months` | 每期間隔月數。 | INTEGER | NO | — | — | — |
+| 7 | `next_date` | 推算未來各期的基準扣款日。 | TEXT | NO | — | — | — |
+
+#### Foreign keys
+
+| 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
+| --- | --- | --- | --- | --- |
+| `account_id` | `bank_accounts` | `id` | NO ACTION | SET NULL |
+
+#### Indexes
+
+—
+
+#### DDL
+
+```sql
+CREATE TABLE manual_recurring_expenses (
+  id TEXT PRIMARY KEY NOT NULL,
+  account_id TEXT REFERENCES bank_accounts(id) ON DELETE SET NULL,
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  amount REAL NOT NULL CHECK (amount > 0),
+  interval_months INTEGER NOT NULL CHECK (interval_months IN (1, 2, 3, 6, 12)),
+  next_date TEXT NOT NULL
+)
+```
+
 ### `manual_sync_runs`
 
 > 用途：使用者按下同步後交由 Queue consumer 執行的背景手動同步，讓前端離開或重新整理不影響同步。
@@ -1393,6 +1437,86 @@ CREATE TABLE "push_subscriptions" (
   updated_at TEXT NOT NULL,
   last_success_at TEXT,
   consecutive_failures INTEGER NOT NULL DEFAULT 0
+)
+```
+
+### `recurring_expense_preferences`
+
+> 用途：定期支出的自訂名稱及追蹤決定。
+> 注意：按帳戶、幣別、正規化摘要及必要的方案金額識別。刪除帳戶時連帶刪除設定。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `series_key` | 定期支出識別鍵。 | TEXT | NO | — | 1 | — |
+| 2 | `account_id` | 對應銀行或信用卡帳戶。 | TEXT | NO | — | — | — |
+| 3 | `name` | 自訂名稱，空值表示沿用自動辨識名稱。 | TEXT | YES | — | — | — |
+| 4 | `kind` | 自訂類型。 | TEXT | YES | — | — | — |
+| 5 | `manual_id` | 合併後採用的手動項目。 | TEXT | YES | — | — | — |
+| 6 | `distinct_id` | 已確認為不同支出的手動項目。 | TEXT | YES | — | — | — |
+| 7 | `excluded` | 是否排除追蹤。 | INTEGER | NO | 0 | — | — |
+| 8 | `cancelled_at` | 確認取消時對應的最後扣款日。 | TEXT | YES | — | — | — |
+
+#### Foreign keys
+
+| 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
+| --- | --- | --- | --- | --- |
+| `distinct_id` | `manual_recurring_expenses` | `id` | NO ACTION | SET NULL |
+| `manual_id` | `manual_recurring_expenses` | `id` | NO ACTION | SET NULL |
+| `account_id` | `bank_accounts` | `id` | NO ACTION | CASCADE |
+
+#### Indexes
+
+| Index | Unique | Partial | 欄位 | 定義 |
+| --- | :---: | :---: | --- | --- |
+| `idx_recurring_expense_preferences_account` | 否 | 否 | `account_id` | `CREATE INDEX idx_recurring_expense_preferences_account<br>  ON recurring_expense_preferences(account_id)` |
+
+#### DDL
+
+```sql
+CREATE TABLE recurring_expense_preferences (
+  series_key TEXT NOT NULL PRIMARY KEY,
+  account_id TEXT NOT NULL REFERENCES bank_accounts(id) ON DELETE CASCADE,
+  name TEXT,
+  kind TEXT,
+  manual_id TEXT UNIQUE REFERENCES manual_recurring_expenses(id) ON DELETE SET NULL,
+  distinct_id TEXT REFERENCES manual_recurring_expenses(id) ON DELETE SET NULL,
+  excluded INTEGER NOT NULL DEFAULT 0 CHECK (excluded IN (0, 1)),
+  cancelled_at TEXT
+)
+```
+
+### `recurring_expense_snapshot`
+
+> 用途：全站近十二個月的定期支出辨識結果。
+> 注意：預設排程結案、首次使用或手動分析時更新，分析途中保留上次成功結果。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `id` | 固定為 1，僅保留一份快照。 | INTEGER | YES | — | 1 | — |
+| 2 | `analyzed_at` | 最後成功分析時間，首次分析完成前為空值。 | TEXT | YES | — | — | — |
+| 3 | `token` | 分析識別碼，避免較舊分析覆蓋新結果。 | TEXT | NO | — | — | — |
+| 4 | `items` | 辨識項目、扣款歷程與每期預估金額的 JSON，空值表示尚未產生結果。 | TEXT | YES | — | — | — |
+
+#### Foreign keys
+
+—
+
+#### Indexes
+
+—
+
+#### DDL
+
+```sql
+CREATE TABLE recurring_expense_snapshot (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  analyzed_at TEXT,
+  token TEXT NOT NULL,
+  items TEXT
 )
 ```
 
@@ -1907,7 +2031,9 @@ CREATE TABLE "tdcc_sync_runs" (
 
 ## Other database objects
 
-目前沒有 view 或 trigger。
+| Type | Name | Definition |
+| --- | --- | --- |
+| trigger | `remove_recurring_bank_account` | CREATE TRIGGER remove_recurring_bank_account<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      items = CASE WHEN items IS NOT NULL THEN (<br>        SELECT json_group_array(json(value)) FROM json_each(items)<br>        WHERE json_extract(value, '$.accountId') <> OLD.id<br>      ) END;<br>END |
 
 ## Migration history
 
@@ -1996,6 +2122,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0083_d1_query_indexes.sql`](../apps/worker/migrations/0083_d1_query_indexes.sql)
 - [`0084_sync_debt_balances_complete.sql`](../apps/worker/migrations/0084_sync_debt_balances_complete.sql)
 - [`0085_consolidate_esun_credit_account.sql`](../apps/worker/migrations/0085_consolidate_esun_credit_account.sql)
+- [`0086_recurring_expenses.sql`](../apps/worker/migrations/0086_recurring_expenses.sql)
 
 ## 程式碼導覽
 

@@ -1,3 +1,4 @@
+import { refreshRecurringAfterBatch } from "../../activity/recurring-service";
 import {
   publishActivityRunStatement,
   findUnfinishedActivityReport,
@@ -321,6 +322,7 @@ export async function claimCompletedDefaultScheduleBatch(
     return null;
   }
   await safelyMaterializeActivityReport(db, batchId);
+  await refreshRecurringAfterBatch(db);
 
   const results = await createDrizzle(db)
     .select({

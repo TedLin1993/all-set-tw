@@ -84,6 +84,20 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "手動指定單筆交易分類。路徑為 /classification/overrides/bank_transaction/<交易 ID>，body：categoryId。",
   "DELETE /classification/overrides/:targetType/*":
     "移除單筆交易的手動分類，路徑同上。",
+  "POST /activity/recurring-expenses/manual":
+    "新增台幣定期支出預估。body 包含 name、kind（固定轉帳、生活帳單或訂閱服務）、amount、interval（1、2、3、6、12 個月）、next（YYYY-MM-DD）、accountId（可為 null）。",
+  "PUT /activity/recurring-expenses/manual/:id":
+    "修改手動定期支出，body 同新增。",
+  "DELETE /activity/recurring-expenses/manual/:id":
+    "刪除手動定期支出並解除合併。",
+  "GET /activity/recurring-expenses":
+    "定期支出辨識、扣款歷程、每月平均及本月待扣預估，包含暫停及排除項目。",
+  "POST /activity/recurring-expenses/analyze":
+    "以最近十二個月的銀行交易重新分析並保存定期支出，無需 body。",
+  "GET /activity/recurring-preferences":
+    "查詢已設定的定期支出名稱及追蹤決定，依辨識鍵索引。",
+  "PATCH /activity/recurring-preferences":
+    "修改單一定期支出偏好。body 包含 key（沿用查詢回傳的辨識鍵）及 changes（name、kind、manualId（合併）、distinctId（分開）、excluded、cancelledAt 中要變更的欄位）。日期為最後扣款日，名稱、類型與日期可用 null 清除。onlyIfMissing 僅供匯入舊設定。",
   "GET /activity/bounds": "最早的活動月份（YYYY-MM），沒有活動時為 null。",
   "GET /activity/search":
     "搜尋活動。query：q、minAmount?、maxAmount?（台幣絕對值，關鍵字與金額至少提供一項）、cashFlowInclusion?（all 全部、included 計入收支、excluded 不計入收支）、from?、to?（YYYY-MM-DD）、source?（all、bank、card、invoice、manual）、flow?（all、income、expense）、category?、cursor?。",

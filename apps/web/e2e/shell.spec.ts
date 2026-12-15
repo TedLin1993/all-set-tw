@@ -15,6 +15,10 @@ test.beforeEach(async ({ page }) => {
     let body: unknown;
     if (path === "/api/runtime") body = { demoMode: true };
     else if (path === "/api/bank") body = { accounts: [], transactions: [] };
+    else if (path === "/api/bank/accounts" || path === "/api/bank/bills")
+      body = [];
+    else if (path === "/api/activity/recurring-expenses")
+      body = { active: [], missing: [] };
     else if (path === "/api/investments") body = [];
     else if (path === "/api/investment-transactions") body = [];
     else if (path === "/api/invoices") body = [];
@@ -47,9 +51,6 @@ test("總覽本月收支可直達收支明細與現金流，跨夜更新同期�
   page,
 }) => {
   await page.clock.install({ time: new Date("2026-02-10T23:59:50+08:00") });
-  await page.route(isApiPath("/api/bank/bills"), (route) =>
-    route.fulfill({ json: [] }),
-  );
   await page.route(
     (url) => url.pathname === "/api/bank",
     (route) =>
@@ -754,4 +755,263 @@ test("keeps showing the cached overview when reopening while API requests fail",
   );
   await expect(netWorth).toBeVisible();
   await expect(page.getByText("無法載入總覽")).toHaveCount(0);
+});
+
+test("定期支出可查看扣款、保留名稱及復原取消決定", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.clock.install({ time: new Date("2026-06-10T12:00:00+08:00") });
+  const key = JSON.stringify(["test", "TWD", "測試影音"]);
+  const preferences: Record<string, Record<string, unknown>> = {};
+  const items = ["測試影音", "測試月刊"].map((name, index) => ({
+    key: JSON.stringify(["test", "TWD", name]),
+    name,
+    kind: "訂閱服務",
+    currency: "TWD",
+    interval: 1,
+    amount: 220,
+    stopped: index === 1,
+    priceChanged: false,
+    variable: false,
+    duplicate: false,
+    next: index ? "2026-04-04" : "2026-07-04",
+    history: [6, 5, 4].map((m) => ({
+      date: "2026-0" + (m - index * 3) + "-04",
+      amount: 220,
+      pending: false,
+    })),
+  }));
+  let manual: (typeof items)[number] | undefined;
+  await page.route("**/api/activity/recurring-expenses/manual", (route) => {
+    const input = route.request().postDataJSON();
+    expect(input).toMatchObject({
+      amount: 12000,
+      interval: 12,
+      next: "2027-03-15",
+      accountId: null,
+    });
+    manual = {
+      ...input,
+      currency: "TWD",
+      key: "test-manual",
+      manual: true,
+      history: [],
+    };
+    return route.fulfill({ json: { id: "test-manual" } });
+  });
+  await page.route(
+    "**/api/activity/recurring-expenses/manual/test-manual",
+    (route) => {
+      if (route.request().method() === "PUT") {
+        const input = route.request().postDataJSON();
+        expect(input).toMatchObject({
+          amount: 9600,
+          interval: 12,
+          next: "2027-03-15",
+        });
+        manual = { ...manual, ...input };
+        return route.fulfill({ json: { id: "test-manual" } });
+      }
+      expect(route.request().method()).toBe("DELETE");
+      manual = undefined;
+      return route.fulfill({ json: { ok: true } });
+    },
+  );
+  let analyzedAt = "2026-06-09T04:00:00Z";
+  await page.route(
+    /\/api\/activity\/recurring-expenses(\/analyze)?$/,
+    (route) => {
+      if (
+        route.request().method() === "POST" &&
+        route.request().url().endsWith("/analyze")
+      )
+        analyzedAt = "2026-06-10T04:00:00Z";
+      const active = preferences[key]?.excluded ? [] : [items[0]];
+      const paused = preferences[items[1].key]?.cancelledAt ? [] : [items[1]];
+      const suggestions = [];
+      if (manual) {
+        if (preferences[key]?.manualId === manual.key) {
+          active[0] = Object.assign(
+            { ...items[0] },
+            {
+              mergedKey: manual.key,
+              originalName: items[0].name,
+              name: manual.name,
+              kind: manual.kind,
+            },
+          );
+        } else {
+          active.push(manual);
+          if (preferences[key]?.distinctId !== manual.key)
+            suggestions.push({ manualKey: manual.key, autoKey: key });
+        }
+      }
+      const monthly = active.reduce(
+        (sum, row) => sum + row.amount / row.interval,
+        0,
+      );
+      return route.fulfill({
+        json: {
+          analyzedAt,
+          today: "2026-06-10",
+          preferences,
+          suggestions,
+          active,
+          paused,
+          excluded: items.filter(
+            (item) =>
+              !active.some((row) => row.key === item.key) &&
+              !paused.includes(item),
+          ),
+          monthly,
+          totals: { 訂閱服務: monthly, 固定轉帳: 0, 生活帳單: 0 },
+          count: 0,
+          remaining: 0,
+          missing: [],
+        },
+      });
+    },
+  );
+  await page.route("**/api/activity/recurring-preferences", (route) => {
+    const update = route.request().postDataJSON();
+    if (!update.onlyIfMissing || !preferences[update.key])
+      preferences[update.key] = {
+        ...preferences[update.key],
+        ...update.changes,
+      };
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.addInitScript(
+    ({ key }) =>
+      localStorage.setItem(
+        "activity.recurring.v1",
+        JSON.stringify({ [key]: { name: "舊版名稱" } }),
+      ),
+    { key },
+  );
+  await page.goto("/#/activity");
+  const openRecurring = page.getByRole("button", {
+    name: "定期支出",
+    exact: true,
+  });
+  await page.getByRole("button", { name: "上個月" }).click();
+  await page.getByRole("tab", { name: "分析" }).click();
+  await openRecurring.click();
+  await page.getByRole("button", { name: "返回活動" }).click();
+  await expect(page.getByRole("tab", { name: "分析" })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
+  await expect(
+    page.getByRole("button", { name: /選擇活動月份/ }),
+  ).toContainText("2026 年 5 月");
+  await openRecurring.click();
+  const panel = page.getByRole("region", { name: "定期支出" });
+  await expect(
+    page.locator('time[datetime="2026-06-09T04:00:00Z"]'),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "重新分析" }).click();
+  await expect(
+    page.locator('time[datetime="2026-06-10T04:00:00Z"]'),
+  ).toBeVisible();
+  await panel.getByRole("button", { name: /查看/ }).click();
+  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
+  await panel.getByLabel("定期支出名稱").fill("暫時修改");
+  await panel.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
+  await panel.getByText("確認已取消").click();
+  await panel.getByRole("button", { name: /舊版名稱/ }).click();
+  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await expect(panel.getByText("自動偵測", { exact: true })).toBeVisible();
+  const header = page.locator("header");
+  await expect(panel.getByLabel("定期支出名稱")).toBeVisible();
+  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await header.getByRole("button", { name: "返回定期支出" }).click();
+  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toHaveCount(0);
+  await expect(header.getByRole("button", { name: "返回活動" })).toBeVisible();
+  await panel.getByRole("button", { name: /舊版名稱/ }).click();
+  await expect(
+    page.getByLabel(/每期金額|週期|下次扣款日|扣款帳戶/),
+  ).toHaveCount(0);
+  await page.getByLabel("定期支出名稱").fill("測試串流");
+  await page.getByText("儲存變更", { exact: true }).click();
+  await expect(panel.getByRole("heading", { name: "測試串流" })).toBeVisible();
+  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試串流");
+  await expect(panel.getByText("儲存變更")).toHaveCount(0);
+  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await page.reload();
+  await expect(panel.getByRole("button", { name: /測試串流/ })).toBeVisible();
+  expect(
+    await page.evaluate(() => localStorage.getItem("activity.recurring.v1")),
+  ).toBeNull();
+  await panel.getByText(/已取消或排除/).click();
+  await panel.getByText("復原").click();
+  await expect(panel.getByText(/扣款待確認/)).toBeVisible();
+  await panel.getByRole("button", { name: /測試串流/ }).click();
+  await panel.getByText("排除這項支出").click();
+  await expect(panel.getByText("全年預估 NT$0")).toBeVisible();
+  await panel.getByText(/已取消或排除/).click();
+  await panel.getByText("復原").click();
+  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await page.getByRole("button", { name: "＋ 新增" }).click();
+  await page.getByLabel("定期支出名稱").fill("虛構年費");
+  await expect(page.getByLabel("幣別")).toHaveCount(0);
+  await page.getByLabel("每期金額（NT$）").fill("12000");
+  await page.getByLabel("週期").selectOption({ label: "每年" });
+  await page.getByLabel("下次扣款日").fill("2027-03-15");
+  await page.getByRole("button", { name: "新增支出", exact: true }).click();
+  await expect(panel.getByText("全年預估 NT$14,640")).toBeVisible();
+  await panel.getByText("合併為一筆").click();
+  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await panel.getByRole("button", { name: /虛構年費.*已合併/ }).click();
+  await expect(panel.getByText("自動偵測 · 已合併")).toBeVisible();
+  await expect(panel.getByText(/每月.*220.*2026-07-04/)).toBeVisible();
+  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await panel.getByText("解除合併").click();
+  await expect(panel.getByText("全年預估 NT$14,640")).toBeVisible();
+  await expect(panel.getByText("合併為一筆")).toBeVisible();
+  await panel.getByText("是不同支出").click();
+  const notice = page
+    .getByRole("status")
+    .filter({ hasText: "已標記為不同支出" });
+  await notice.getByRole("button", { name: "復原" }).click();
+  await expect(panel.getByText("合併為一筆")).toBeVisible();
+  await expect(notice).toBeHidden();
+  await panel.getByText("是不同支出").click();
+  await expect(notice).toBeVisible();
+  await page.clock.fastForward(5100);
+  await expect(notice).toBeHidden();
+  await expect(panel.getByText("可能重複的定期支出")).toHaveCount(0);
+  await panel.getByRole("button", { name: /虛構年費/ }).click();
+  await expect(panel.getByText(/每年.*12,000.*2027-03-15/)).toBeVisible();
+  await expect(panel.getByText("手動新增", { exact: true })).toBeVisible();
+  const amount = panel.getByLabel("每期金額（NT$）");
+  const save = panel.getByRole("button", { name: "儲存變更" });
+  await expect(amount).toHaveValue("12000");
+  await expect(save).toBeHidden();
+  await panel.getByLabel("週期").selectOption({ label: "每月" });
+  await panel.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(panel.getByLabel("週期")).toHaveValue("12");
+  await amount.fill("9600");
+  await save.click();
+  await expect(panel.getByText("全年預估 NT$12,240")).toBeVisible();
+  await expect(amount).toHaveValue("9600");
+  await expect(save).toBeHidden();
+  await panel.getByRole("button", { name: "刪除支出" }).click();
+  await panel.getByRole("button", { name: "確認刪除" }).click();
+  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/#/overview");
+  const summary = page.getByRole("button", { name: /定期支出.*每月平均/ });
+  await expect(summary).toContainText("07/04測試影音");
+  await expect(page.getByText("尚無淨資產歷史資料。")).toBeVisible();
+  await expect(page.getByText("讀取最近同步結果中")).toBeHidden();
+  await summary.scrollIntoViewIfNeeded();
+  const scroll = await page.evaluate(() => window.scrollY);
+  expect(scroll).toBeGreaterThan(0);
+  await summary.click();
+  await expect(page.getByRole("button", { name: "返回總覽" })).toBeVisible();
+  await expect(panel).toBeVisible();
+  await page.goBack();
+  await expect(summary).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
 });

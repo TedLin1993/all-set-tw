@@ -4,6 +4,7 @@
     ChevronDown,
     ChevronRight,
     CreditCard,
+    Repeat2,
     RefreshCw,
   } from "@lucide/svelte";
   import { createQuery } from "@tanstack/svelte-query";
@@ -38,6 +39,7 @@
     invoiceMatchingRulesQuery,
     invoicesRangeQuery,
   } from "@/data/invoices/queries";
+  import { recurringExpensesQuery } from "@/data/activity/queries";
   import { calculateMonthlyActivityTotals } from "@/data/activity/monthly-totals";
   import { missingLinkedTransactionIds } from "@/data/activity/matching";
   import type { View } from "@/app/types";
@@ -104,18 +106,27 @@
   let {
     api,
     navigate,
+    openRecurring,
     openActivity,
     openAsset,
   }: {
     api: ApiClient;
     navigate: (view: View, connectorId?: ConnectorId) => void;
     openAsset: (section: AssetSection) => void;
+    openRecurring: () => void;
     openActivity: (
       entry: "income" | "expense" | "analysis",
       month: string,
       category?: string,
     ) => void;
   } = $props();
+  const recurring = createQuery(() => recurringExpensesQuery(() => api));
+  const recurringSummary = $derived(recurring.data);
+  const upcoming = $derived(
+    recurringSummary?.active.find(
+      (item) => item.next >= recurringSummary.today,
+    ),
+  );
 
   const sync = createAssetSync(() => api);
   const { jobs, latestSyncReport } = sync;
@@ -843,6 +854,66 @@
         {/if}
       </section>
     </div>
+    <button
+      type="button"
+      onclick={openRecurring}
+      class="group grid min-w-0 grid-cols-2 gap-x-4 gap-y-3 rounded-2xl border border-ink/10 bg-card p-4 text-left transition hover:border-steel/50 md:grid-cols-[auto_auto_auto_minmax(0,1fr)_auto] md:items-center md:gap-x-8 md:px-6"
+    >
+      <span
+        class="col-span-2 flex items-center gap-2 font-semibold md:col-span-1"
+        ><Repeat2 class="size-5 text-steel" />定期支出<ChevronRight
+          class="ml-auto size-4 text-subtle md:hidden"
+        /></span
+      >
+      {#if recurringSummary?.active.length}
+        <span class="grid gap-1 text-caption text-subtle"
+          >每月平均<strong
+            class="break-all text-base font-semibold tabular-nums text-ink"
+            >{formatCurrency(recurringSummary.monthly)}</strong
+          ></span
+        >
+        <span class="grid gap-1 text-caption text-subtle"
+          >本月待扣<strong
+            class="break-all text-base font-semibold tabular-nums text-ink"
+            >{formatCurrency(recurringSummary.remaining)}</strong
+          ></span
+        >
+        <span
+          class="col-span-2 flex min-w-0 items-center gap-2 border-t border-ink/10 pt-3 text-sm md:col-span-1 md:grid md:gap-1 md:border-l md:border-t-0 md:pl-6 md:pt-0"
+        >
+          <span class="shrink-0 text-caption text-subtle">下次扣款</span>
+          {#if upcoming}
+            <span class="truncate"
+              ><time
+                class="mr-2 font-medium tabular-nums text-steel"
+                datetime={upcoming.next}
+                >{(upcoming.next.slice(0, 4) ===
+                recurringSummary.today.slice(0, 4)
+                  ? upcoming.next.slice(5)
+                  : upcoming.next
+                ).replaceAll("-", "/")}</time
+              >{recurringSummary.preferences[upcoming.key]?.name ||
+                upcoming.name}</span
+            >
+          {:else}尚無預計扣款{/if}
+        </span>
+      {:else}
+        <span class="col-span-2 text-sm text-subtle md:col-span-3"
+          >{recurring.isPending
+            ? "載入中…"
+            : recurring.isError
+              ? "暫時無法取得摘要，點此查看"
+              : "尚無追蹤項目，點此新增或查看"}</span
+        >
+      {/if}
+      <ChevronRight
+        class="hidden size-5 text-subtle transition group-hover:translate-x-0.5 md:block"
+      />
+      {#if recurringSummary?.missing.length}<span
+          class="col-span-full text-caption text-subtle"
+          >合計未包含缺少匯率的項目</span
+        >{/if}
+    </button>
     <LatestSyncReportCard
       {api}
       report={latestSyncReport.data}

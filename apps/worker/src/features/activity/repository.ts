@@ -2,6 +2,9 @@ import {
   createDrizzle,
   isNotSupersededInvestmentTransaction,
   bankAccounts,
+  manualRecurringExpenses,
+  recurringExpensePreferences,
+  recurringExpenseSnapshot,
   bankTransactions,
   invoiceMatchingRules,
   invoiceTransactionPreferences,
@@ -26,6 +29,9 @@ import {
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   normalizeFinancialDate,
   type InvoiceMatchingRule,
+  type RecurringPreferenceUpdate,
+  type ManualRecurringInput,
+  type RecurringExpense,
 } from "@taiwan-fin-hub/shared";
 import {
   bankTransactionDay,
@@ -258,4 +264,113 @@ export function deleteInvoiceMatchingRule(db: D1Database, id: string) {
     .delete(invoiceMatchingRules)
     .where(eq(invoiceMatchingRules.id, id))
     .run();
+}
+
+export function listManualRecurring(db: D1Database) {
+  return createDrizzle(db).select().from(manualRecurringExpenses);
+}
+export async function saveManualRecurring(
+  db: D1Database,
+  input: ManualRecurringInput,
+  id?: string,
+) {
+  const client = createDrizzle(db);
+  if (!id) {
+    const key = crypto.randomUUID();
+    await client.insert(manualRecurringExpenses).values({ id: key, ...input });
+    return key;
+  }
+  const result = await client
+    .update(manualRecurringExpenses)
+    .set(input)
+    .where(eq(manualRecurringExpenses.id, id))
+    .run();
+  return result.meta.changes ? id : null;
+}
+export function deleteManualRecurring(db: D1Database, id: string) {
+  return createDrizzle(db)
+    .delete(manualRecurringExpenses)
+    .where(eq(manualRecurringExpenses.id, id))
+    .run();
+}
+export async function listRecurringPreferences(db: D1Database) {
+  const { key, name, excluded, cancelledAt, kind, manualId, distinctId } =
+    recurringExpensePreferences;
+  const rows = await createDrizzle(db)
+    .select({
+      key,
+      name,
+      excluded,
+      cancelledAt,
+      kind,
+      manualId,
+      distinctId,
+    })
+    .from(recurringExpensePreferences);
+  return Object.fromEntries(
+    rows.map(({ key, ...preference }) => [key, preference]),
+  );
+}
+
+export async function saveRecurringPreference(
+  db: D1Database,
+  accountId: string,
+  { key, changes, onlyIfMissing }: RecurringPreferenceUpdate,
+) {
+  const client = createDrizzle(db);
+  if (onlyIfMissing) {
+    const account = await client
+      .select({ id: bankAccounts.id })
+      .from(bankAccounts)
+      .where(eq(bankAccounts.id, accountId))
+      .get();
+    if (!account) return;
+  }
+  const insert = client
+    .insert(recurringExpensePreferences)
+    .values({ key, accountId, ...changes });
+  // 匯入舊版設定時只補空缺。正常修改只更新本次指定欄位，保留另一台裝置的其他設定。
+  if (onlyIfMissing) await insert.onConflictDoNothing();
+  else
+    await insert.onConflictDoUpdate({
+      target: recurringExpensePreferences.key,
+      set: changes,
+    });
+}
+
+export function readRecurringSnapshot(db: D1Database) {
+  return createDrizzle(db).select().from(recurringExpenseSnapshot).get();
+}
+
+// 分析期間只更新 token，讓其他裝置仍能讀取上一次的完整結果。
+export async function beginRecurringSnapshot(db: D1Database, refresh: boolean) {
+  const token = crypto.randomUUID();
+  const insert = createDrizzle(db)
+    .insert(recurringExpenseSnapshot)
+    .values({ id: 1, token });
+  if (refresh)
+    return insert
+      .onConflictDoUpdate({
+        target: recurringExpenseSnapshot.id,
+        set: { token },
+      })
+      .returning()
+      .get();
+  await insert.onConflictDoNothing();
+  return readRecurringSnapshot(db);
+}
+
+export async function finishRecurringSnapshot(
+  db: D1Database,
+  token: string,
+  items: RecurringExpense[],
+  analyzedAt: string,
+) {
+  const snapshot = recurringExpenseSnapshot;
+  const result = await createDrizzle(db)
+    .update(snapshot)
+    .set({ items, analyzedAt, token: crypto.randomUUID() })
+    .where(eq(snapshot.token, token))
+    .run();
+  return result.meta.changes > 0;
 }

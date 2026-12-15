@@ -1,4 +1,7 @@
 import type {
+  ManualRecurringInput,
+  RecurringExpensesResponse,
+  RecurringPreferenceUpdate,
   ActivityBoundsResponse,
   ActivityItem,
   CashFlowInclusion,
@@ -66,4 +69,41 @@ export function activitySearchQuery(
     },
     getNextPageParam: (lastPage) => lastPage.nextCursor ?? undefined,
   });
+}
+
+const recurringPath = "/api/activity/recurring-preferences";
+export const recurringExpensesQuery = (getApi: () => ApiClient) =>
+  queryOptions({
+    queryKey: ["bank", "recurring-expenses"] as const,
+    queryFn: () =>
+      getApi().get<RecurringExpensesResponse>(
+        "/api/activity/recurring-expenses",
+      ),
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+  });
+export function updateRecurringPreference(
+  api: ApiClient,
+  update: RecurringPreferenceUpdate,
+) {
+  return api.patch<{ ok: true }>(recurringPath, update);
+}
+
+export function analyzeRecurringExpenses(api: ApiClient) {
+  return api.post<RecurringExpensesResponse>(
+    "/api/activity/recurring-expenses/analyze",
+  );
+}
+
+const manualPath = "/api/activity/recurring-expenses/manual";
+export function writeManualRecurring(
+  api: ApiClient,
+  change:
+    { id?: string; input: ManualRecurringInput } | { id: string; input: null },
+) {
+  if (!change.input)
+    return api.delete<{ ok: true }>(manualPath + "/" + change.id);
+  return change.id
+    ? api.put<{ id: string }>(manualPath + "/" + change.id, change.input)
+    : api.post<{ id: string }>(manualPath, change.input);
 }

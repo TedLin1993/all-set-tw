@@ -1,7 +1,12 @@
+import { getRecurringExpenses } from "./recurring-service";
 import type { Hono } from "hono";
 import {
+  RECURRING_INTERVALS,
+  RECURRING_KINDS,
   CASH_FLOW_INCLUSIONS,
   type ActivityBoundsResponse,
+  type RecurringPreferences,
+  type RecurringPreferenceUpdate,
   type InvoiceMatchingRule,
   type InvoiceTransactionPreference,
 } from "@taiwan-fin-hub/shared";
@@ -20,6 +25,10 @@ import {
   deleteInvoiceMatchingRule,
   findEarliestActivityMonth,
   listInvoiceMatchingRules,
+  listRecurringPreferences,
+  saveRecurringPreference,
+  saveManualRecurring,
+  deleteManualRecurring,
   listInvoiceTransactionPreferences,
 } from "./repository";
 import {
@@ -45,11 +54,121 @@ const mappingSchema = z.object({
   summaryPrefix: z.string().trim().min(1).max(200).optional(),
 });
 
+// 與前端偵測鍵一致，只有同商家多方案才會在 JSON 陣列後附上金額。
+const recurringKey = z
+  .string()
+  .max(2048)
+  .transform((key, ctx) => {
+    const base = key.slice(0, key.lastIndexOf("]") + 1);
+    const suffix = key.slice(base.length);
+    let fields: unknown;
+    try {
+      fields = JSON.parse(base);
+    } catch {
+      fields = null;
+    }
+    const tuple = z
+      .tuple([z.string().min(1), z.string().min(1), z.string().min(1)])
+      .safeParse(fields);
+    if (
+      !tuple.success ||
+      JSON.stringify(tuple.data) !== base ||
+      (suffix && !/^:\d+(?:\.\d+)?$/.test(suffix))
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Invalid recurring expense key",
+      });
+      return z.NEVER;
+    }
+    return { key, accountId: tuple.data[0] };
+  });
+const recurringFields = {
+  name: z.string().trim().min(1).max(80),
+  amount: z.number().positive().max(Number.MAX_SAFE_INTEGER),
+  kind: z.enum(RECURRING_KINDS),
+  interval: z.literal(RECURRING_INTERVALS),
+  next: z.iso.date(),
+};
+const manualBody = zValidator(
+  "json",
+  z.strictObject({
+    ...recurringFields,
+    accountId: z.string().min(1).nullable(),
+  }),
+  validationHook("INVALID_REQUEST", "Invalid recurring expense."),
+);
+const recurringUpdate = z.strictObject({
+  key: recurringKey,
+  changes: z
+    .strictObject({
+      name: recurringFields.name.nullish(),
+      kind: recurringFields.kind.nullish(),
+      manualId: z.uuid().nullish(),
+      distinctId: z.uuid().nullish(),
+      excluded: z.boolean().optional(),
+      cancelledAt: z.iso.date().nullable().optional(),
+    })
+    .refine((value) => Object.keys(value).length > 0),
+  onlyIfMissing: z.boolean().optional(),
+});
 export const activityRoutes = honoFactory.createApp();
 registerActivityRoutes(activityRoutes);
 activityRoutes.onError((error) => mappingError(error));
 
 function registerActivityRoutes(api: Hono<AppBindings>) {
+  api.post("/activity/recurring-expenses/manual", manualBody, async (c) =>
+    c.json({ id: await saveManualRecurring(c.env.DB, c.req.valid("json")) }),
+  );
+  api.put("/activity/recurring-expenses/manual/:id", manualBody, async (c) => {
+    const id = await saveManualRecurring(
+      c.env.DB,
+      c.req.valid("json"),
+      c.req.param("id"),
+    );
+    return id
+      ? c.json({ id })
+      : jsonError("INVALID_REQUEST", "Unknown recurring expense.", 400);
+  });
+  api.delete("/activity/recurring-expenses/manual/:id", async (c) => {
+    await deleteManualRecurring(c.env.DB, c.req.param("id"));
+    return c.json({ ok: true });
+  });
+  api.get("/activity/recurring-expenses", async (c) =>
+    c.json(await getRecurringExpenses(c.env.DB)),
+  );
+  api.post("/activity/recurring-expenses/analyze", async (c) =>
+    c.json(await getRecurringExpenses(c.env.DB, true)),
+  );
+  api.get("/activity/recurring-preferences", async (c) =>
+    c.json(
+      (await listRecurringPreferences(c.env.DB)) satisfies RecurringPreferences,
+    ),
+  );
+  api.patch(
+    "/activity/recurring-preferences",
+    zValidator(
+      "json",
+      recurringUpdate,
+      validationHook(
+        "INVALID_REQUEST",
+        "Invalid recurring expense preference.",
+      ),
+    ),
+    async (c) => {
+      const {
+        key: { key, accountId },
+        changes,
+        onlyIfMissing,
+      } = c.req.valid("json");
+      await saveRecurringPreference(c.env.DB, accountId, {
+        key,
+        changes,
+        onlyIfMissing,
+      } satisfies RecurringPreferenceUpdate);
+      return c.json({ ok: true });
+    },
+  );
   api.get("/activity/bounds", async (c) =>
     c.json({
       earliestMonth: await findEarliestActivityMonth(c.env.DB),
