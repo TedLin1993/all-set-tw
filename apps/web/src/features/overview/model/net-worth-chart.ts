@@ -127,13 +127,24 @@ function cutoffDate(timeframe: NetWorthTimeframe, now: Date) {
   return `${year}-${month}-${day}`;
 }
 
-function latestValue(rows: NetWorthHistoryRow[], date: string) {
-  let value: number | undefined;
-  for (const row of rows) {
-    if (row.date > date) break;
-    value = row.netWorth;
-  }
-  return value;
+export function filterNetWorthTimeframe(
+  points: NetWorthChartPoint[],
+  timeframe: NetWorthTimeframe,
+  now = new Date(),
+) {
+  const cutoff = cutoffDate(timeframe, now);
+  return cutoff === null
+    ? points
+    : points.filter((point) => point.date >= cutoff);
+}
+
+// 資料與查詢日期皆為升冪，每個來源只往前讀，同日沿用最後一筆。
+function createValueReader(rows: NetWorthHistoryRow[]) {
+  let index = 0;
+  return (date: string) => {
+    while (index < rows.length && rows[index].date <= date) index++;
+    return rows[index - 1]?.netWorth;
+  };
 }
 
 /** 後端 `STOCK_COST_UNVALUED_ASSET_TYPE`：投入成本中，美股市值還沒進入走勢的部分。 */
@@ -225,15 +236,13 @@ function buildAssetSeries(
     identities.set(identity, values);
   }
 
-  for (const values of identities.values()) {
-    values.sort((a, b) => a.date.localeCompare(b.date));
-  }
+  const readers = Array.from(identities.values(), createValueReader);
 
   return new Map(
     dates.map((date) => [
       date,
-      [...identities.values()].reduce<number | undefined>((sum, values) => {
-        const value = latestValue(values, date);
+      readers.reduce<number | undefined>((sum, read) => {
+        const value = read(date);
         return value === undefined ? sum : (sum ?? 0) + value;
       }, undefined),
     ]),
@@ -251,11 +260,8 @@ export function getAvailableNetWorthAssets(rows: NetWorthHistoryRow[]) {
 export function buildNetWorthChartData(
   rows: NetWorthHistoryRow[],
   includedAssets: NetWorthAssetType[],
-  timeframe: NetWorthTimeframe,
-  now = new Date(),
 ): NetWorthChartPoint[] {
   const sortedRows = rows.slice().sort((a, b) => a.date.localeCompare(b.date));
-  const cutoff = cutoffDate(timeframe, now);
   const included = new Set(includedAssets);
   const dates = [
     ...new Set(
@@ -265,10 +271,9 @@ export function buildNetWorthChartData(
             ({ key }) => included.has(key) && matchesAssetType(row, key),
           ),
         )
-        .map((row) => row.date)
-        .filter((date) => cutoff === null || date >= cutoff),
+        .map((row) => row.date),
     ),
-  ].sort();
+  ];
 
   const valuesByType = Object.fromEntries(
     NET_WORTH_ASSET_SERIES.map(({ key }) => [
@@ -284,6 +289,8 @@ export function buildNetWorthChartData(
     (row) => row.assetType === STOCK_COST_UNVALUED_ASSET_TYPE,
   );
 
+  const readCost = createValueReader(costRows);
+  const readUnvalued = createValueReader(unvaluedRows);
   return dates.map((date) => {
     const point: NetWorthChartPoint = {
       date,
@@ -292,8 +299,8 @@ export function buildNetWorthChartData(
       crypto: valuesByType.crypto.get(date),
       deposit: valuesByType.deposit.get(date),
       manual: valuesByType.manual.get(date),
-      stockCost: latestValue(costRows, date),
-      stockCostUnvalued: latestValue(unvaluedRows, date),
+      stockCost: readCost(date),
+      stockCostUnvalued: readUnvalued(date),
       selectedTotal: 0,
     };
     point.selectedTotal = includedAssets.reduce(
