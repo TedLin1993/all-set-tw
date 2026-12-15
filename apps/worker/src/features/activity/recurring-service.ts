@@ -30,7 +30,7 @@ async function recurringSnapshot(
     from: shiftMonth(month, -11) + "-01",
     to: shiftMonth(month, 1) + "-01",
   });
-  const items = detectRecurring(data, today);
+  const items = detectRecurring(data, today, snapshot.items ?? []);
   const analyzedAt = new Date().toISOString();
   if (await finishRecurringSnapshot(db, snapshot.token, items, analyzedAt))
     return { items, analyzedAt };
