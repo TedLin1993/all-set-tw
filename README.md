@@ -8,7 +8,9 @@
 
 [![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
-**可免費自架：** 所有功能都能在 [Cloudflare Workers Free Plan](https://developers.cloudflare.com/workers/platform/pricing/) 內使用，一鍵部署，不需要自行準備伺服器或升級付費方案；每日用量依免費額度而定，詳見[免費部署](#免費部署)。
+使用 [Cloudflare 免費方案](https://developers.cloudflare.com/workers/platform/pricing/) 即可使用全部功能，無需自行準備伺服器。每日用量受免費額度限制。
+
+[支援資料來源](#支援資料來源) · [免費部署](#免費部署) · [安全機制](#安全機制) · [AI 助理](docs/006-mcp.md)
 
 ## 目前介面
 
@@ -44,16 +46,13 @@
 ## 主要功能
 
 - **財務總覽**：一頁查看淨資產、歷史趨勢與本月收支。
-- **帳戶與投資整合**：依機構集中查看存款、信用卡、貸款，以及股票、ETF、基金與加密貨幣持倉。
-- **收支分析**：銀行、刷卡、投資與發票紀錄整理成同一條時間軸，可搜尋與篩選；在「搜尋所有活動」輸入發票品名，會逐項顯示品名、數量與發票小計，並在下方列出活動總額。銀行與信用卡交易可加上備註，例如記下轉帳或扣款的用途。
-- **發票與交易配對**：電子發票與刷卡、轉帳交易合併顯示，不會重複計入支出。
-- **自動分類**：可用 AI 將消費自動歸入餐飲、交通、購物、醫療等類別，也能自訂分類規則或手動修正。
-- **其他資產**：手動記錄不動產、保險、交通工具等估值，一併計入淨資產。
-- **現金收支**：銀行與發票抓不到的現金花費，可以直接告訴 AI 助理代為記錄，現金餘額計入淨資產；提款與現金支出不會重複計算。
-- **排程同步**：定時自動同步，並查看每次新增的紀錄與資產變化。
-- **繳款提醒**：總覽與推播提醒 3 天內要繳的信用卡與貸款；可設定扣款帳戶，餘額足夠時不提醒，不足時優先提醒。
-- **手機與推播**：可加入手機主畫面，推播同步結果、信用卡與貸款繳款提醒，以及當天到期的定存。
-- **AI 助理連線**：透過 MCP 讓 Codex、ChatGPT 等 AI 助理查詢淨資產、收支、持倉與繳款提醒，也能編輯分類與設定、觸發同步、記錄現金收支；網頁版「設定 → AI 助理」提供這個部署的連線網址與可複製的指令，完整設定見 [AI 助理連線（MCP）](docs/006-mcp.md)。
+- **資產整合**：集中查看存款、信用卡、貸款、投資與加密貨幣，也能手動記錄不動產、保險等資產。
+- **收支分析**：統整交易與發票紀錄，可查看分類統計與搜尋發票品項。
+- **發票配對**：自動配對電子發票與刷卡、轉帳交易，避免重複計算支出。
+- **自動分類**：透過 AI 或自訂規則將消費分類，也能手動調整。
+- **排程同步**：定時更新資料，查看每次新增的紀錄與資產變化。
+- **手機與推播**：可加入手機主畫面，接收同步結果、繳款與定存到期提醒。
+- **AI 助理**：透過 [MCP](docs/006-mcp.md) 讓 ChatGPT、Codex 等助理查詢財務資料、記錄現金收支、管理分類與觸發同步。
 
 ## 支援資料來源
 
@@ -96,7 +95,6 @@
 ## 免費部署
 
 本專案使用的 Workers、D1、Queues、Workers AI 與 Browser Run 均提供免費額度。各項免費額度並非無限；超過服務限制時，相關功能可能暫停至額度重置。
-啟用 AI 自動分類時，每天最多分類 2,000 筆活動（約佔 Workers AI 每日免費額度一半，其餘保留給驗證碼辨識），超過時隔天自動繼續。
 
 ### 部署前準備：註冊帳號
 
@@ -113,13 +111,13 @@
 
 首次使用時，依畫面透過 **Git account → New Github Connection → Install & Authorize** 授權 Cloudflare 存取 GitHub。
 
-確認 **Deploy command** 為 `npm run deploy`，關閉 **Enable Preview builds**，再開啟 **Protect with Cloudflare Access**，設定：
+開啟 **Protect with Cloudflare Access**，設定：
 
 - **Scope：All traffic**，保護正式與預覽部署
 - **Authentication policy：Cloudflare account**，限定你的 Cloudflare 帳戶成員登入
 - **Session duration**：可保留預設 **24 hours**；想延長可選 **7 days**
 
-<img src="images/deploy-access-on-create.png" alt="部署指令為 npm run deploy，Preview builds 已關閉，Access 套用至 All traffic 並選擇 Cloudflare account" width="700">
+<img src="images/deploy-access-on-create.png" alt="Access 套用至 All traffic 並選擇 Cloudflare account" width="700">
 
 確認後點擊 **Deploy**，頁面會自動跳轉至 **Builds**。登入驗證設定會自動取得，後續更新也會沿用。
 
@@ -133,33 +131,28 @@
 
 部署後可[延長登入期限](docs/005-deployment.md#延長登入期限)。登入遇到問題或需要更新版本時，請參考[進階部署與更新](docs/005-deployment.md)。
 
-## 本機開發
+## 開發指南
 
-請依[本機開發指南](docs/005-deployment.md#本機開發)建立私人設定、指定開發用 D1 並啟動服務。提交變更前請見[專案驗證指令](AGENTS.md#提交與-pr-前必跑檢查)。
+- **前端**：Svelte 5、TypeScript、Tailwind CSS 4、shadcn-svelte
+- **後端**：Cloudflare Workers、Hono、D1、Access、Browser Run、Workers AI、Cron Triggers、Queues
 
-## 技術架構
-
-前端使用 Svelte 5、TypeScript、Tailwind CSS 4 與 shadcn-svelte。
-
-後端執行於 Cloudflare Workers，以 Hono 提供 API，並整合 D1、Access、Browser Run、Workers AI、Cron Triggers 與 Queues。
-
-程式結構與開發約定請參考[後端架構](docs/002-backend-architecture.md)、[前端架構](docs/003-frontend-architecture.md)與[連接器開發](docs/004-connector-development.md)。
+[本機開發](docs/005-deployment.md#本機開發) · [前端架構](docs/003-frontend-architecture.md) · [後端架構](docs/002-backend-architecture.md) · [連接器開發](docs/004-connector-development.md) · [提交前檢查](AGENTS.md#提交與-pr-前必跑檢查)
 
 ## 安全機制
 
-- Cloudflare Access 是一般模式的登入閘道；Worker 會驗證 JWT 的簽章、issuer、audience 與有效期限。
-- AI 助理透過 MCP 連線時同樣經 Cloudflare Access 登入（Managed OAuth），具有與網頁版相同的存取範圍，可編輯資料與觸發同步；查詢結果會送到該 AI 服務。
-- 連接器帳密以自動產生或自行提供的金鑰進行 AES-GCM 加密，D1 只儲存密文。
-- 不再使用的資料來源可在資料來源面板「解除連結」，刪除已儲存的帳密與登入狀態並停止同步；也可選擇一併刪除該來源同步的帳戶、交易、帳單、發票與投資資料，刪除前會列出筆數，無法復原。
-- 目前不支援金鑰輪替；若刪除或更換 Cloudflare 中的金鑰，必須重新設定所有連接器。
+- **登入保護**：網站透過 Cloudflare Access 限制存取，只有獲授權的使用者能登入。
+- **帳密加密**：連接器帳密以 AES-GCM 加密後儲存，資料庫不保存明文帳密。
+- **資料移除**：「解除連結」會刪除帳密與登入狀態並停止同步。也可一併刪除該來源已同步的資料，刪除後無法復原。
+- **AI 助理**：連線後具有與網頁版相同的存取權限，查詢結果會傳送至該 AI 服務。
+- **金鑰管理**：目前不支援金鑰輪替，刪除或更換加密金鑰後需重新設定所有連接器。
 
 ## 支持這個專案
 
-本專案完全免費開源，不設付費版，也不販售任何商品或服務。
+「不用記帳」完全免費開源。
 
-如果這個工具幫你省下時間，歡迎按 Star、回報問題或提交 PR，也可以透過[專案贊助頁](https://tedlin1993.github.io/all-set-tw/sponsor/)隨喜贊助（NT$50 起）。
+如果這個專案幫你省下了記帳的時間，歡迎給個 Star、回報問題或提交 PR，也可以請我喝杯咖啡，支持我持續開發與維護。
 
-贊助純屬無條件支持，無對價關係，不含功能解鎖、商品寄送或技術支援。
+[![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
 聯絡信箱：`contact@tedlinweb.uk`
 
