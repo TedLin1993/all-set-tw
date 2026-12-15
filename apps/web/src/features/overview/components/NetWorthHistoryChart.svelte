@@ -25,6 +25,7 @@
   } from "@/shared/format/financial";
   import {
     buildNetWorthChartData,
+    filterNetWorthTimeframe,
     getNetWorthComparison,
     getAvailableNetWorthAssets,
     getStockUnrealizedPnl,
@@ -65,11 +66,9 @@
   const assetOptions = $derived(
     NET_WORTH_ASSET_SERIES.filter(({ key }) => availableAssets.has(key)),
   );
+  const comparisonData = $derived(buildNetWorthChartData(data, includedAssets));
   const chartData = $derived(
-    buildNetWorthChartData(data, includedAssets, timeframe),
-  );
-  const comparisonData = $derived(
-    buildNetWorthChartData(data, includedAssets, "ALL"),
+    filterNetWorthTimeframe(comparisonData, timeframe),
   );
   const firstValue = $derived(chartData[0]?.selectedTotal ?? 0);
   const latestValue = $derived(chartData.at(-1)?.selectedTotal ?? 0);

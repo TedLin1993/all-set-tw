@@ -130,14 +130,6 @@ export function buildStockCostHistory(inputs: StockCostInputs) {
     }
   }
 
-  const latest = (series: Array<[string, number]>, date: string) => {
-    let value: number | undefined;
-    for (const [day, amount] of series) {
-      if (day > date) break;
-      value = amount;
-    }
-    return value;
-  };
   const foreignSeries = [...foreign].sort(([a], [b]) => a.localeCompare(b));
   const foreignValueStart = foreignSeries[0]?.[0];
   const foreignBackfill = backfillForeignCost(
@@ -145,15 +137,18 @@ export function buildStockCostHistory(inputs: StockCostInputs) {
     inputs.foreignTrades,
     inputs.ratesToTwd,
   );
-  // 回補的日期都早於第一個海外點，接在前面仍依日期排序。
-  const foreignCosts = [...foreignBackfill, ...foreignSeries];
+  const taiwanByDate = new Map(taiwan);
+  const foreignByDate = new Map([...foreignBackfill, ...foreignSeries]);
   const dates = [
-    ...new Set([...taiwan, ...foreignCosts].map(([date]) => date)),
+    ...new Set([...taiwanByDate.keys(), ...foreignByDate.keys()]),
   ].sort();
+  // 依日期合併兩條階梯序列。台股回推中斷時，仍須保留較早的海外成本供後續日期沿用。
+  let taiwanCost = taiwan.length > 0 ? undefined : 0;
+  let foreignCost = 0;
   return dates.flatMap((date) => {
-    const taiwanCost = taiwan.length > 0 ? latest(taiwan, date) : 0;
+    taiwanCost = taiwanByDate.get(date) ?? taiwanCost;
+    foreignCost = foreignByDate.get(date) ?? foreignCost;
     if (taiwanCost === undefined) return [];
-    const foreignCost = latest(foreignCosts, date) ?? 0;
     const cost = {
       date,
       netWorth: Math.round(taiwanCost + foreignCost),

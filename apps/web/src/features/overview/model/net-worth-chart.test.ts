@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   buildNetWorthChartData,
+  filterNetWorthTimeframe,
   getNetWorthComparison,
   getStockUnrealizedPnl,
   restoreIncludedNetWorthAssets,
@@ -29,12 +30,16 @@ describe("淨資產走勢的加密貨幣系列", () => {
         source: "binance",
       },
     ];
-    const points = buildNetWorthChartData(
-      rows,
-      ["crypto", "deposit"],
-      "ALL",
-      new Date("2026-10-23T12:00:00+08:00"),
+    const points = buildNetWorthChartData(rows, ["crypto", "deposit"]);
+    const visible = filterNetWorthTimeframe(
+      points,
+      "1M",
+      new Date(2026, 10, 22),
     );
+    expect(visible.map((point) => point.selectedTotal)).toEqual([1500, 1700]);
+    expect(
+      getNetWorthComparison(points, "day", visible[0])?.previousValue,
+    ).toBe(1300);
     // 10/22：binance 沿用 300 + max 200 = 500；10/23：binance 500 + max 沿用 200 = 700
     expect(
       points.map(({ date, crypto, selectedTotal }) => ({
@@ -76,12 +81,7 @@ describe("淨資產走勢的加密貨幣系列", () => {
         source: "tw-stock",
       },
     ];
-    const points = buildNetWorthChartData(
-      rows,
-      ["stock"],
-      "ALL",
-      new Date("2026-10-23T12:00:00+08:00"),
-    );
+    const points = buildNetWorthChartData(rows, ["stock"]);
     expect(
       points.map(({ date, stock, stockCost }) => ({ date, stock, stockCost })),
     ).toEqual([
@@ -117,12 +117,7 @@ describe("淨資產走勢的加密貨幣系列", () => {
         source: "sinotrade",
       },
     ];
-    const points = buildNetWorthChartData(
-      rows,
-      ["stock"],
-      "ALL",
-      new Date("2026-10-22T12:00:00+08:00"),
-    );
+    const points = buildNetWorthChartData(rows, ["stock"]);
     expect(
       points.map((point) => ({
         date: point.date,
