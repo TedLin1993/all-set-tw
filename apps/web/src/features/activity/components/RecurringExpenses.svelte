@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { Dialog } from "bits-ui";
   import { onMount } from "svelte";
   import {
     createQuery,
@@ -6,6 +7,7 @@
     useQueryClient,
   } from "@tanstack/svelte-query";
   import {
+    X,
     CalendarDays,
     Clock3,
     RefreshCw,
@@ -74,15 +76,18 @@
     }
   }
   let opened = $state("");
-  let review = $state("");
-  const selected = $derived(summary?.active.find((i) => i.key === opened));
+  const selected = $derived(
+    summary?.active.find((i) => i.key === opened) ??
+      summary?.paused.find((i) => i.key === opened),
+  );
+  let trigger: HTMLElement | undefined;
   let creating = $state(false);
   const accounts = createQuery(() => ({
     ...bankAccountsQuery(() => api),
     enabled: creating || !!selected?.manual,
   }));
   let deleting = $state(false);
-  let list = $state<HTMLElement>();
+
   const kinds = [
     { label: "固定轉帳", color: "var(--transfer)", icon: ArrowRightLeft },
     { label: "生活帳單", color: "var(--bill)", icon: ReceiptText },
@@ -148,18 +153,7 @@
       updateRecurringPreference(api, update),
     onSuccess: async (_, update) => {
       await client.invalidateQueries({ queryKey: query.queryKey });
-      if (
-        update.changes.distinctId !== undefined &&
-        update.changes.manualId === undefined
-      )
-        return;
-      if (
-        update.changes.manualId === undefined &&
-        (update.changes.name !== undefined || update.changes.kind !== undefined)
-      )
-        return;
-      if (review === update.key) review = "";
-      if (opened === update.key) opened = "";
+      if (opened === update.key) closeDetail();
     },
   }));
   const analysis = createMutation(() => ({
@@ -168,38 +162,30 @@
       await client.cancelQueries({ queryKey: query.queryKey });
       client.setQueryData(query.queryKey, data);
       opened = "";
-      review = "";
     },
   }));
   const manualMutation = createMutation(() => ({
     mutationFn: async (change: Parameters<typeof writeManualRecurring>[1]) => {
       await writeManualRecurring(api, change);
     },
-    onSuccess: async (_, change) => {
+    onSuccess: async () => {
       await client.invalidateQueries({ queryKey: query.queryKey });
-      creating = false;
-      if (!change.input || !change.id) opened = "";
-      deleting = false;
+      closeDetail();
     },
   }));
   const busy = $derived(
     mutation.isPending || analysis.isPending || manualMutation.isPending,
   );
-  const locked = $derived(busy || creating);
-  function setCreating(value: boolean) {
-    deleting = false;
-    manualMutation.reset();
-    mutation.reset();
-    creating = value;
-  }
+  const showing = $derived(creating || !!selected);
   function closeDetail() {
+    creating = false;
     opened = "";
     deleting = false;
   }
-  export function backAction() {
-    if (creating)
-      return { label: "返回定期支出", run: () => setCreating(false) };
-    if (selected) return { label: "返回定期支出", run: closeDetail };
+  export function dismissDialog() {
+    if (!showing) return false;
+    closeDetail();
+    return true;
   }
   function save(item: RecurringExpense, changes: RecurringPreference) {
     if (!mutation.isPending && !analysis.isPending)
@@ -231,10 +217,13 @@
   function name(item: RecurringExpense) {
     return prefs[item.key]?.name || item.name;
   }
-  function open(item: RecurringExpense) {
-    opened = item.key;
+  function open(button: HTMLElement, item?: RecurringExpense) {
+    trigger = button;
+    manualMutation.reset();
+    mutation.reset();
+    opened = item?.key ?? "";
+    creating = !item;
     deleting = false;
-    list?.scrollIntoView({ block: "start" });
   }
   function cycle(item: RecurringExpense) {
     return item.interval === 12
@@ -250,28 +239,10 @@
   }
 </script>
 
-{#snippet expenseForm(today: string, item?: RecurringExpense)}
-  {@const initial = item ? { ...item, name: name(item) } : undefined}
-  {#key JSON.stringify( [initial?.key, initial?.name, initial?.kind, initial?.amount, initial?.interval, initial?.next, initial?.anchor, initial?.accountId] )}
-    <div class="mt-3 text-ink">
-      <RecurringEditor
-        item={initial}
-        accounts={accounts.data ?? []}
-        {today}
-        busy={busy || (!!item?.manual && deleting)}
-        cancel={() => setCreating(false)}
-        submitPreference={save}
-        submitManual={(input) =>
-          manualMutation.mutate({ input, id: item?.key })}
-      />
-    </div>
-  {/key}
-{/snippet}
-
 {#snippet unlink(key: string)}
   <button
     class="min-h-11 shrink-0 font-medium text-steel"
-    disabled={locked}
+    disabled={busy}
     onclick={() =>
       mutation.mutate({
         key,
@@ -305,7 +276,7 @@
     <div class="flex shrink-0 gap-2">
       <button
         class="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-border px-2 sm:px-3 font-medium hover:bg-ink/5 disabled:opacity-60"
-        disabled={locked}
+        disabled={busy}
         onclick={() => analysis.mutate()}
         ><RefreshCw
           class={analysis.isPending ? "size-3.5 animate-spin" : "size-3.5"}
@@ -318,8 +289,10 @@
       <button
         aria-label="＋ 新增"
         class="inline-flex min-h-10 items-center gap-1 rounded-lg bg-steel-solid px-2.5 sm:px-3 font-semibold text-white hover:brightness-110 disabled:opacity-50"
-        disabled={locked}
-        onclick={() => setCreating(true)}><Plus class="size-4" />新增</button
+        disabled={busy}
+        aria-haspopup="dialog"
+        onclick={(event) => open(event.currentTarget)}
+        ><Plus class="size-4" />新增</button
       >
     </div>
   </div>
@@ -327,7 +300,7 @@
       重新分析失敗，仍顯示上次的結果。請稍後再試。
     </p>{/if}
 {/if}
-{#if manualMutation.isError || mutation.isError}<p
+{#if !showing && (manualMutation.isError || mutation.isError)}<p
     role="alert"
     class="text-coral"
   >
@@ -342,10 +315,6 @@
       onclick={() => expenses.refetch()}>重試</button
     >
   </p>
-{:else if creating}
-  <div class="mx-auto w-full max-w-2xl">
-    {@render expenseForm(summary.today)}
-  </div>
 {:else if !summary.active.length && !summary.paused.length && !summary.excluded.length}
   <EmptyState
     title="尚未找到定期支出"
@@ -471,7 +440,7 @@
             </p>
             <div class="flex gap-5">
               <button
-                disabled={locked}
+                disabled={busy}
                 class="min-h-11 font-semibold"
                 onclick={() =>
                   save(auto, {
@@ -482,7 +451,7 @@
                   })}>合併為一筆</button
               >
               <button
-                disabled={locked}
+                disabled={busy}
                 onclick={() => markDistinct(auto.key, plan.key)}
                 >是不同支出</button
               >
@@ -499,208 +468,91 @@
             </div>
             <button
               class="min-h-11 shrink-0 font-semibold"
-              disabled={locked}
-              aria-expanded={review === item.key}
-              onclick={() => (review = review === item.key ? "" : item.key)}
-              >{review === item.key ? "收合" : "查看 ›"}</button
+              disabled={busy}
+              aria-haspopup="dialog"
+              onclick={(event) => open(event.currentTarget, item)}
+              >查看 ›</button
             >
           </div>
-          {#if review === item.key}
-            <p class="mt-2">
-              最後扣款 {item.history[0].date} · {formatCurrency(
-                item.history[0].amount,
-                item.currency,
-              )}
-            </p>
-            {@render expenseForm(summary.today, item)}
-            <button
-              disabled={locked}
-              class="min-h-11 font-semibold"
-              onclick={() => save(item, { cancelledAt: item.history[0].date })}
-              >確認已取消</button
-            >
-            {#if item.mergedKey}{@render unlink(item.key)}{/if}
-          {/if}
         </div>
       {/each}
-      <div bind:this={list} class="scroll-mt-48 xl:scroll-mt-20">
-        {#if selected}
-          <div class="mb-1 flex flex-wrap items-center gap-2">
-            <h3 class="min-w-0 break-words text-lg font-semibold">
-              {name(selected)}
-            </h3>
-            <span
-              class="rounded-md px-2 py-0.5 text-xs font-medium {selected.manual
-                ? 'bg-ink/5 text-subtle'
-                : 'bg-steel/10 text-steel'}"
-              >{selected.manual
-                ? "手動新增"
-                : selected.mergedKey
-                  ? "自動偵測 · 已合併"
-                  : "自動偵測"}</span
-            >
-          </div>
-          <p class="text-subtle">
-            {cycle(selected)} · {amount(selected)} · 預計 {selected.next}
-          </p>
-          {#if selected.priceChanged}
-            <p class="mt-2 text-amber-700">
-              本期扣款金額變動，上期為 {formatCurrency(
-                selected.history[1].amount,
-                selected.currency,
-              )}。
-            </p>
-          {/if}
-          {#if selected.duplicate}<p class="mt-2 text-amber-700">
-              部分期別有多筆相近扣款，預估僅採用其中一筆。請至明細核對。
-            </p>{/if}
-          {@render expenseForm(summary.today, selected)}
-          <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-            {#if selected.manual}
-              {#if deleting}
-                <p class="w-full">確定刪除這項手動支出？</p>
-                <button disabled={locked} onclick={() => (deleting = false)}
-                  >取消</button
+      <div>
+        {#each groups as group}
+          {@const GroupIcon = group.icon}
+          {#if group.items.length}
+            <div class="mb-6 last:mb-0">
+              <h3 class="mb-2 flex items-center gap-2 text-base font-semibold">
+                <GroupIcon
+                  class={group.past
+                    ? "size-[18px] text-amber-700"
+                    : "size-[18px] text-steel"}
+                />
+                {group.label}
+                <span
+                  class="rounded-full bg-ink/5 px-2 text-caption font-medium text-subtle"
+                  >{group.items.length}</span
                 >
+              </h3>
+              {#each group.items as item (item.key)}
+                {@const kind =
+                  kinds.find((k) => k.label === item.kind) ?? kinds[2]}
+                {@const Icon = kind.icon}
                 <button
-                  class="min-h-11 text-coral"
-                  disabled={locked}
-                  onclick={() =>
-                    manualMutation.mutate({ id: selected.key, input: null })}
-                  >確認刪除</button
+                  class="flex w-full min-w-0 items-center gap-2.5 border-b border-ink/10 py-3 text-left hover:bg-ink/5 md:gap-4 md:px-2"
+                  disabled={busy}
+                  aria-haspopup="dialog"
+                  onclick={(event) => open(event.currentTarget, item)}
                 >
-              {:else}<button
-                  class="min-h-11 text-coral"
-                  disabled={locked}
-                  onclick={() => (deleting = true)}>刪除支出</button
-                >{/if}
-            {:else}
-              {@const pref = prefs[selected.key]}
-              {#if selected.mergedKey}{@render unlink(selected.key)}{/if}
-              {#if pref?.name || pref?.kind}
-                <button
-                  class="min-h-11 text-steel"
-                  disabled={locked}
-                  onclick={() =>
-                    save(selected, {
-                      name: null,
-                      kind: null,
-                    })}
-                  >{selected.mergedKey
-                    ? "恢復手動名稱與類型"
-                    : "恢復自動辨識"}</button
-                >
-              {/if}
-              <button
-                disabled={locked}
-                class="min-h-11 text-coral"
-                onclick={() => save(selected, { excluded: true })}
-                >排除這項支出</button
-              >
-            {/if}
-          </div>
-          {#if selected.history.length}
-            <h4 class="mt-5 font-semibold">
-              扣款紀錄 · {selected.history.length} 期
-            </h4>
-            {#each selected.history as charge}
-              <div class="flex justify-between border-b border-ink/10 py-3">
-                <span>{charge.date} {charge.pending ? "· 待入帳" : ""}</span
-                ><strong
-                  >{formatCurrency(charge.amount, selected.currency)}</strong
-                >
-              </div>
-            {/each}
-            {#if !selected.manual}
-              <p class="mt-3 break-words text-caption text-subtle">
-                {selected.variable
-                  ? "依最近最多四期平均金額估算。"
-                  : "依最近一期金額估算。"}原始摘要 · {selected.originalName ??
-                  selected.name}
-              </p>
-            {/if}
-          {/if}
-        {:else}
-          {#each groups as group}
-            {@const GroupIcon = group.icon}
-            {#if group.items.length}
-              <div class="mb-6 last:mb-0">
-                <h3
-                  class="mb-2 flex items-center gap-2 text-base font-semibold"
-                >
-                  <GroupIcon
-                    class={group.past
-                      ? "size-[18px] text-amber-700"
-                      : "size-[18px] text-steel"}
-                  />
-                  {group.label}
                   <span
-                    class="rounded-full bg-ink/5 px-2 text-caption font-medium text-subtle"
-                    >{group.items.length}</span
+                    class="grid size-9 shrink-0 place-items-center rounded-xl md:size-10"
+                    style:color={kind.color}
+                    style:background={"color-mix(in srgb," +
+                      kind.color +
+                      " 13%,transparent)"}><Icon class="size-[19px]" /></span
                   >
-                </h3>
-                {#each group.items as item (item.key)}
-                  {@const kind =
-                    kinds.find((k) => k.label === item.kind) ?? kinds[2]}
-                  {@const Icon = kind.icon}
-                  <button
-                    class="flex w-full min-w-0 items-center gap-2.5 border-b border-ink/10 py-3 text-left hover:bg-ink/5 md:gap-4 md:px-2"
-                    disabled={locked}
-                    onclick={() => open(item)}
-                  >
+                  <span class="min-w-0 flex-1">
                     <span
-                      class="grid size-9 shrink-0 place-items-center rounded-xl md:size-10"
-                      style:color={kind.color}
-                      style:background={"color-mix(in srgb," +
-                        kind.color +
-                        " 13%,transparent)"}><Icon class="size-[19px]" /></span
+                      class="line-clamp-2 break-words font-semibold [overflow-wrap:anywhere]"
+                      >{name(item)}</span
                     >
-                    <span class="min-w-0 flex-1">
-                      <span
-                        class="line-clamp-2 break-words font-semibold [overflow-wrap:anywhere]"
-                        >{name(item)}</span
-                      >
-                      <span class="mt-0.5 block text-caption text-subtle">
-                        <time class="md:hidden" datetime={item.next}
-                          >{dateLabel(item.next, summary.today)} ·
-                        </time>{item.kind}<span class="md:hidden">
-                          · {cycle(item)}</span
-                        >{item.mergedKey
-                          ? " · 已合併"
-                          : item.manual
-                            ? " · 手動"
-                            : ""}
-                      </span>
-                      {#if item.duplicate || item.priceChanged}
-                        <span class="text-caption text-amber-700"
-                          >{item.duplicate
-                            ? "同一期有多筆扣款"
-                            : "扣款金額變動"}</span
-                        >
-                      {/if}
+                    <span class="mt-0.5 block text-caption text-subtle">
+                      <time class="md:hidden" datetime={item.next}
+                        >{dateLabel(item.next, summary.today)} ·
+                      </time>{item.kind}<span class="md:hidden">
+                        · {cycle(item)}</span
+                      >{item.mergedKey
+                        ? " · 已合併"
+                        : item.manual
+                          ? " · 手動"
+                          : ""}
                     </span>
-                    <span
-                      class="hidden w-16 shrink-0 text-caption text-subtle md:block"
-                      >{cycle(item)}</span
-                    >
-                    <time
-                      datetime={item.next}
-                      class="hidden w-20 shrink-0 text-center text-caption font-medium md:block"
-                      class:text-subtle={group.past}
-                      class:text-steel={!group.past}
-                      >{dateLabel(item.next, summary.today)}</time
-                    >
-                    <span
-                      class="max-w-[38%] break-words text-right font-semibold md:w-28"
-                      >{amount(item)}</span
-                    >
-                    <ChevronRight class="size-4 shrink-0 text-subtle" />
-                  </button>
-                {/each}
-              </div>
-            {/if}
-          {/each}
-        {/if}
+                    {#if item.priceChanged}
+                      <span class="text-caption text-amber-700"
+                        >扣款金額變動</span
+                      >
+                    {/if}
+                  </span>
+                  <span
+                    class="hidden w-16 shrink-0 text-caption text-subtle md:block"
+                    >{cycle(item)}</span
+                  >
+                  <time
+                    datetime={item.next}
+                    class="hidden w-20 shrink-0 text-center text-caption font-medium md:block"
+                    class:text-subtle={group.past}
+                    class:text-steel={!group.past}
+                    >{dateLabel(item.next, summary.today)}</time
+                  >
+                  <span
+                    class="max-w-[38%] break-words text-right font-semibold md:w-28"
+                    >{amount(item)}</span
+                  >
+                  <ChevronRight class="size-4 shrink-0 text-subtle" />
+                </button>
+              {/each}
+            </div>
+          {/if}
+        {/each}
       </div>
       {#if summary.excluded.length}
         <details>
@@ -712,7 +564,7 @@
               <span class="min-w-0 flex-1 truncate">{name(item)}</span>
               {#if item.mergedKey}{@render unlink(item.key)}{/if}
               <button
-                disabled={locked}
+                disabled={busy}
                 class="min-h-11 shrink-0 text-steel"
                 onclick={() =>
                   save(item, {
@@ -747,7 +599,182 @@
   </div>
 {/if}
 
+<Dialog.Root
+  open={showing}
+  onOpenChange={(value) => {
+    if (!value) dismissDialog();
+  }}
+>
+  <Dialog.Portal>
+    <Dialog.Overlay class="fixed inset-0 z-[70] bg-inverse/45" />
+    <Dialog.Content
+      class="recurring-dialog fixed inset-x-0 bottom-0 z-[70] flex max-h-[92dvh] flex-col overflow-hidden rounded-t-2xl border border-border bg-card text-sm text-ink shadow-2xl outline-none md:inset-auto md:left-1/2 md:top-1/2 md:max-h-[85dvh] md:w-[32rem] md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl"
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        trigger?.focus({ preventScroll: true });
+      }}
+    >
+      <div
+        class="flex shrink-0 items-center gap-3 border-b border-ink/10 py-2 pl-5 pr-3"
+      >
+        <div class="min-w-0 flex-1">
+          <Dialog.Title class="truncate text-lg font-semibold"
+            >{selected ? name(selected) : "新增定期支出"}</Dialog.Title
+          >
+          <Dialog.Description class="text-caption text-steel"
+            >{!selected || selected.manual
+              ? "手動新增"
+              : selected.mergedKey
+                ? "自動偵測 · 已合併"
+                : "自動偵測"}</Dialog.Description
+          >
+        </div>
+        <Dialog.Close
+          aria-label="關閉"
+          class="grid size-11 place-items-center rounded-full hover:bg-ink/5"
+          ><X class="size-5" /></Dialog.Close
+        >
+      </div>
+      {#if summary && showing}
+        {@const initial = selected
+          ? { ...selected, name: name(selected) }
+          : undefined}
+        {#key JSON.stringify( [initial?.key, initial?.name, initial?.kind, initial?.amount, initial?.interval, initial?.next, initial?.anchor, initial?.accountId] )}
+          <RecurringEditor
+            item={initial}
+            accounts={accounts.data ?? []}
+            today={summary.today}
+            {busy}
+            {deleting}
+            failed={manualMutation.isError || mutation.isError}
+            cancel={closeDetail}
+            submitPreference={save}
+            submitManual={(input) =>
+              manualMutation.mutate({ input, id: selected?.key })}
+          >
+            {#snippet overview()}
+              {#if selected}
+                <p class="mb-3 rounded-xl bg-steel/10 p-3 font-medium text-ink">
+                  {#if selected.stopped}扣款待確認 · 最後扣款 {selected
+                      .history[0].date} · {formatCurrency(
+                      selected.history[0].amount,
+                      selected.currency,
+                    )}{:else}{cycle(selected)} · {amount(selected)} · 預計 {selected.next}{/if}
+                </p>
+                {#if selected.priceChanged}
+                  <p class="mt-2 text-amber-700">
+                    本期扣款金額變動，上期為 {formatCurrency(
+                      selected.history[1].amount,
+                      selected.currency,
+                    )}。
+                  </p>
+                {/if}
+              {/if}
+            {/snippet}
+            {#snippet children()}
+              {#if selected}
+                <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
+                  {#if selected.manual}
+                    {#if deleting}
+                      <p class="w-full">確定刪除這項手動支出？</p>
+                      <button disabled={busy} onclick={() => (deleting = false)}
+                        >保留支出</button
+                      >
+                      <button
+                        class="min-h-11 text-coral"
+                        disabled={busy}
+                        onclick={() =>
+                          manualMutation.mutate({
+                            id: selected.key,
+                            input: null,
+                          })}>確認刪除</button
+                      >
+                    {:else}<button
+                        class="min-h-11 text-coral"
+                        disabled={busy}
+                        onclick={() => (deleting = true)}>刪除支出</button
+                      >{/if}
+                  {:else if selected.stopped}
+                    <button
+                      disabled={busy}
+                      class="min-h-11 font-semibold text-steel"
+                      onclick={() =>
+                        save(selected, {
+                          cancelledAt: selected.history[0].date,
+                        })}>確認已取消</button
+                    >
+                    {#if selected.mergedKey}{@render unlink(selected.key)}{/if}
+                  {:else}
+                    {#if selected.mergedKey}{@render unlink(selected.key)}{/if}
+                    <button
+                      disabled={busy}
+                      class="min-h-11 text-coral"
+                      onclick={() => save(selected, { excluded: true })}
+                      >排除這項支出</button
+                    >
+                  {/if}
+                </div>
+                {#if selected.history.length}
+                  {@const charges = [
+                    ...selected.history,
+                    ...(selected.additionalCharges ?? []),
+                  ].sort((a, b) => b.date.localeCompare(a.date))}
+                  <h4 class="mt-5 font-semibold">
+                    扣款紀錄 · {selected.history.length} 期{#if selected.additionalCharges?.length}，共
+                      {charges.length} 筆{/if}
+                  </h4>
+                  {#if selected.duplicate}
+                    <p class="mt-1 text-caption text-subtle">
+                      {#if selected.additionalCharges?.length}
+                        每期只採用一筆扣款計算預估。
+                      {:else}
+                        重新分析後可查看同一期的其他扣款。
+                      {/if}
+                    </p>
+                  {/if}
+                  {#each charges as charge}
+                    <div
+                      class="flex justify-between border-b border-ink/10 py-3"
+                    >
+                      <span
+                        ><time datetime={charge.date}>{charge.date}</time
+                        >{charge.pending ? " · 待入帳" : ""}</span
+                      ><strong
+                        >{formatCurrency(
+                          charge.amount,
+                          selected.currency,
+                        )}</strong
+                      >
+                    </div>
+                  {/each}
+                  {#if !selected.manual}
+                    <p class="mt-3 break-words text-caption text-subtle">
+                      {selected.variable
+                        ? "依最近最多四期平均金額估算。"
+                        : "依最近一期金額估算。"}原始摘要 · {selected.originalName ??
+                        selected.name}
+                    </p>
+                  {/if}
+                {/if}
+              {/if}
+            {/snippet}
+          </RecurringEditor>
+        {/key}
+      {/if}
+    </Dialog.Content>
+  </Dialog.Portal>
+</Dialog.Root>
+
 <style>
+  @media (width < 48rem) and (prefers-reduced-motion: no-preference) {
+    :global(.recurring-dialog) {
+      transition: transform 180ms ease-out;
+      @starting-style {
+        transform: translateY(100%);
+      }
+    }
+  }
+
   .recurring {
     --transfer: #248279;
     --bill: #8061b1;

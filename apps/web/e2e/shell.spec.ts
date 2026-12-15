@@ -772,7 +772,10 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
     stopped: index === 1,
     priceChanged: false,
     variable: false,
-    duplicate: false,
+    duplicate: index === 0,
+    additionalCharges: index
+      ? []
+      : [{ date: "2026-05-06", amount: 220, pending: false }],
     next: index ? "2026-04-04" : "2026-07-04",
     history: [6, 5, 4].map((m) => ({
       date: "2026-0" + (m - index * 3) + "-04",
@@ -913,20 +916,38 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await expect(
     page.locator('time[datetime="2026-06-10T04:00:00Z"]'),
   ).toBeVisible();
+  const dialog = page.getByRole("dialog");
   await panel.getByRole("button", { name: /查看/ }).click();
-  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
-  await panel.getByLabel("定期支出名稱").fill("暫時修改");
-  await panel.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
-  await panel.getByText("確認已取消").click();
+  await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
+  await dialog.getByLabel("定期支出名稱").fill("暫時修改");
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await panel.getByRole("button", { name: /查看/ }).click();
+  await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
+  await dialog.getByText("確認已取消").click();
+  await expect(dialog).toBeHidden();
+  await page.setViewportSize({ width: 375, height: 580 });
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  const listScroll = await page.evaluate(() => window.scrollY);
+  expect(listScroll).toBeGreaterThan(0);
   await panel.getByRole("button", { name: /舊版名稱/ }).click();
-  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
-  await expect(panel.getByText("自動偵測", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("扣款紀錄 · 3 期，共 4 筆")).toBeVisible();
+  await expect(dialog.locator("time")).toHaveText([
+    "2026-06-04",
+    "2026-05-06",
+    "2026-05-04",
+    "2026-04-04",
+  ]);
+  await expect(dialog.getByText("自動偵測", { exact: true })).toBeVisible();
   const header = page.locator("header");
-  await expect(panel.getByLabel("定期支出名稱")).toBeVisible();
-  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
-  await header.getByRole("button", { name: "返回定期支出" }).click();
-  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toHaveCount(0);
+  await expect(dialog.getByLabel("定期支出名稱")).toBeVisible();
+  await expect(dialog.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await expect(dialog).toHaveCSS("bottom", "0px");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByRole("button", { name: /舊版名稱/ })).toBeFocused();
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(listScroll);
+  await page.setViewportSize({ width: 375, height: 812 });
   await expect(header.getByRole("button", { name: "返回活動" })).toBeVisible();
   await panel.getByRole("button", { name: /舊版名稱/ }).click();
   await expect(
@@ -934,10 +955,8 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   ).toHaveCount(0);
   await page.getByLabel("定期支出名稱").fill("測試串流");
   await page.getByText("儲存變更", { exact: true }).click();
-  await expect(panel.getByRole("heading", { name: "測試串流" })).toBeVisible();
-  await expect(panel.getByLabel("定期支出名稱")).toHaveValue("測試串流");
-  await expect(panel.getByText("儲存變更")).toHaveCount(0);
-  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await expect(dialog).toBeHidden();
+  await expect(panel.getByRole("button", { name: /測試串流/ })).toBeVisible();
   await page.reload();
   await expect(panel.getByRole("button", { name: /測試串流/ })).toBeVisible();
   expect(
@@ -947,7 +966,7 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await panel.getByText("復原").click();
   await expect(panel.getByText(/扣款待確認/)).toBeVisible();
   await panel.getByRole("button", { name: /測試串流/ }).click();
-  await panel.getByText("排除這項支出").click();
+  await dialog.getByText("排除這項支出").click();
   await expect(panel.getByText("全年預估 NT$0")).toBeVisible();
   await panel.getByText(/已取消或排除/).click();
   await panel.getByText("復原").click();
@@ -963,10 +982,10 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await panel.getByText("合併為一筆").click();
   await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
   await panel.getByRole("button", { name: /虛構年費.*已合併/ }).click();
-  await expect(panel.getByText("自動偵測 · 已合併")).toBeVisible();
-  await expect(panel.getByText(/每月.*220.*2026-07-04/)).toBeVisible();
-  await expect(panel.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
-  await panel.getByText("解除合併").click();
+  await expect(dialog.getByText("自動偵測 · 已合併")).toBeVisible();
+  await expect(dialog.getByText(/每月.*220.*2026-07-04/)).toBeVisible();
+  await expect(dialog.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
+  await dialog.getByText("解除合併").click();
   await expect(panel.getByText("全年預估 NT$14,640")).toBeVisible();
   await expect(panel.getByText("合併為一筆")).toBeVisible();
   await panel.getByText("是不同支出").click();
@@ -982,22 +1001,24 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await expect(notice).toBeHidden();
   await expect(panel.getByText("可能重複的定期支出")).toHaveCount(0);
   await panel.getByRole("button", { name: /虛構年費/ }).click();
-  await expect(panel.getByText(/每年.*12,000.*2027-03-15/)).toBeVisible();
-  await expect(panel.getByText("手動新增", { exact: true })).toBeVisible();
-  const amount = panel.getByLabel("每期金額（NT$）");
-  const save = panel.getByRole("button", { name: "儲存變更" });
+  await expect(dialog.getByText(/每年.*12,000.*2027-03-15/)).toBeVisible();
+  await expect(dialog.getByText("手動新增", { exact: true })).toBeVisible();
+  const amount = dialog.getByLabel("每期金額（NT$）");
+  const save = dialog.getByRole("button", { name: "儲存變更" });
   await expect(amount).toHaveValue("12000");
-  await expect(save).toBeHidden();
-  await panel.getByLabel("週期").selectOption({ label: "每月" });
-  await panel.getByRole("button", { name: "取消", exact: true }).click();
-  await expect(panel.getByLabel("週期")).toHaveValue("12");
+  await expect(save).toBeDisabled();
+  await dialog.getByLabel("週期").selectOption({ label: "每月" });
+  await dialog.getByRole("button", { name: "取消", exact: true }).click();
+  await panel.getByRole("button", { name: /虛構年費/ }).click();
+  await expect(dialog.getByLabel("週期")).toHaveValue("12");
   await amount.fill("9600");
   await save.click();
   await expect(panel.getByText("全年預估 NT$12,240")).toBeVisible();
+  await panel.getByRole("button", { name: /虛構年費/ }).click();
   await expect(amount).toHaveValue("9600");
-  await expect(save).toBeHidden();
-  await panel.getByRole("button", { name: "刪除支出" }).click();
-  await panel.getByRole("button", { name: "確認刪除" }).click();
+  await expect(save).toBeDisabled();
+  await dialog.getByRole("button", { name: "刪除支出" }).click();
+  await dialog.getByRole("button", { name: "確認刪除" }).click();
   await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/overview");
@@ -1011,6 +1032,13 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await summary.click();
   await expect(page.getByRole("button", { name: "返回總覽" })).toBeVisible();
   await expect(panel).toBeVisible();
+  await panel.getByRole("button", { name: /測試影音/ }).click();
+  await expect(dialog).toBeVisible();
+  const bounds = await dialog.boundingBox();
+  expect(bounds!.x + bounds!.width / 2).toBeCloseTo(640, 0);
+  expect(bounds!.y + bounds!.height / 2).toBeCloseTo(400, 0);
+  await dialog.getByRole("button", { name: "關閉" }).click();
+  await expect(dialog).toBeHidden();
   await page.goBack();
   await expect(summary).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);

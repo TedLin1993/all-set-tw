@@ -41,7 +41,10 @@ export type RecurringExpense = {
   name: string;
   kind: ManualRecurringInput["kind"];
   currency: string;
+  /** 每期採用一筆，供預估及追蹤狀態判斷。 */
   history: RecurringCharge[];
+  /** 同期其餘符合條件的扣款，僅供明細顯示。 */
+  additionalCharges?: RecurringCharge[];
   interval: number;
   next: string;
   amount: number;

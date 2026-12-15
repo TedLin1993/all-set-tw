@@ -81,8 +81,8 @@ function schedule(rows: Charge[]) {
     if (byMonth.size < 3 || days.length > byMonth.size * 2) continue;
     const day = median(days);
     const history: Charge[] = [];
-    let duplicate = false,
-      misses = 0;
+    const additionalCharges: Charge[] = [];
+    let misses = 0;
     for (let offset = 0; offset < 12; offset += interval) {
       const month = shiftMonth(rows[0].date.slice(0, 7), -offset);
       const target = dayOf(due(month, day));
@@ -93,12 +93,12 @@ function schedule(rows: Charge[]) {
         if (!offset || ++misses > 1) break;
         continue;
       }
-      const [first] = near.sort(
+      const [first, ...others] = near.sort(
         (a, b) =>
           Number(a.pending) - Number(b.pending) ||
           Math.abs(dayOf(a.date) - target) - Math.abs(dayOf(b.date) - target),
       );
-      if (near.length > 1) duplicate = true;
+      additionalCharges.push(...others);
       history.push(first);
     }
     if (
@@ -135,7 +135,8 @@ function schedule(rows: Charge[]) {
       amount,
       variable,
       priceChanged,
-      duplicate,
+      duplicate: additionalCharges.length > 0,
+      additionalCharges,
     };
   }
 }
