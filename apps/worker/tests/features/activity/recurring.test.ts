@@ -136,8 +136,37 @@ it("同一代收商可有並存方案，單一方案變價不會重複估算", (
     accountId: null,
   };
   const prefs = { [item.key]: { manualId: plan.id } };
+  const [original] = detectRecurring(
+    { accounts: [], transactions: charges(dates) },
+    today,
+  );
+  const split = detectRecurring(
+    { accounts: [], transactions: [...transactions].reverse() },
+    today,
+    [original],
+  );
+  const excluded = recurringSummary(
+    split,
+    { [original.key]: { excluded: true } },
+    {},
+    today,
+  );
+  expect(excluded).toMatchObject({
+    monthly: 250,
+    excluded: [{ amount: 180 }],
+    active: [{ amount: 250 }],
+  });
+  const [remaining] = detectRecurring(
+    { accounts: [], transactions: charges(dates, { amount: -250 }) },
+    today,
+    split,
+  );
+  expect(remaining.key).toBe(excluded.active[0].key);
   const merged = (items: (typeof item)[]) =>
     recurringSummary(items, prefs, {}, today, [plan]);
+  expect(merged(split).active.filter((entry) => entry.mergedKey)).toMatchObject(
+    [{ amount: 180, mergedKey: plan.id }],
+  );
   expect(merged([item])).toMatchObject({
     monthly: 250,
     remaining: 250,

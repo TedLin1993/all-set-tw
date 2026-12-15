@@ -488,7 +488,7 @@ ATM 提款因此不會和之後的現金支出重複計算：現金轉入與銀�
 
 `GET /api/activity/recurring-expenses` 讀取快照，依台北當日、最新匯率和追蹤設定加總。首次沒有結果時才建立快照。手動同步、自訂排程、跨月、修改分類或交易排除設定都沿用上次結果，直到下一輪預設排程結案或使用者呼叫 `POST /api/activity/recurring-expenses/analyze`。分析期間仍保留上次結果與時間，成功後比對 token 並一併更新，失敗不影響批次結案與推播。解除連結時由 D1 觸發器立即移除已刪帳戶的紀錄。
 
-`GET /api/activity/recurring-preferences` 讀取同一部署的追蹤設定。後端依帳戶、幣別、正規化摘要組合辨識鍵，同商家有多個並存方案時附加金額。`PATCH /api/activity/recurring-preferences` 每次只更新單一項目的指定欄位；清除自訂名稱或決定時傳入 `null`。復原後仍保留該列，讓其他裝置以 `onlyIfMissing` 匯入舊偏好時無法覆蓋較新的決定。刪除帳戶時由外鍵一併刪除其設定。
+`GET /api/activity/recurring-preferences` 讀取同一部署的追蹤設定。後端依帳戶、幣別、正規化摘要組合辨識鍵，同商家拆成多個並存方案時，依上次快照的扣款日期與金額比對原方案，保留原辨識鍵，其餘方案附加金額。已使用金額鍵的方案即使只剩一項也沿用該鍵。`PATCH /api/activity/recurring-preferences` 每次只更新單一項目的指定欄位；清除自訂名稱或決定時傳入 `null`。復原後仍保留該列，讓其他裝置以 `onlyIfMissing` 匯入舊偏好時無法覆蓋較新的決定。刪除帳戶時由外鍵一併刪除其設定。
 
 手動項目的金額固定以新台幣儲存，寫入 API 與 D1 均省略幣別，組合預估時補上 `TWD`。手動項目由 `POST /api/activity/recurring-expenses/manual` 建立，以 `PUT`、`DELETE` 操作其 `/:id`。D1 獨立保存手動項目與扣款基準日，解除連結只清除其選填帳戶。每期可為 1、2、3、6 或 12 個月，按原始基準日推進，遇短月暫用月底。每月攤提金額為每期金額除以間隔月數，當月未到期的扣款則計整期。所有預估均不建立交易。
 

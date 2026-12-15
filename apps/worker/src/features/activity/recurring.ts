@@ -167,7 +167,12 @@ function schedules(rows: Charge[]) {
     : [];
 }
 
-export function detectRecurring(data: BankData, today: string) {
+export function detectRecurring(
+  data: BankData,
+  today: string,
+  previous: RecurringExpense[] = [],
+) {
+  const previousByKey = new Map(previous.map((item) => [item.key, item]));
   const groups = new Map<
     string,
     {
@@ -225,6 +230,29 @@ export function detectRecurring(data: BankData, today: string) {
   for (const [key, { rows, transaction: t, transfer, name }] of groups) {
     rows.sort((a, b) => b.date.localeCompare(a.date));
     const plans = schedules(rows);
+    // 拆成並存方案時，原方案沿用基本鍵。若先前混入另一方案的扣款，
+    // 以重疊的扣款紀錄辨認原方案，避免由輸入順序決定追蹤設定歸屬。
+    const original = previousByKey.get(key);
+    let basePlan = plans.length === 1 ? plans[0] : undefined;
+    if (original && plans.length > 1) {
+      let best = 0;
+      for (const plan of plans) {
+        if (previousByKey.has(key + ":" + plan.amount)) continue;
+        const overlap = plan.history.filter((row) =>
+          original.history.some(
+            (old) => old.date === row.date && old.amount === row.amount,
+          ),
+        ).length;
+        // 重疊筆數相同時優先採用原金額；仍無法區分就不套用原設定。
+        const score = overlap * 2 + Number(plan.amount === original.amount);
+        if (score > best) {
+          best = score;
+          basePlan = plan;
+        } else if (score === best) {
+          basePlan = undefined;
+        }
+      }
+    }
     // 同時受分析日與帳戶實際資料範圍限制，避免同步延遲被當成漏扣。
     const observedThrough = Math.min(
       Date.parse(today),
@@ -248,10 +276,13 @@ export function detectRecurring(data: BankData, today: string) {
             )
           ? "生活帳單"
           : "訂閱服務";
+      const amountKey = key + ":" + match.amount;
       result.push({
         ...match,
         accountId: t.accountId,
-        key: plans.length === 1 ? key : key + ":" + match.amount,
+        // 其他方案消失後，剩下的方案也要保留已使用的金額鍵。
+        key:
+          match === basePlan && !previousByKey.has(amountKey) ? key : amountKey,
         name,
         currency: t.currency,
         next,
