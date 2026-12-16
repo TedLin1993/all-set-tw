@@ -18,25 +18,19 @@
     ChartTooltip,
     type ChartConfig,
   } from "@/shared/ui/chart";
-  import {
-    formatCompactTwd,
-    formatCurrency,
-    formatDate,
-  } from "@/shared/format/financial";
+  import { formatCompactTwd, formatCurrency } from "@/shared/format/financial";
   import {
     buildNetWorthChartData,
     filterNetWorthTimeframe,
     getNetWorthComparison,
     getAvailableNetWorthAssets,
     getStockUnrealizedPnl,
-    NET_WORTH_COMPARISON_PERIODS,
     NET_WORTH_ASSET_SERIES,
     NET_WORTH_DEFAULT_ASSETS,
     restoreIncludedNetWorthAssets,
     type NetWorthAssetType,
     type NetWorthChartPoint,
     type NetWorthDisplayMode,
-    type NetWorthComparisonPeriod,
     type NetWorthTimeframe,
   } from "../model/net-worth-chart";
   import type { NetWorthHistoryRow } from "@/data/assets/types";
@@ -52,6 +46,14 @@
   const knownStorageKey = "taiwan-fin-hub-net-worth-chart-known-assets";
   const timeframes: NetWorthTimeframe[] = ["1M", "3M", "6M", "1Y", "ALL"];
 
+  const timeframeLabels: Record<NetWorthTimeframe, string> = {
+    "1M": "近一個月",
+    "3M": "近三個月",
+    "6M": "近半年",
+    "1Y": "近一年",
+    ALL: "全部期間",
+  };
+
   let includedAssets = $state<NetWorthAssetType[]>([
     ...NET_WORTH_DEFAULT_ASSETS,
   ]);
@@ -59,20 +61,16 @@
   let settingsOpen = $state(false);
   let timeframe = $state<NetWorthTimeframe>("1Y");
   let displayMode = $state<NetWorthDisplayMode>("sum");
-  let comparisonPeriod = $state<NetWorthComparisonPeriod>("day");
 
   const availableAssets = $derived(getAvailableNetWorthAssets(data));
   /** 沒有歷史資料的資產類型無法納入，直接不顯示篩選選項。 */
   const assetOptions = $derived(
     NET_WORTH_ASSET_SERIES.filter(({ key }) => availableAssets.has(key)),
   );
-  const comparisonData = $derived(buildNetWorthChartData(data, includedAssets));
-  const chartData = $derived(
-    filterNetWorthTimeframe(comparisonData, timeframe),
-  );
-  const firstValue = $derived(chartData[0]?.selectedTotal ?? 0);
-  const latestValue = $derived(chartData.at(-1)?.selectedTotal ?? 0);
-  const latestDate = $derived(chartData.at(-1)?.date);
+  const allChartData = $derived(buildNetWorthChartData(data, includedAssets));
+  const chartData = $derived(filterNetWorthTimeframe(allChartData, timeframe));
+  const latest = $derived(chartData.at(-1));
+  const latestDate = $derived(latest?.date);
   /**
    * 今天寫入的最後一點是同步當下的最新值：券商在開盤前同步時其實是前一交易日的收盤，
    * 不代表今天收盤，因此標成「目前」而不是日期。
@@ -80,10 +78,6 @@
   let today = $state(taipeiDateKey(new Date()));
   const latestIsCurrent = $derived(
     latestDate !== undefined && latestDate === today,
-  );
-  const changeValue = $derived(latestValue - firstValue);
-  const changePercent = $derived(
-    firstValue > 0 ? (changeValue / firstValue) * 100 : null,
   );
   let chart = $state<ComponentProps<typeof LineChart>["context"]>();
   let pinnedDate = $state<string | null>(null);
@@ -111,14 +105,12 @@
       (percent === null ? "" : `（${sign}${Math.abs(percent).toFixed(1)}%）`)
     );
   }
-  const comparison = $derived(
-    getNetWorthComparison(comparisonData, comparisonPeriod, selected),
-  );
-  const comparisonOption = $derived(
-    NET_WORTH_COMPARISON_PERIODS.find(
-      (option) => option.key === comparisonPeriod,
-    ),
-  );
+  function changeTone(value: number) {
+    if (moneyState.hidden || Math.round(Math.abs(value)) === 0)
+      return "text-subtle";
+    return value > 0 ? "text-moss" : "text-coral";
+  }
+  const comparison = $derived(getNetWorthComparison(chartData, selected));
   const selectedSeries = $derived(
     NET_WORTH_ASSET_SERIES.filter(
       ({ key }) => includedAssets.includes(key) && availableAssets.has(key),
@@ -136,9 +128,9 @@
       selectedSeries[0]!.key === "stock" &&
       chartData.some((point) => point.stockCost !== undefined),
   );
-  const selectedCost = $derived(showCost ? selected?.stockCost : undefined);
-  const selectedPnl = $derived(
-    showCost && selected ? getStockUnrealizedPnl(selected) : null,
+  const latestCost = $derived(showCost ? latest?.stockCost : undefined);
+  const latestPnl = $derived(
+    showCost && latest ? getStockUnrealizedPnl(latest) : null,
   );
   /** 成本線含美股買進、但美股市值還沒進入走勢的區間；這段的未實現損益不含美股。 */
   const costIncludesUnvalued = $derived(
@@ -271,31 +263,9 @@
 
 <section class="min-w-0 max-w-full" aria-label="資產走勢">
   <div class="grid gap-3 pb-3">
-    <div class="flex flex-wrap items-center gap-x-4 gap-y-1">
-      <h2 class="flex items-center gap-2 text-base font-semibold">
-        <TrendingUp class="size-4 text-steel" />資產走勢
-      </h2>
-      {#if chartData.length > 1 && !loading}
-        <div
-          class="flex flex-wrap items-baseline gap-x-2 text-caption text-subtle"
-        >
-          <span>區間變化</span>
-          <span
-            class="font-semibold tabular-nums {moneyState.hidden ||
-            changeValue === 0
-              ? 'text-subtle'
-              : changeValue > 0
-                ? 'text-moss'
-                : 'text-coral'}"
-          >
-            {changeLabel(changeValue, changePercent)}
-          </span>
-          <span class="whitespace-nowrap tabular-nums"
-            >{pointLabel(chartData[0].date)} – {pointLabel(latestDate)}</span
-          >
-        </div>
-      {/if}
-    </div>
+    <h2 class="flex items-center gap-2 text-base font-semibold">
+      <TrendingUp class="size-4 text-steel" />資產走勢
+    </h2>
     <div class="flex flex-wrap items-start justify-between gap-x-2 gap-y-3">
       <div class="min-w-0">
         <TabsList
@@ -368,7 +338,7 @@
       <div class="flex h-64 items-center justify-center text-sm text-subtle">
         載入趨勢中…
       </div>
-    {:else if chartData.length === 0}
+    {:else if !latest}
       <div
         class="flex h-64 items-center justify-center rounded-lg bg-ink/2 text-sm text-subtle"
       >
@@ -383,15 +353,15 @@
             <p class="mb-1 flex items-baseline gap-2 text-caption text-subtle">
               已選資產合計
               <time
-                datetime={selected.date}
+                datetime={latest.date}
                 class="font-semibold tabular-nums text-steel"
-                >{pointLabel(selected.date)}</time
+                >{pointLabel(latest.date)}</time
               >
             </p>
             <p
               class="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl"
             >
-              {formatCurrency(selected.selectedTotal)}
+              {formatCurrency(latest.selectedTotal)}
             </p>
           </div>
           {#if chartData.length > 1}
@@ -424,6 +394,29 @@
             </div>
           {/if}
         </div>
+        {#if comparison}
+          <p
+            class="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-subtle"
+            title={`${pointLabel(comparison.previousDate)} → ${pointLabel(comparison.currentDate)}`}
+          >
+            <span>
+              {#if selected.date === latestDate}
+                {timeframeLabels[timeframe]}
+              {:else}
+                {pointLabel(comparison.previousDate)} → {pointLabel(
+                  comparison.currentDate,
+                )}
+              {/if}
+            </span>
+            <span
+              class="font-semibold tabular-nums {changeTone(
+                comparison.changeValue,
+              )}"
+            >
+              {changeLabel(comparison.changeValue, comparison.changePercent)}
+            </span>
+          </p>
+        {/if}
         {#if showCost}
           <dl class="mt-3 flex max-w-md flex-wrap gap-x-3 gap-y-2 tabular-nums">
             <div class="flex-1">
@@ -455,17 +448,17 @@
               <dd
                 class="mt-1 whitespace-nowrap text-base font-semibold tracking-tight"
               >
-                {selectedCost === undefined
+                {latestCost === undefined
                   ? "尚無紀錄"
-                  : formatCurrency(selectedCost)}
+                  : formatCurrency(latestCost)}
               </dd>
             </div>
             <div class="flex-1">
               <dt class="text-caption text-subtle">
-                未實現損益{selectedPnl?.excludesUnvalued ? "（不含美股）" : ""}
+                未實現損益{latestPnl?.excludesUnvalued ? "（不含美股）" : ""}
               </dt>
-              {#if selectedPnl}
-                {@const { pnl, percent } = selectedPnl}
+              {#if latestPnl}
+                {@const { pnl, percent } = latestPnl}
                 <dd
                   class="mt-1 min-h-11 font-semibold {pnl > 0
                     ? 'text-moss'
@@ -613,140 +606,36 @@
           {/snippet}
         </LineChart>
       </ChartContainer>
-      <div class="mt-2 flex min-w-0 flex-wrap items-center gap-3 pt-3">
-        {#if displayMode === "breakdown"}
-          <div
-            class="grid w-full grid-cols-2 gap-2 sm:flex sm:flex-wrap"
-            aria-label="分類資產圖例"
-          >
-            {#each selectedSeries as item (item.key)}
-              {@const value = selected[item.key]}
-              <button
-                type="button"
-                aria-pressed={activeFocus === item.key}
-                onclick={() =>
-                  (focusedAsset = activeFocus === item.key ? null : item.key)}
-                class={`min-w-0 cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors ${activeFocus === item.key ? "border-steel/30 bg-steel/5" : "border-transparent hover:bg-ink/5"}`}
-              >
-                <span
-                  class="flex items-center gap-1.5 text-caption text-subtle"
-                >
-                  <span
-                    class="size-2 shrink-0 rounded-full"
-                    style={`background:${item.color}`}
-                  ></span>
-                  {item.label}
-                </span>
-                <span
-                  class="mt-1 block whitespace-nowrap text-sm font-semibold tabular-nums text-ink"
-                >
-                  {value === undefined ? "尚無紀錄" : formatCurrency(value)}
-                </span>
-              </button>
-            {/each}
-          </div>
-        {:else if chartData.length > 1}
-          <span class="text-caption text-subtle"
-            >點選或左右滑動圖表，查看各日合計</span
-          >
-        {/if}
-      </div>
-      <details class="@container group mt-4 border-t border-ink/8 pt-3">
-        <summary
-          class="flex min-h-10 cursor-pointer list-none flex-wrap items-center justify-between gap-2 text-caption [&::-webkit-details-marker]:hidden"
-        >
-          <span class="text-subtle">
-            {#if comparison}
-              {formatDate(comparison.previousDate)} → {formatDate(
-                comparison.currentDate,
-              )}
-            {:else}
-              {formatDate(selected.date)} · {comparisonOption?.label ??
-                "較昨日"}
-            {/if}
-            <span class="ml-2 font-medium text-ink">
-              {#if !comparison}尚無有效快照
-              {:else}{changeLabel(comparison.changeValue, null)}{/if}
-            </span>
-          </span>
-          <span class="flex items-center gap-1.5 text-subtle"
-            >比較明細 <ChevronDown
-              class="size-3.5 transition-transform group-open:rotate-180"
-            /></span
-          >
-        </summary>
+      {#if displayMode === "breakdown"}
         <div
-          class="mt-3 grid min-w-0 gap-3 @min-[40rem]:grid-cols-[auto_minmax(18rem,24rem)] @min-[40rem]:items-start @min-[40rem]:justify-between"
+          class="mt-2 grid w-full min-w-0 grid-cols-2 gap-2 pt-3 sm:flex sm:flex-wrap"
+          aria-label="分類資產圖例"
         >
-          <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <span class="shrink-0 text-caption font-semibold text-subtle"
-              >比較</span
+          {#each selectedSeries as item (item.key)}
+            {@const value = selected[item.key]}
+            <button
+              type="button"
+              aria-pressed={activeFocus === item.key}
+              onclick={() =>
+                (focusedAsset = activeFocus === item.key ? null : item.key)}
+              class={`min-w-0 cursor-pointer rounded-lg border px-3 py-2 text-left transition-colors ${activeFocus === item.key ? "border-steel/30 bg-steel/5" : "border-transparent hover:bg-ink/5"}`}
             >
-            <TabsList
-              class="grid h-9 grid-cols-3 gap-1 rounded-lg border-0 bg-ink/5 p-0.5 text-caption"
-            >
-              {#each NET_WORTH_COMPARISON_PERIODS as option (option.key)}
-                <TabsTrigger
-                  class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${comparisonPeriod === option.key ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
-                  active={comparisonPeriod === option.key}
-                  onclick={() => (comparisonPeriod = option.key)}
-                  >{option.label}</TabsTrigger
-                >
-              {/each}
-            </TabsList>
-          </div>
-          {#if comparison && comparisonOption}
-            <div class="grid min-w-0 gap-2 py-2 text-sm">
-              <div
-                class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3"
-              >
-                <span class="text-subtle"
-                  >{formatDate(comparison.currentDate)}</span
-                >
+              <span class="flex items-center gap-1.5 text-caption text-subtle">
                 <span
-                  class="whitespace-nowrap text-right font-semibold tabular-nums sm:text-base"
-                  >{formatCurrency(comparison.currentValue)}</span
-                >
-              </div>
-              <div
-                class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3"
+                  class="size-2 shrink-0 rounded-full"
+                  style={`background:${item.color}`}
+                ></span>
+                {item.label}
+              </span>
+              <span
+                class="mt-1 block whitespace-nowrap text-sm font-semibold tabular-nums text-ink"
               >
-                <span class="min-w-0">
-                  <span class="block font-medium text-subtle"
-                    >{comparison.previousDate === comparison.targetDate
-                      ? comparisonOption.label
-                      : "最近可用紀錄"}</span
-                  >
-                  <span class="mt-0.5 block text-caption text-subtle">
-                    {formatDate(comparison.previousDate)}
-                  </span>
-                </span>
-                <span
-                  class="whitespace-nowrap text-right font-semibold tabular-nums sm:text-base"
-                  >{formatCurrency(comparison.previousValue)}</span
-                >
-              </div>
-              <div
-                class="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-3 border-t border-ink/8 pt-1.5"
-              >
-                <span class="font-semibold text-subtle">變化</span>
-                <span
-                  class={`whitespace-nowrap text-right font-semibold tabular-nums sm:text-base ${comparison.changeValue > 0 ? "text-moss" : comparison.changeValue < 0 ? "text-coral" : "text-subtle"}`}
-                >
-                  {changeLabel(
-                    comparison.changeValue,
-                    comparison.changePercent,
-                  )}
-                </span>
-              </div>
-            </div>
-          {:else}
-            <p class="text-caption text-subtle">
-              所選日期之前沒有符合比較期間的紀錄
-            </p>
-          {/if}
+                {value === undefined ? "尚無紀錄" : formatCurrency(value)}
+              </span>
+            </button>
+          {/each}
         </div>
-      </details>
+      {/if}
     {/if}
   </div>
 </section>

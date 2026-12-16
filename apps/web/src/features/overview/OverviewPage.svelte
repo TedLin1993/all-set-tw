@@ -665,205 +665,212 @@
         {/await}
       </div>
 
-      <section
-        class="min-w-0 border-t border-ink/10 pt-5"
-        aria-label="本月收支"
-      >
-        <div class="flex flex-wrap items-start justify-between gap-2">
-          <h2 class="text-base font-semibold leading-9">本月收支</h2>
-          <Button variant="ghost" size="sm" onclick={() => navigate("activity")}
-            >查看活動 →</Button
-          >
-        </div>
-        {#if !moneyState.hidden && comparisonNote}
-          <p
-            class="mt-1 text-caption {monthlyTotals.missingCurrentRate ||
-            monthlyTotals.missingPreviousRate
-              ? 'text-coral'
-              : 'text-subtle'}"
-          >
-            {comparisonNote}
-          </p>
-        {/if}
-        {#snippet metric(
-          entry: "income" | "expense" | "analysis",
-          label: string,
-          amount: string,
-          color: string,
-        )}
-          <button
-            type="button"
-            class="group min-w-0 rounded-lg p-2 text-left transition-colors hover:bg-ink/5 active:bg-ink/10"
-            onclick={() => openActivity(entry, today.slice(0, 7))}
-          >
-            <span class="flex items-center gap-1 text-sm font-medium text-ink">
-              {label}<span class="sr-only"
-                >{entry === "analysis"
-                  ? "，查看現金流趨勢"
-                  : "，查看本月明細"}</span
-              >
-              <ChevronRight
-                class="size-4 text-subtle group-hover:text-steel"
-                aria-hidden="true"
-              />
-            </span>
-            <span
-              class="mt-2 block break-all text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {color}"
-              >{amount}</span
-            >
-            {#if entry !== "analysis" && monthlyTotals.previous && canCompare}
-              {@const base = monthlyTotals.previous[entry]}
-              {@const delta = monthlyTotals.elapsed[entry] - base}
-              <span
-                class="mt-1 block text-caption font-medium tabular-nums {changeColor(
-                  delta,
-                  entry === 'expense',
-                )}"
-                >{changeText(delta, base)}
-                <span class="font-normal text-subtle">較上月同期</span></span
-              >
-            {/if}
-          </button>
-        {/snippet}
-        <div
-          class="-mx-2 mt-3 grid grid-cols-2 items-start gap-1 md:grid-cols-4 md:gap-2 lg:grid-cols-2"
+      <div class="grid min-w-0 gap-6 border-t border-ink/10 pt-5 md:gap-8">
+        <UpcomingPayments
+          {today}
+          accounts={bankData.accounts}
+          bills={reminderBills.data}
+          recurring={recurring.data}
+          rates={rateValues}
+          loading={monthlyBank.isPending ||
+            reminderBills.isPending ||
+            recurring.isPending}
+          failed={!monthlyBank.data || !reminderBills.data || !recurring.data}
+          {openRecurring}
+          openPayment={(accountId, dueDate) =>
+            openAsset("bank", { accountId, dueDate })}
+        />
+
+        <section
+          class="min-w-0 border-t border-ink/10 pt-5"
+          aria-label="本月收支"
         >
-          {@render metric(
-            "income",
-            "收入",
-            formatCurrency(monthlyIncome),
-            "text-moss",
-          )}
-          {@render metric(
-            "expense",
-            "支出",
-            formatCurrency(monthlyExpense),
-            "text-coral",
-          )}
-          {@render metric(
-            "analysis",
-            "淨流入",
-            (monthlyNet > 0 && !moneyState.hidden ? "+" : "") +
-              formatCurrency(monthlyNet),
-            monthlyNet >= 0 ? "text-moss" : "text-coral",
-          )}
-          <div class="min-w-0 p-2">
-            <p class="text-sm font-medium">儲蓄率</p>
-            <p
-              class="mt-2 text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {moneyState.hidden ||
-              monthlyTotals.savingsRate === null
-                ? 'text-subtle'
-                : monthlyNet < 0
-                  ? 'text-coral'
-                  : 'text-moss'}"
+          <div class="flex flex-wrap items-start justify-between gap-2">
+            <h2 class="text-base font-semibold leading-9">本月收支</h2>
+            <Button
+              variant="ghost"
+              size="sm"
+              onclick={() => navigate("activity")}>查看活動 →</Button
             >
-              {moneyState.hidden
-                ? "••••"
-                : monthlyTotals.savingsRate === null
-                  ? "—"
-                  : monthlyTotals.savingsRate.toFixed(1) + "%"}
-            </p>
           </div>
-        </div>
-        {#if expenses.length}
-          <div class="mt-4 border-t border-ink/8 pt-4">
-            <div class="mb-1 flex items-center justify-between gap-2">
-              <h3 class="text-sm font-semibold">主要支出分類</h3>
-              {#if showCategoryChanges}
-                <span class="text-caption text-subtle">較上月同期</span>
-              {/if}
-            </div>
-            <div
-              class="-mx-2 grid grid-cols-[fit-content(32%)_minmax(0,1fr)_auto_auto] gap-x-2"
+          {#if !moneyState.hidden && comparisonNote}
+            <p
+              class="mt-1 text-caption {monthlyTotals.missingCurrentRate ||
+              monthlyTotals.missingPreviousRate
+                ? 'text-coral'
+                : 'text-subtle'}"
             >
-              {#each visibleExpenses as row (row.category)}
+              {comparisonNote}
+            </p>
+          {/if}
+          {#snippet metric(
+            entry: "income" | "expense" | "analysis",
+            label: string,
+            amount: string,
+            color: string,
+          )}
+            <button
+              type="button"
+              class="group min-w-0 rounded-lg p-2 text-left transition-colors hover:bg-ink/5 active:bg-ink/10"
+              onclick={() => openActivity(entry, today.slice(0, 7))}
+            >
+              <span
+                class="flex items-center gap-1 text-sm font-medium text-ink"
+              >
+                {label}<span class="sr-only"
+                  >{entry === "analysis"
+                    ? "，查看現金流趨勢"
+                    : "，查看本月明細"}</span
+                >
+                <ChevronRight
+                  class="size-4 text-subtle group-hover:text-steel"
+                  aria-hidden="true"
+                />
+              </span>
+              <span
+                class="mt-2 block break-all text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {color}"
+                >{amount}</span
+              >
+              {#if entry !== "analysis" && monthlyTotals.previous && canCompare}
+                {@const base = monthlyTotals.previous[entry]}
+                {@const delta = monthlyTotals.elapsed[entry] - base}
+                <span
+                  class="mt-1 block text-caption font-medium tabular-nums {changeColor(
+                    delta,
+                    entry === 'expense',
+                  )}"
+                  >{changeText(delta, base)}
+                  <span class="font-normal text-subtle">較上月同期</span></span
+                >
+              {/if}
+            </button>
+          {/snippet}
+          <div
+            class="-mx-2 mt-3 grid grid-cols-2 items-start gap-1 md:grid-cols-4 md:gap-2 lg:grid-cols-2"
+          >
+            {@render metric(
+              "income",
+              "收入",
+              formatCurrency(monthlyIncome),
+              "text-moss",
+            )}
+            {@render metric(
+              "expense",
+              "支出",
+              formatCurrency(monthlyExpense),
+              "text-coral",
+            )}
+            {@render metric(
+              "analysis",
+              "淨流入",
+              (monthlyNet > 0 && !moneyState.hidden ? "+" : "") +
+                formatCurrency(monthlyNet),
+              monthlyNet >= 0 ? "text-moss" : "text-coral",
+            )}
+            <div class="min-w-0 p-2">
+              <p class="text-sm font-medium">儲蓄率</p>
+              <p
+                class="mt-2 text-lg font-semibold tracking-tight tabular-nums md:text-2xl lg:text-xl {moneyState.hidden ||
+                monthlyTotals.savingsRate === null
+                  ? 'text-subtle'
+                  : monthlyNet < 0
+                    ? 'text-coral'
+                    : 'text-moss'}"
+              >
+                {moneyState.hidden
+                  ? "••••"
+                  : monthlyTotals.savingsRate === null
+                    ? "—"
+                    : monthlyTotals.savingsRate.toFixed(1) + "%"}
+              </p>
+            </div>
+          </div>
+          {#if expenses.length}
+            <div class="mt-4 border-t border-ink/8 pt-4">
+              <div class="mb-1 flex items-center justify-between gap-2">
+                <h3 class="text-sm font-semibold">主要支出分類</h3>
+                {#if showCategoryChanges}
+                  <span class="text-caption text-subtle">較上月同期</span>
+                {/if}
+              </div>
+              <div
+                class="-mx-2 grid grid-cols-[fit-content(32%)_minmax(0,1fr)_auto_auto] gap-x-2"
+              >
+                {#each visibleExpenses as row (row.category)}
+                  <button
+                    type="button"
+                    class="group col-span-full grid min-h-11 grid-cols-subgrid items-center rounded-lg px-2 py-2 text-sm hover:bg-ink/5 active:bg-ink/10"
+                    onclick={() =>
+                      openActivity("expense", today.slice(0, 7), row.category)}
+                  >
+                    <span class="truncate text-left font-medium"
+                      >{row.category}</span
+                    >
+                    <span aria-hidden="true" class="min-w-0">
+                      {#if !moneyState.hidden}
+                        <span
+                          class="block h-1.5 overflow-hidden rounded-full bg-ink/8"
+                        >
+                          <span
+                            class="block h-full rounded-full bg-coral"
+                            style:width={row.percentage + "%"}
+                          ></span>
+                        </span>
+                      {/if}
+                    </span>
+                    <span class="text-right tabular-nums">
+                      <span class="block font-semibold"
+                        >{formatCurrency(row.amount)}</span
+                      >
+                      {#if showCategoryChanges && row.delta !== null}
+                        <span
+                          class="mt-1 block text-caption {changeColor(
+                            row.delta,
+                            true,
+                          )}"
+                        >
+                          {changeText(row.delta)}
+                        </span>
+                      {/if}
+                    </span>
+                    <ChevronRight
+                      class="size-4 shrink-0 text-subtle group-hover:text-steel"
+                      aria-hidden="true"
+                    />
+                  </button>
+                {/each}
+              </div>
+              {#if showCategoryChanges && largestIncrease && largestIncrease.delta !== null}
+                <p class="mt-1 text-caption text-subtle">
+                  同期增加最多 · {largestIncrease.category}
+                  <span class="font-medium text-coral"
+                    >+{formatCurrency(largestIncrease.delta)}</span
+                  >
+                </p>
+              {/if}
+              {#if expenses.length > 3 || canCompare}
                 <button
                   type="button"
-                  class="group col-span-full grid min-h-11 grid-cols-subgrid items-center rounded-lg px-2 py-2 text-sm hover:bg-ink/5 active:bg-ink/10"
-                  onclick={() =>
-                    openActivity("expense", today.slice(0, 7), row.category)}
+                  class="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-steel"
+                  aria-expanded={expensesExpanded}
+                  onclick={() => (expensesExpanded = !expensesExpanded)}
                 >
-                  <span class="truncate text-left font-medium"
-                    >{row.category}</span
-                  >
-                  <span aria-hidden="true" class="min-w-0">
-                    {#if !moneyState.hidden}
-                      <span
-                        class="block h-1.5 overflow-hidden rounded-full bg-ink/8"
-                      >
-                        <span
-                          class="block h-full rounded-full bg-coral"
-                          style:width={row.percentage + "%"}
-                        ></span>
-                      </span>
-                    {/if}
-                  </span>
-                  <span class="text-right tabular-nums">
-                    <span class="block font-semibold"
-                      >{formatCurrency(row.amount)}</span
-                    >
-                    {#if showCategoryChanges && row.delta !== null}
-                      <span
-                        class="mt-1 block text-caption {changeColor(
-                          row.delta,
-                          true,
-                        )}"
-                      >
-                        {changeText(row.delta)}
-                      </span>
-                    {/if}
-                  </span>
-                  <ChevronRight
-                    class="size-4 shrink-0 text-subtle group-hover:text-steel"
+                  {expensesExpanded
+                    ? "收合分類"
+                    : expenses.length > 3
+                      ? `查看全部 ${expenses.length} 個分類`
+                      : "查看分類比較"}
+                  <ChevronDown
+                    class="size-4 {expensesExpanded ? 'rotate-180' : ''}"
                     aria-hidden="true"
                   />
                 </button>
-              {/each}
+              {/if}
             </div>
-            {#if showCategoryChanges && largestIncrease && largestIncrease.delta !== null}
-              <p class="mt-1 text-caption text-subtle">
-                同期增加最多 · {largestIncrease.category}
-                <span class="font-medium text-coral"
-                  >+{formatCurrency(largestIncrease.delta)}</span
-                >
-              </p>
-            {/if}
-            {#if expenses.length > 3 || canCompare}
-              <button
-                type="button"
-                class="flex min-h-11 w-full items-center justify-center gap-1 text-sm font-medium text-steel"
-                aria-expanded={expensesExpanded}
-                onclick={() => (expensesExpanded = !expensesExpanded)}
-              >
-                {expensesExpanded
-                  ? "收合分類"
-                  : expenses.length > 3
-                    ? `查看全部 ${expenses.length} 個分類`
-                    : "查看分類比較"}
-                <ChevronDown
-                  class="size-4 {expensesExpanded ? 'rotate-180' : ''}"
-                  aria-hidden="true"
-                />
-              </button>
-            {/if}
-          </div>
-        {/if}
-      </section>
+          {/if}
+        </section>
+      </div>
     </div>
-    <UpcomingPayments
-      {today}
-      accounts={bankData.accounts}
-      bills={reminderBills.data}
-      recurring={recurring.data}
-      rates={rateValues}
-      loading={monthlyBank.isPending ||
-        reminderBills.isPending ||
-        recurring.isPending}
-      failed={!monthlyBank.data || !reminderBills.data || !recurring.data}
-      {openRecurring}
-      openPayment={(accountId, dueDate) =>
-        openAsset("bank", { accountId, dueDate })}
-    />
     <LatestSyncReportCard
       {api}
       report={latestSyncReport.data}
