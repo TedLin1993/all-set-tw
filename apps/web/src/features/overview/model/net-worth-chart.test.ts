@@ -37,9 +37,12 @@ describe("淨資產走勢的加密貨幣系列", () => {
       new Date(2026, 10, 22),
     );
     expect(visible.map((point) => point.selectedTotal)).toEqual([1500, 1700]);
-    expect(
-      getNetWorthComparison(points, "day", visible[0])?.previousValue,
-    ).toBe(1300);
+    expect(getNetWorthComparison(visible, visible[0])).toEqual({
+      previousDate: "2026-10-22",
+      currentDate: "2026-10-23",
+      changeValue: 200,
+      changePercent: (200 / 1500) * 100,
+    });
     // 10/22：binance 沿用 300 + max 200 = 500；10/23：binance 500 + max 沿用 200 = 700
     expect(
       points.map(({ date, crypto, selectedTotal }) => ({
@@ -157,18 +160,37 @@ describe("淨資產走勢的加密貨幣系列", () => {
   });
 });
 
-it("選取歷史日期後以該日比較，缺少目標日則採用之前最近一筆", () => {
+it("比較選取日期與最新紀錄，選取最新時改比較區間起點", () => {
   const points = [
     { date: "2026-02-27", selectedTotal: 100 },
-    { date: "2026-03-30", selectedTotal: 130 },
+    { date: "2026-03-15", selectedTotal: 130 },
     { date: "2026-03-31", selectedTotal: 160 },
   ];
-  expect(getNetWorthComparison(points, "month", points[1])).toMatchObject({
-    currentDate: "2026-03-30",
-    targetDate: "2026-02-28",
-    previousDate: "2026-02-27",
+  expect(getNetWorthComparison(points, points[1])).toEqual({
+    previousDate: "2026-03-15",
+    currentDate: "2026-03-31",
     changeValue: 30,
-    changePercent: 30,
+    changePercent: (30 / 130) * 100,
   });
-  expect(getNetWorthComparison(points, "day", points[0])).toBeNull();
+  expect(getNetWorthComparison(points, points[2])).toEqual({
+    previousDate: "2026-02-27",
+    currentDate: "2026-03-31",
+    changeValue: 60,
+    changePercent: 60,
+  });
+  expect(
+    getNetWorthComparison(
+      [
+        { date: "2026-03-01", selectedTotal: 0 },
+        { date: "2026-03-31", selectedTotal: 50 },
+      ],
+      undefined,
+    ),
+  ).toEqual({
+    previousDate: "2026-03-01",
+    currentDate: "2026-03-31",
+    changeValue: 50,
+    changePercent: null,
+  });
+  expect(getNetWorthComparison([points[0]], points[0])).toBeNull();
 });

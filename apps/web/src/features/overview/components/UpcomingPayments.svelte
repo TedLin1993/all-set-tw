@@ -76,16 +76,17 @@
       name: item.name,
       amount: item.amount ?? item.statementAmount,
       currency: item.currency,
-      label:
-        item.kind === "loan"
-          ? "預計扣款"
-          : item.amount == null
-            ? "帳單金額"
-            : "剩餘應繳",
+      variable: false,
+      label: item.kind === "loan" ? "預計扣款" : "",
       icon: item.kind === "card" ? CreditCard : House,
       warning: item.state === "collection_failed" || item.shortfall != null,
       status: status(item),
       detail: [
+        item.kind === "card" && item.amount != null
+          ? `剩餘應繳 ${formatCurrency(item.amount, item.currency)}`
+          : item.kind === "card" &&
+            item.statementAmount != null &&
+            `帳單金額 ${formatCurrency(item.statementAmount, item.currency)}`,
         item.paymentAccount && `扣款帳戶 ${item.paymentAccount.name}`,
         item.amount != null &&
           item.statementAmount != null &&
@@ -116,7 +117,8 @@
         name: recurring?.preferences[item.key]?.name || item.name,
         amount: item.amount,
         currency: item.currency,
-        label: "預估金額",
+        variable: item.variable,
+        label: "",
         icon: Repeat2,
         warning: false,
         status: `${item.kind} · 定期支出`,
@@ -125,7 +127,7 @@
             .filter(Boolean)
             .join(" ") || "未指定扣款帳戶",
           item.interval === 1 ? "每月" : `每 ${item.interval} 個月`,
-          "日期與金額為預估",
+          item.variable ? "日期與金額為預估" : "日期為預估",
         ].join(" · "),
       });
     }
@@ -133,7 +135,7 @@
   });
 </script>
 
-<section aria-label="即將付款" class="min-w-0">
+<section aria-label="即將付款" class="@container min-w-0">
   <div class="mb-3 flex items-baseline gap-2">
     <h2 class="text-base font-semibold">即將付款</h2>
     <span class="text-caption text-subtle"
@@ -142,7 +144,7 @@
     >
   </div>
   <div
-    class="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-card px-3 md:px-6"
+    class="divide-y divide-ink/10 rounded-2xl border border-ink/10 bg-card px-3 @xl:px-6"
   >
     {#if loading}
       <p class="py-5 text-sm text-subtle">載入付款資料中…</p>
@@ -157,18 +159,18 @@
         {@const date = row.date.slice(5).replace("-", "/")}
         <details class="group">
           <summary
-            class="flex cursor-pointer list-none items-center gap-2 py-3.5 text-sm hover:text-steel md:gap-4 [&::-webkit-details-marker]:hidden"
+            class="flex cursor-pointer list-none items-center gap-2 py-3.5 text-sm hover:text-steel @xl:gap-4 [&::-webkit-details-marker]:hidden"
           >
             <time
               datetime={row.date}
-              class="grid w-11 shrink-0 gap-1 font-medium tabular-nums text-steel md:w-14"
+              class="grid w-11 shrink-0 gap-1 font-medium tabular-nums text-steel @xl:w-14"
             >
               {row.offset === 0 ? "今天" : row.offset === 1 ? "明天" : date}
               <span class="text-caption font-normal text-subtle"
                 >{row.offset < 2 ? date : `${row.offset} 天後`}</span
               >
             </time>
-            <Icon class="hidden size-5 shrink-0 text-steel sm:block" />
+            <Icon class="hidden size-5 shrink-0 text-steel @md:block" />
             <span class="grid min-w-0 gap-1 wrap-anywhere">
               <span class="font-semibold">{row.name}</span>
               <span
@@ -183,17 +185,20 @@
               <span class="font-semibold wrap-anywhere"
                 >{row.amount == null
                   ? "—"
-                  : formatCurrency(row.amount, row.currency)}</span
+                  : (row.variable ? "約 " : "") +
+                    formatCurrency(row.amount, row.currency)}</span
               >
-              <span class="text-caption text-subtle"
-                >{row.amount == null ? "金額未知" : row.label}</span
-              >
+              {#if row.amount == null || row.label}
+                <span class="text-caption text-subtle"
+                  >{row.amount == null ? "金額未知" : row.label}</span
+                >
+              {/if}
             </span>
             <ChevronDown
               class="size-4 shrink-0 text-subtle group-open:rotate-180"
             />
           </summary>
-          <div class="pl-13 text-caption md:pl-18">
+          <div class="pl-13 text-caption @xl:pl-18">
             {#if row.detail}<p
                 class="leading-relaxed wrap-anywhere text-subtle"
               >

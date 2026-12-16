@@ -4,17 +4,6 @@ export type NetWorthAssetType =
   "stock" | "fund" | "crypto" | "deposit" | "manual";
 export type NetWorthDisplayMode = "sum" | "breakdown";
 export type NetWorthTimeframe = "1M" | "3M" | "6M" | "1Y" | "ALL";
-export type NetWorthComparisonPeriod = "day" | "week" | "month";
-
-export const NET_WORTH_COMPARISON_PERIODS: Array<{
-  key: NetWorthComparisonPeriod;
-  label: string;
-  days?: number;
-}> = [
-  { key: "day", label: "較昨日", days: 1 },
-  { key: "week", label: "較上週", days: 7 },
-  { key: "month", label: "較上月" },
-];
 
 export interface NetWorthChartPoint {
   date: string;
@@ -31,11 +20,8 @@ export interface NetWorthChartPoint {
 }
 
 export interface NetWorthComparison {
-  currentDate: string;
-  currentValue: number;
-  targetDate: string;
   previousDate: string;
-  previousValue: number;
+  currentDate: string;
   changeValue: number;
   changePercent: number | null;
 }
@@ -166,58 +152,27 @@ export function getStockUnrealizedPnl(point: NetWorthChartPoint) {
   };
 }
 
-function subtractDays(date: string, days: number) {
-  const value = new Date(`${date}T00:00:00Z`);
-  value.setUTCDate(value.getUTCDate() - days);
-  return value.toISOString().slice(0, 10);
-}
-
-function subtractCalendarMonth(date: string) {
-  const value = new Date(`${date}T00:00:00Z`);
-  const originalDay = value.getUTCDate();
-  value.setUTCDate(1);
-  value.setUTCMonth(value.getUTCMonth() - 1);
-  const lastDay = new Date(
-    Date.UTC(value.getUTCFullYear(), value.getUTCMonth() + 1, 0),
-  ).getUTCDate();
-  value.setUTCDate(Math.min(originalDay, lastDay));
-  return value.toISOString().slice(0, 10);
-}
-
-/** 以選取日為準，在依日期升冪排列的完整走勢中往前找最近的有效快照。 */
+/**
+ * 比較選定日期與目前（圖表最新點）的資產變化。
+ * 選定最新點（預設狀態）時改以圖表區間起點與目前比較；少於兩筆資料時回傳 null。
+ */
 export function getNetWorthComparison(
   points: NetWorthChartPoint[],
-  period: NetWorthComparisonPeriod,
-  current: NetWorthChartPoint | undefined,
+  selected: NetWorthChartPoint | undefined,
 ): NetWorthComparison | null {
-  const option = NET_WORTH_COMPARISON_PERIODS.find(
-    (option) => option.key === period,
-  );
-  if (!option || !current) return null;
-  const targetDate =
-    option.days === undefined
-      ? subtractCalendarMonth(current.date)
-      : subtractDays(current.date, option.days);
-  let previous: NetWorthChartPoint | undefined;
-  for (let i = points.length - 1; i >= 0; i--) {
-    if (points[i].date <= targetDate) {
-      previous = points[i];
-      break;
-    }
-  }
-  if (!previous) return null;
+  if (points.length < 2) return null;
+  const current = points.at(-1)!;
+  const previous =
+    selected && selected.date < current.date ? selected : points[0];
   const changeValue = current.selectedTotal - previous.selectedTotal;
   return {
-    currentDate: current.date,
-    currentValue: current.selectedTotal,
-    targetDate,
     previousDate: previous.date,
-    previousValue: previous.selectedTotal,
+    currentDate: current.date,
     changeValue,
     changePercent:
-      previous.selectedTotal === 0
-        ? null
-        : (changeValue / Math.abs(previous.selectedTotal)) * 100,
+      previous.selectedTotal > 0
+        ? (changeValue / previous.selectedTotal) * 100
+        : null,
   };
 }
 

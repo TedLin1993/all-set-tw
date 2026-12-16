@@ -841,6 +841,7 @@ test("即將付款依期限列出卡費、貸款與非刷卡定期支出，隱�
           kind: "生活帳單",
           currency: "TWD",
           amount: 200,
+          variable: false,
           interval: 1,
         })),
       },
@@ -849,13 +850,18 @@ test("即將付款依期限列出卡費、貸款與非刷卡定期支出，隱�
   await page.goto("/#/overview");
   const panel = page.getByRole("region", { name: "即將付款" });
   await expect(panel.locator("summary")).toHaveText([
-    /今天.*管理費/,
-    /扣款帳戶餘額足夠.*帳單金額/,
+    /今天.*管理費.*定期支出\s*NT\$200/,
+    /扣款帳戶餘額足夠.*NT\$2,100/,
     /01\/04.*扣款帳戶差 NT\$1,000.*NT\$4,000/,
   ]);
+  await expect(
+    panel.locator("summary").filter({ hasText: /帳單金額|剩餘應繳/ }),
+  ).toHaveCount(0);
   await panel.getByText("範例銀行信用卡").click();
+  await expect(panel.getByText(/帳單金額 NT\$2,100/)).toBeVisible();
   await expect(panel.getByText("已繳金額未知，按全額估算")).toBeVisible();
   await panel.getByText("測試銀行信用卡").click();
+  await expect(panel.getByText(/剩餘應繳 NT\$4,000/)).toBeVisible();
   await expect(
     panel.getByText(/本期帳單 NT\$5,000 · 已繳 NT\$1,000/),
   ).toBeVisible();
