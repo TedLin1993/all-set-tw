@@ -7,7 +7,6 @@ import {
 import type { SyncWriteRecord } from "./persistence";
 import {
   MOVE_RECURRING_SOURCE,
-  recurringSourcesCompatible,
   PREFERENCE_COPY_ON_CONFLICT,
 } from "./transaction-merge";
 
@@ -100,7 +99,6 @@ function mergeUnbilledCardStatements(
       LEFT JOIN invoice_transaction_preferences new_invoice
         ON new_invoice.transaction_id = r.new_id AND new_invoice.decision = 'linked'
       WHERE r.old_id <> r.new_id
-        AND ${recurringSourcesCompatible("r.old_id", "r.new_id")}
         AND (old_invoice.invoice_id IS NULL OR new_invoice.invoice_id IS NULL)
         /* settings guard */
     )`;

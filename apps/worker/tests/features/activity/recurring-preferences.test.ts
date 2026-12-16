@@ -7,6 +7,8 @@ import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import { taipeiDay } from "../../../src/features/bank/stale-authorization";
 import { shiftMonth } from "../../../src/features/activity/recurring";
 import {
+  beginRecurringSnapshot,
+  saveManualRecurring,
   finishRecurringSnapshot,
   readRecurringSnapshot,
   saveRecurringPreference,
@@ -302,9 +304,9 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       transactionId: pending.recordKey,
       accountId: account.recordKey,
       name: "自訂名稱",
-      kind: "生活帳單",
+      kind: "生活帳單" as const,
       amount: 300,
-      interval: 1,
+      interval: 1 as const,
       next: shiftMonth(month, -2) + "-01",
     };
     expect(
@@ -327,7 +329,30 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
     });
     const posted = [2, 1, 0].map((n) => charge(n, "posted"));
     const stale = charge(3, "pending");
-    await persistStagedSyncWrite(db, { records: [account, ...posted, stale] });
+    await persistStagedSyncWrite(db, { records: [account, stale] });
+    const inFlight = (await beginRecurringSnapshot(db, true))!;
+    expect(inFlight.items).toEqual([]);
+    await persistStagedSyncWrite(db, { records: [account, ...posted] });
+    // 模擬資格讀取後，同帳戶出現新的入帳交易，寫入時須重驗基準日。
+    expect(
+      await saveManualRecurring(
+        db,
+        { ...input, transactionId: stale.recordKey },
+        undefined,
+        {
+          amount: -300,
+          currency: "TWD",
+          status: "pending",
+          token: inFlight.token,
+        },
+      ),
+    ).toBeNull();
+    const second = await request("/manual", {
+      ...input,
+      transactionId: posted[0].recordKey,
+      name: "第二份設定",
+    });
+    expect(second.status).toBe(200);
     expect(
       (await request("/manual", { ...input, transactionId: stale.recordKey }))
         .status,
@@ -338,7 +363,15 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       )
       .bind(posted[0].recordKey, pending.recordKey)
       .run();
+    expect(
+      await finishRecurringSnapshot(db, inFlight.token, [], now, true),
+    ).toBe(false);
+    expect((await readRecurringSnapshot(db))?.analyzedAt).toBe(
+      inFlight.analyzedAt,
+    );
     expect(await (await request()).json()).toMatchObject({
+      monthly: 300,
+      paused: [{ name: "第二份設定", sourceConflict: true }],
       active: [
         {
           amount: 300,
@@ -359,6 +392,7 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       .run();
     expect(await (await request()).json()).toMatchObject({
       active: [{ mergedKey: id, currency: "USD" }],
+      paused: [{ name: "第二份設定", sourceConflict: true }],
     });
     const links = () =>
       db

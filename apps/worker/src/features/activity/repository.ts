@@ -26,6 +26,7 @@ import {
 import { alias } from "drizzle-orm/sqlite-core";
 import {
   activityDateKey,
+  STALE_CARD_AUTHORIZATION_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   normalizeFinancialDate,
@@ -36,6 +37,7 @@ import {
 } from "@taiwan-fin-hub/shared";
 import {
   bankTransactionDay,
+  bankTransactionDaySql,
   visibleBankTransactionFilter,
 } from "../bank/repository";
 import { invoiceDay, invoiceDayInRange } from "../invoices/repository";
@@ -283,7 +285,8 @@ export async function listManualRecurring(db: D1Database) {
       },
     })
     .from(plans)
-    .leftJoin(tx, eq(tx.id, plans.transactionId));
+    .leftJoin(tx, eq(tx.id, plans.transactionId))
+    .orderBy(sql`manual_recurring_expenses.rowid`);
   return rows.map(
     ({
       plan: { id, name, kind, amount, interval, next, accountId, currency },
@@ -333,6 +336,14 @@ export async function saveManualRecurring(
         WHERE txn.id = ? AND txn.account_id = ? AND txn.currency = ? AND txn.amount = ?
           AND txn.status = ? AND (txn.status <> 'pending' OR txn.matched_transaction_id IS NULL) AND txn.transfer_peer_id IS NULL
           AND account.canonical_account_id IS NULL
+          AND (txn.status <> 'pending' OR account.account_type IS NOT 'credit' OR
+            date(${bankTransactionDaySql}, '+${STALE_CARD_AUTHORIZATION_MAX_DAYS} days') >= max(
+              coalesce((SELECT CASE WHEN length(as_of_at) = 10 THEN as_of_at ELSE date(as_of_at, '+8 hours') END
+                FROM bank_balance_snapshots WHERE account_id = account.id
+                ORDER BY as_of_at DESC, updated_at DESC LIMIT 1), ''),
+              coalesce((SELECT max(${bankTransactionDaySql}) FROM bank_transactions txn
+                WHERE txn.account_id = account.id AND txn.status = 'posted'), '')
+            ))
           AND EXISTS (SELECT 1 FROM recurring_expense_snapshot WHERE token = ? AND analyzed_at IS NOT NULL)`,
         )
         .bind(
@@ -475,6 +486,7 @@ export async function finishRecurringSnapshot(
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
       WHERE snapshot.token = ? AND plan.account_id = item.value ->> '$.accountId'
+      ORDER BY plan.rowid
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
       WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id
         AND NOT EXISTS (SELECT 1 FROM recurring_expense_preferences existing WHERE existing.manual_id = excluded.manual_id)`,

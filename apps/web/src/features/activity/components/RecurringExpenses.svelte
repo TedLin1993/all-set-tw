@@ -539,7 +539,11 @@
             <div class="min-w-0 break-words">
               <strong>扣款待確認 · {name(item)}</strong>
               <p class="font-semibold">{monthlyAmount(item)}</p>
-              <p class="text-caption">連續兩期未見扣款，暫不計入預估。</p>
+              <p class="text-caption">
+                {item.sourceConflict
+                  ? "同一筆扣款已有其他設定，這項暫不計入預估。"
+                  : "連續兩期未見扣款，暫不計入預估。"}
+              </p>
             </div>
             <button
               class="min-h-11 shrink-0 font-semibold"
@@ -766,7 +770,9 @@
                     平均每月 {monthlyAmount(selected)}
                   </span>
                   <span class="mt-1 block text-caption text-subtle">
-                    {#if selected.stopped}
+                    {#if selected.sourceConflict}
+                      這筆扣款有多份設定，請保留需要的項目並刪除重複設定。
+                    {:else if selected.stopped}
                       扣款待確認 · 最後扣款 {selected.history[0].date} · {formatMoney(
                         selected.history[0].amount,
                         selected.currency,

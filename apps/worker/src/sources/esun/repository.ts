@@ -38,13 +38,8 @@ const ESUN_DUPLICATE_TRANSACTIONS_CTE = `WITH duplicates AS (
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
 ),
-conflicts AS (
-  SELECT d.new_id FROM duplicates d JOIN manual_recurring_expenses plan ON plan.transaction_id = d.old_id
-  WHERE d.new_id IS NOT NULL GROUP BY d.new_id HAVING COUNT(*) > 1
-),
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
-    AND new_id NOT IN (SELECT new_id FROM conflicts)
 )`;
 
 export function reconcileEsunLifecycleShadowStatements(db: D1Database) {
@@ -244,7 +239,7 @@ export function reconcileEsunCreditAccountStatements(db: D1Database) {
     DELETE FROM ai_classifications WHERE transaction_id IN (SELECT old_id FROM merges)`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE}
     DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
-    `UPDATE OR IGNORE bank_transactions
+    `UPDATE bank_transactions
     SET account_id = '${ESUN_MAIN_ACCOUNT_ID}'
     WHERE connector_id = 'esun'
       AND account_id IN (${LEGACY_ESUN_CARD_ACCOUNT_IDS_SQL})`,

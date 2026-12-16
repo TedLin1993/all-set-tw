@@ -296,7 +296,7 @@ export const manualRecurringExpenses = sqliteTable(
     ),
   },
   (table) => [
-    uniqueIndex("idx_manual_recurring_transaction").on(table.transactionId),
+    index("idx_manual_recurring_transaction").on(table.transactionId),
     check("manual_recurring_expenses_check_1", sql`amount > 0`),
     check(
       "manual_recurring_expenses_check_2",

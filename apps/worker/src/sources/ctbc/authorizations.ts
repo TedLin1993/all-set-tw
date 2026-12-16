@@ -7,10 +7,7 @@ import {
   matchCardAuthorizations,
   matchCrossDayCardAuthorizations,
 } from "../../features/sync/card-authorization-matching";
-import {
-  CARD_LINKS,
-  cardTransactionPreferenceStatements,
-} from "../../features/sync/card-authorization-write";
+import { cardTransactionPreferenceStatements } from "../../features/sync/card-authorization-write";
 import type { SyncWriteRecord } from "../../features/sync/persistence";
 
 type Row = Record<string, unknown> & {
@@ -397,14 +394,14 @@ export async function prepareCtbcAuthorizationWrite(
           card_name = COALESCE(card_name, json_extract(link.value, '$.postedCardName')),
           raw_payload = json_set(raw_payload, '$.authorizationMatched', json('true'), '$.syncSourceId', json_extract(link.value, '$.postedSourceId')),
           matched_transaction_id = NULL
-        FROM ${CARD_LINKS} link
+        FROM json_each(?) link
         WHERE connector_id = 'ctbc' AND bank_transactions.id = json_extract(link.value, '$.id')`,
         )
         .bind(linksJson),
       db
         .prepare(
           `UPDATE manual_recurring_expenses SET transaction_id = link.value ->> '$.id'
-        FROM ${CARD_LINKS} link WHERE transaction_id = link.value ->> '$.posted'`,
+        FROM json_each(?) link WHERE transaction_id = link.value ->> '$.posted'`,
         )
         .bind(linksJson),
       ...cardTransactionPreferenceStatements(
@@ -418,13 +415,13 @@ export async function prepareCtbcAuthorizationWrite(
       db
         .prepare(
           `UPDATE bank_transactions SET matched_transaction_id = NULL
-        WHERE matched_transaction_id IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS})`,
+        WHERE matched_transaction_id IN (SELECT json_extract(value, '$.posted') FROM json_each(?))`,
         )
         .bind(linksJson),
       db
         .prepare(
           `DELETE FROM invoice_transaction_preferences
-        WHERE transaction_id IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS})
+        WHERE transaction_id IN (SELECT json_extract(value, '$.posted') FROM json_each(?))
           AND decision <> 'linked'`,
         )
         .bind(linksJson),
@@ -432,21 +429,21 @@ export async function prepareCtbcAuthorizationWrite(
         .prepare(
           `DELETE FROM classification_overrides
         WHERE target_type = 'bank_transaction'
-          AND target_id IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS})`,
+          AND target_id IN (SELECT json_extract(value, '$.posted') FROM json_each(?))`,
         )
         .bind(linksJson),
       db
         .prepare(
           `DELETE FROM bank_transaction_preferences
-        WHERE transaction_id IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS})`,
+        WHERE transaction_id IN (SELECT json_extract(value, '$.posted') FROM json_each(?))`,
         )
         .bind(linksJson),
       db
         .prepare(
           `DELETE FROM bank_transactions
         WHERE connector_id = 'ctbc'
-          AND id IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS})
-          AND id NOT IN (SELECT json_extract(value, '$.id') FROM ${CARD_LINKS})`,
+          AND id IN (SELECT json_extract(value, '$.posted') FROM json_each(?))
+          AND id NOT IN (SELECT json_extract(value, '$.id') FROM json_each(?))`,
         )
         .bind(linksJson, linksJson),
     ],

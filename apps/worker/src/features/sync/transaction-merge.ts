@@ -12,13 +12,6 @@ export const PREFERENCE_COPY_ON_CONFLICT = `ON CONFLICT(transaction_id) DO UPDAT
   WHERE (bank_transaction_preferences.excluded_from_calculation IS NULL AND excluded.excluded_from_calculation IS NOT NULL)
     OR (excluded.note IS NOT NULL AND excluded.note IS NOT bank_transaction_preferences.note)`;
 
-// 僅由內部固定 SQL 傳入欄位。兩端都有定期支出時須整對保留，不可只略過引用移轉。
-export function recurringSourcesCompatible(oldId: string, newId: string) {
-  return `NOT EXISTS (SELECT 1 FROM manual_recurring_expenses old_plan
-    JOIN manual_recurring_expenses new_plan ON new_plan.transaction_id = ${newId}
-    WHERE old_plan.transaction_id = ${oldId})`;
-}
-
 export const MOVE_RECURRING_SOURCE = `UPDATE manual_recurring_expenses
   SET transaction_id = m.new_id, account_id = target.account_id
   FROM merges m JOIN bank_transactions target ON target.id = m.new_id
@@ -54,7 +47,6 @@ export function mergeLegacyTransactionStatements(
       LEFT JOIN invoice_transaction_preferences new_invoice
         ON new_invoice.transaction_id = c.new_id AND new_invoice.decision = 'linked'
       WHERE c.old_count = 1 AND c.new_count = 1 AND c.old_id <> c.new_id
-        AND ${recurringSourcesCompatible("c.old_id", "c.new_id")}
         AND (old_pref.excluded_from_calculation IS NULL OR new_pref.excluded_from_calculation IS NULL
           OR old_pref.excluded_from_calculation = new_pref.excluded_from_calculation)
         AND (old_category.id IS NULL OR new_category.id IS NULL

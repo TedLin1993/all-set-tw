@@ -31,7 +31,7 @@ async function recurringSnapshot(
     else if (saved?.items && saved.analyzedAt)
       return { items: saved.items, analyzedAt: saved.analyzedAt };
   }
-  const snapshot = await beginRecurringSnapshot(db, refresh);
+  const snapshot = await beginRecurringSnapshot(db, persistLinks);
   if (!snapshot) throw new Error("無法建立定期支出快照。");
   if (!refresh && snapshot.items && snapshot.analyzedAt)
     return { items: snapshot.items, analyzedAt: snapshot.analyzedAt };
@@ -52,6 +52,8 @@ async function recurringSnapshot(
     )
   )
     return { items, analyzedAt };
+  // 讀取補建的快照沒有寫入合併關係，不能當成主動分析成功。
+  if (persistLinks) throw new Error("定期支出資料更新中，請重試。");
   const latest = await readRecurringSnapshot(db);
   if (
     latest?.items &&

@@ -59,6 +59,7 @@ export type RecurringExpense = {
   amount: number;
   variable: boolean;
   stopped: boolean;
+  sourceConflict?: boolean;
   priceChanged: boolean;
   duplicate: boolean;
 };

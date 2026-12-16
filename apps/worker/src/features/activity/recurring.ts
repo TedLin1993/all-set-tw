@@ -360,6 +360,10 @@ export function recurringSummary(
       kind: pref?.kind ?? plan?.kind ?? item.kind,
     };
   });
+  // 銀行去重後保留所有設定，已合併者優先，否則先建立的設定繼續計入。
+  const claimed = new Set(
+    manual.filter((p) => linked.has(p.id)).map((p) => p.source?.transactionId),
+  );
   const plans: RecurringExpense[] = manual
     .filter((plan) => !linked.has(plan.id))
     .map(({ id, source, ...plan }) => ({
@@ -381,6 +385,11 @@ export function recurringSummary(
       duplicate: false,
       stopped: false,
     }));
+  for (const plan of plans) {
+    if (!plan.sourceTransactionId) continue;
+    if (claimed.has(plan.sourceTransactionId)) plan.sourceConflict = true;
+    claimed.add(plan.sourceTransactionId);
+  }
   const suggestions: { manualKey: string; autoKey: string }[] = [];
   for (const item of [...detected, ...plans].sort((a, b) =>
     a.next.localeCompare(b.next),
@@ -393,13 +402,13 @@ export function recurringSummary(
       excluded.push(item);
       continue;
     }
-    if (item.stopped) {
+    if (item.stopped || item.sourceConflict) {
       paused.push(item);
       continue;
     }
     if (!item.manual && !item.mergedKey) {
       for (const plan of plans)
-        if (similar(plan, item, pref))
+        if (!plan.sourceConflict && similar(plan, item, pref))
           suggestions.push({ manualKey: plan.key, autoKey: item.key });
     }
     active.push(item);
