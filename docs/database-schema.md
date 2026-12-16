@@ -10,8 +10,8 @@
 
 - Tables：39
 - Explicit indexes：54
-- Other objects：2
-- Migrations：85
+- Other objects：5
+- Migrations：86
 
 ## Tables
 
@@ -1250,7 +1250,7 @@ CREATE TABLE "manual_assets" (
 | 6 | `interval_months` | 每期間隔月數。 | INTEGER | NO | — | — | — |
 | 7 | `next_date` | 推算未來各期的基準扣款日。 | TEXT | NO | — | — | — |
 | 8 | `currency` | 每期金額幣別，預設為新台幣。 | TEXT | NO | 'TWD' | — | — |
-| 9 | `transaction_id` | 建立預估的來源扣款交易，入帳後改指向入帳交易。 | TEXT | YES | — | — | — |
+| 9 | `transaction_id` | 隨換號移轉的來源扣款交易，實際扣款金額與幣別取自該交易，獨立於預估。 | TEXT | YES | — | — | — |
 
 #### Foreign keys
 
@@ -2038,7 +2038,10 @@ CREATE TABLE "tdcc_sync_runs" (
 
 | Type | Name | Definition |
 | --- | --- | --- |
-| trigger | `recurring_authorization_posted` | CREATE TRIGGER recurring_authorization_posted<br>AFTER UPDATE OF matched_transaction_id ON bank_transactions<br>WHEN NEW.status = 'pending' AND NEW.matched_transaction_id IS NOT NULL<br>BEGIN<br>  UPDATE OR IGNORE manual_recurring_expenses<br>  SET transaction_id = NEW.matched_transaction_id<br>  WHERE transaction_id = NEW.id;<br>END |
+| trigger | `invalidate_recurring_source` | CREATE TRIGGER invalidate_recurring_source<br>AFTER DELETE ON bank_transactions<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET analyzed_at = NULL, token = lower(hex(randomblob(16)))<br>  WHERE instr(items, json_quote(OLD.id)) > 0;<br>END |
+| trigger | `protect_recurring_source` | CREATE TRIGGER protect_recurring_source<br>BEFORE DELETE ON bank_transactions<br>WHEN OLD.connector_id <> 'manual'<br>  AND EXISTS (SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = OLD.id)<br>BEGIN<br>  SELECT RAISE(ABORT, 'Recurring source must be transferred before deletion');<br>END |
+| trigger | `recurring_account_moved` | CREATE TRIGGER recurring_account_moved<br>AFTER UPDATE OF account_id ON bank_transactions<br>WHEN NEW.account_id <> OLD.account_id<br>BEGIN<br>  UPDATE manual_recurring_expenses SET account_id = NEW.account_id WHERE transaction_id = NEW.id;<br>END |
+| trigger | `recurring_authorization_posted` | CREATE TRIGGER recurring_authorization_posted<br>AFTER UPDATE OF matched_transaction_id ON bank_transactions<br>WHEN NEW.status = 'pending' AND NEW.matched_transaction_id IS NOT NULL<br>  AND NEW.matched_transaction_id IS NOT OLD.matched_transaction_id<br>BEGIN<br>  UPDATE manual_recurring_expenses<br>  SET transaction_id = NEW.matched_transaction_id,<br>      account_id = (SELECT account_id FROM bank_transactions WHERE id = NEW.matched_transaction_id)<br>  WHERE transaction_id = NEW.id;<br>  UPDATE recurring_expense_snapshot<br>  SET analyzed_at = NULL, token = lower(hex(randomblob(16)))<br>  WHERE instr(items, json_quote(OLD.id)) > 0;<br>END |
 | trigger | `remove_recurring_bank_account` | CREATE TRIGGER remove_recurring_bank_account<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      items = CASE WHEN items IS NOT NULL THEN (<br>        SELECT json_group_array(json(value)) FROM json_each(items)<br>        WHERE json_extract(value, '$.accountId') <> OLD.id<br>      ) END;<br>END |
 
 ## Migration history
@@ -2130,6 +2133,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0085_consolidate_esun_credit_account.sql`](../apps/worker/migrations/0085_consolidate_esun_credit_account.sql)
 - [`0086_recurring_expenses.sql`](../apps/worker/migrations/0086_recurring_expenses.sql)
 - [`0087_recurring_source.sql`](../apps/worker/migrations/0087_recurring_source.sql)
+- [`0088_recurring_source_handoff.sql`](../apps/worker/migrations/0088_recurring_source_handoff.sql)
 
 ## 程式碼導覽
 

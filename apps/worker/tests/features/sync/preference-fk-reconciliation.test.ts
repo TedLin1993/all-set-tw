@@ -17,6 +17,7 @@ describe("legacy transaction merges on D1", () => {
   beforeEach(async () => {
     await db.batch(
       [
+        "manual_recurring_expenses",
         "invoice_transaction_preferences",
         "bank_transaction_preferences",
         "classification_overrides",
@@ -198,7 +199,14 @@ describe("legacy transaction merges on D1", () => {
       ).toEqual([]);
     },
   );
-  it.each(["one-to-many", "many-to-one", "invoice", "calculation", "category"])(
+  it.each([
+    "one-to-many",
+    "many-to-one",
+    "invoice",
+    "calculation",
+    "category",
+    "recurring",
+  ])(
     "preserves both transactions and decisions for %s ambiguity or conflict",
     async (conflict) => {
       await fixture();
@@ -206,6 +214,13 @@ describe("legacy transaction merges on D1", () => {
         await transaction("extra", "sinopac:card:tx:v2:2");
       if (conflict === "many-to-one")
         await transaction("extra", "sinopac:card:tx:2");
+      if (conflict === "recurring")
+        await db
+          .prepare(
+            `INSERT INTO manual_recurring_expenses(id,transaction_id,name,kind,amount,interval_months,next_date)
+          SELECT id,id,'測試','訂閱服務',100,1,'2026-01-01' FROM bank_transactions`,
+          )
+          .run();
       if (conflict === "invoice") await invoice("other", "new");
       if (conflict === "calculation")
         await db

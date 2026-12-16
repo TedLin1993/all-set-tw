@@ -3,6 +3,7 @@ import {
   recurringDue as due,
   recurringDay as dayOf,
   nextRecurringDue as nextDue,
+  includesRecurringTransaction,
   type ManualRecurringInput,
   type RecurringPreference,
   type RecurringPreferences,
@@ -336,7 +337,18 @@ export function recurringSummary(
   const linked = new Set(Object.values(prefs).map((pref) => pref.manualId));
   const detected = items.map((item) => {
     const pref = prefs[item.key];
-    const plan = byId.get(pref?.manualId ?? "");
+    // GET 補建快照只在本次回應合併，不提交追蹤設定。
+    const plan = pref?.manualId
+      ? byId.get(pref.manualId)
+      : manual.find(
+          (p) =>
+            p.source?.transactionId &&
+            p.accountId === item.accountId &&
+            !linked.has(p.id) &&
+            pref?.distinctId !== p.id &&
+            includesRecurringTransaction(item, p.source.transactionId),
+        );
+    if (plan) linked.add(plan.id);
     return {
       ...item,
       ...(plan && {

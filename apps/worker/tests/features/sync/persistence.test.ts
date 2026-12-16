@@ -152,6 +152,8 @@ describe("同步資料完整性（隔離 D1）", () => {
   beforeEach(async () => {
     await db.batch([
       ...[
+        "recurring_expense_snapshot",
+        "manual_recurring_expenses",
         "bank_transaction_preferences",
         "invoice_transaction_preferences",
         "classification_overrides",
@@ -1660,7 +1662,36 @@ describe("同步資料完整性（隔離 D1）", () => {
     const b2 = hncbTx(12, false);
     await writeHncb([hncbAccount, u1, u2]);
     // A 進帳單 b1，B 仍在未出帳 u2：只合併 u1 -> b1，u2 保留不誤合併。
+    await db
+      .prepare(
+        `INSERT INTO manual_recurring_expenses(id,transaction_id,name,kind,amount,interval_months,next_date)
+      VALUES ('plan',?,'測試','訂閱服務',100,1,'2026-01-01')`,
+      )
+      .bind(u1.recordKey)
+      .run();
+    await db
+      .prepare(
+        `INSERT OR REPLACE INTO recurring_expense_snapshot(id,token,items,analyzed_at)
+      VALUES(1,'old',?,?)`,
+      )
+      .bind(
+        JSON.stringify([{ history: [{ transactionId: u1.recordKey }] }]),
+        now,
+      )
+      .run();
     await writeHncb([b1, u2]);
+    expect(
+      await db
+        .prepare("SELECT analyzed_at,token FROM recurring_expense_snapshot")
+        .first(),
+    ).toEqual({ analyzed_at: null, token: expect.not.stringMatching(/^old$/) });
+    expect(
+      await db
+        .prepare(
+          "SELECT transaction_id FROM manual_recurring_expenses WHERE id='plan'",
+        )
+        .first("transaction_id"),
+    ).toBe(b1.recordKey);
     let hncbRows = (await listBankTransactions(db, 20)).filter(
       (row) => row.connectorId === "hncb",
     );

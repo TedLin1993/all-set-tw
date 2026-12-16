@@ -151,6 +151,9 @@ export function connectorDataDeletionStatements(
     scoped(
       `DELETE FROM ai_classifications WHERE transaction_id IN (${TRANSACTION_IDS})`,
     ),
+    scoped(
+      `UPDATE manual_recurring_expenses SET transaction_id = NULL WHERE transaction_id IN (${TRANSACTION_IDS})`,
+    ),
     scoped(`DELETE FROM bank_transactions WHERE ${ACCOUNT_DATA_SCOPE}`),
     scoped(`DELETE FROM bank_balance_snapshots WHERE ${ACCOUNT_DATA_SCOPE}`),
     scoped(`DELETE FROM credit_card_bills WHERE ${ACCOUNT_DATA_SCOPE}`),

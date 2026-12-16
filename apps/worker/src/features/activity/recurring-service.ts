@@ -1,10 +1,10 @@
 import {
+  canUseRecurringSource,
   includesRecurringTransaction,
   type ManualRecurringInput,
   type RecurringExpensesResponse,
 } from "@taiwan-fin-hub/shared";
-import { listBankTransactionsByIds } from "../bank/repository";
-import { getBankRange } from "../bank/service";
+import { getBankTransactionsByIds, getBankRange } from "../bank/service";
 import { taipeiDay } from "../bank/stale-authorization";
 import { getExchangeRates } from "../exchange-rates/service";
 import { detectRecurring, recurringSummary, shiftMonth } from "./recurring";
@@ -22,6 +22,7 @@ async function recurringSnapshot(
   today: string,
   refresh: boolean,
 ) {
+  const persistLinks = refresh;
   if (!refresh) {
     const saved = await readRecurringSnapshot(db);
     // 舊快照沒有交易識別碼，首次讀取時補建一次。
@@ -41,7 +42,15 @@ async function recurringSnapshot(
   });
   const items = detectRecurring(data, today, snapshot.items ?? []);
   const analyzedAt = new Date().toISOString();
-  if (await finishRecurringSnapshot(db, snapshot.token, items, analyzedAt))
+  if (
+    await finishRecurringSnapshot(
+      db,
+      snapshot.token,
+      items,
+      analyzedAt,
+      persistLinks,
+    )
+  )
     return { items, analyzedAt };
   const latest = await readRecurringSnapshot(db);
   if (
@@ -90,16 +99,17 @@ export async function createManualRecurring(
   input: ManualRecurringInput,
 ) {
   if (!input.transactionId) return saveManualRecurring(db, input);
+  await recurringSnapshot(db, taipeiDay(new Date().toISOString())!, false);
   const [rows, snapshot] = await Promise.all([
-    listBankTransactionsByIds(db, [input.transactionId]),
+    getBankTransactionsByIds(db, [input.transactionId]),
     readRecurringSnapshot(db),
   ]);
   const tx = rows[0];
   if (
     !tx ||
     tx.accountId !== input.accountId ||
-    tx.amount >= 0 ||
-    tx.transferPeerId ||
+    !snapshot?.analyzedAt ||
+    !canUseRecurringSource(tx) ||
     !(tx.authorizedAt || tx.postedDate)
   )
     return null;
@@ -107,5 +117,10 @@ export async function createManualRecurring(
     snapshot?.items?.some((item) => includesRecurringTransaction(item, tx.id))
   )
     return null;
-  return saveManualRecurring(db, input, undefined, tx.currency);
+  return saveManualRecurring(db, input, undefined, {
+    currency: tx.currency,
+    amount: tx.amount,
+    status: tx.status,
+    token: snapshot.token,
+  });
 }

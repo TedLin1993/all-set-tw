@@ -1,4 +1,7 @@
-import { mergeLegacyTransactionStatements } from "../../features/sync/transaction-merge";
+import {
+  MOVE_RECURRING_SOURCE,
+  mergeLegacyTransactionStatements,
+} from "../../features/sync/transaction-merge";
 
 const ESUN_MAIN_ACCOUNT_ID = "esun:credit:esun:main";
 
@@ -35,8 +38,13 @@ const ESUN_DUPLICATE_TRANSACTIONS_CTE = `WITH duplicates AS (
     AND a.account_type = 'credit'
     AND a.source_id LIKE 'credit:esun:%'
 ),
+conflicts AS (
+  SELECT d.new_id FROM duplicates d JOIN manual_recurring_expenses plan ON plan.transaction_id = d.old_id
+  WHERE d.new_id IS NOT NULL GROUP BY d.new_id HAVING COUNT(*) > 1
+),
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
+    AND new_id NOT IN (SELECT new_id FROM conflicts)
 )`;
 
 export function reconcileEsunLifecycleShadowStatements(db: D1Database) {
@@ -161,6 +169,7 @@ export function reconcileEsunCreditAccountStatements(db: D1Database) {
       c.input_hash, c.model, c.created_at, c.updated_at
     FROM merges m
     JOIN ai_classifications c ON c.transaction_id = m.old_id`,
+    `${ESUN_DUPLICATE_TRANSACTIONS_CTE} ${MOVE_RECURRING_SOURCE}`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE}
     UPDATE invoice_transaction_preferences
     SET transaction_id = (
@@ -235,7 +244,7 @@ export function reconcileEsunCreditAccountStatements(db: D1Database) {
     DELETE FROM ai_classifications WHERE transaction_id IN (SELECT old_id FROM merges)`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE}
     DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
-    `UPDATE bank_transactions
+    `UPDATE OR IGNORE bank_transactions
     SET account_id = '${ESUN_MAIN_ACCOUNT_ID}'
     WHERE connector_id = 'esun'
       AND account_id IN (${LEGACY_ESUN_CARD_ACCOUNT_IDS_SQL})`,

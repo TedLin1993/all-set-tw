@@ -276,6 +276,7 @@ export async function listManualRecurring(db: D1Database) {
       charge: {
         id: tx.id,
         amount: tx.amount,
+        currency: tx.currency,
         authorizedAt: tx.authorizedAt,
         postedDate: tx.postedDate,
         status: tx.status,
@@ -299,6 +300,7 @@ export async function listManualRecurring(db: D1Database) {
       source: charge
         ? {
             transactionId: charge.id,
+            currency: charge.currency,
             date: activityDateKey({
               source: "bank",
               date: charge.authorizedAt || charge.postedDate || "",
@@ -315,14 +317,44 @@ export async function saveManualRecurring(
   db: D1Database,
   input: ManualRecurringInput,
   id?: string,
-  currency = "TWD",
+  source?: { currency: string; token: string; amount: number; status: string },
 ) {
   const client = createDrizzle(db);
   if (!id) {
     const key = crypto.randomUUID();
+    if (source && input.transactionId) {
+      // 讀取與寫入之間若已轉入帳、換號或重新分析，拒絕舊選擇，讓使用者重新確認。
+      const result = await db
+        .prepare(
+          `INSERT OR IGNORE INTO manual_recurring_expenses
+        (id,name,kind,amount,interval_months,next_date,account_id,currency,transaction_id)
+        SELECT ?,?,?,?,?,?,txn.account_id,txn.currency,txn.id
+        FROM bank_transactions txn JOIN bank_accounts account ON account.id = txn.account_id
+        WHERE txn.id = ? AND txn.account_id = ? AND txn.currency = ? AND txn.amount = ?
+          AND txn.status = ? AND (txn.status <> 'pending' OR txn.matched_transaction_id IS NULL) AND txn.transfer_peer_id IS NULL
+          AND account.canonical_account_id IS NULL
+          AND EXISTS (SELECT 1 FROM recurring_expense_snapshot WHERE token = ? AND analyzed_at IS NOT NULL)`,
+        )
+        .bind(
+          key,
+          input.name,
+          input.kind,
+          input.amount,
+          input.interval,
+          input.next,
+          input.transactionId,
+          input.accountId,
+          source.currency,
+          source.amount,
+          source.status,
+          source.token,
+        )
+        .run();
+      return result.meta.changes ? key : null;
+    }
     const result = await client
       .insert(manualRecurringExpenses)
-      .values({ id: key, ...input, currency })
+      .values({ id: key, ...input })
       .onConflictDoNothing()
       .run();
     return result.meta.changes ? key : null;
@@ -422,15 +454,18 @@ export async function finishRecurringSnapshot(
   token: string,
   items: RecurringExpense[],
   analyzedAt: string,
+  persistLinks = false,
 ) {
   // 同一批次只合併成功寫入快照的來源交易，保留使用者已指定的合併或分開決定。
   const nextToken = crypto.randomUUID();
+  const update = db
+    .prepare(
+      "UPDATE recurring_expense_snapshot SET items = ?, analyzed_at = ?, token = ? WHERE token = ?",
+    )
+    .bind(JSON.stringify(items), analyzedAt, nextToken, token);
+  if (!persistLinks) return (await update.run()).meta.changes > 0;
   const [result] = await db.batch([
-    db
-      .prepare(
-        "UPDATE recurring_expense_snapshot SET items = ?, analyzed_at = ?, token = ? WHERE token = ?",
-      )
-      .bind(JSON.stringify(items), analyzedAt, nextToken, token),
+    update,
     db
       .prepare(
         `INSERT OR IGNORE INTO recurring_expense_preferences (series_key, account_id, manual_id)
@@ -440,7 +475,6 @@ export async function finishRecurringSnapshot(
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
       WHERE snapshot.token = ? AND plan.account_id = item.value ->> '$.accountId'
-        AND plan.currency = item.value ->> '$.currency'
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
       WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id
         AND NOT EXISTS (SELECT 1 FROM recurring_expense_preferences existing WHERE existing.manual_id = excluded.manual_id)`,

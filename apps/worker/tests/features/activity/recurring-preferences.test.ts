@@ -278,8 +278,8 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
           accountId: "sample",
           sourceId: status + n,
           description: "虛構服務",
-          amount: -300,
-          currency: "TWD",
+          amount: status === "posted" ? -10 : -300,
+          currency: status === "posted" ? "USD" : "TWD",
           status,
           postedDate: shiftMonth(month, -n) + "-01",
         },
@@ -326,7 +326,12 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       ],
     });
     const posted = [2, 1, 0].map((n) => charge(n, "posted"));
-    await persistStagedSyncWrite(db, { records: [account, ...posted] });
+    const stale = charge(3, "pending");
+    await persistStagedSyncWrite(db, { records: [account, ...posted, stale] });
+    expect(
+      (await request("/manual", { ...input, transactionId: stale.recordKey }))
+        .status,
+    ).toBe(400);
     await db
       .prepare(
         "UPDATE bank_transactions SET matched_transaction_id=? WHERE id=?",
@@ -335,14 +340,39 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       .run();
     expect(await (await request()).json()).toMatchObject({
       active: [
-        { history: [{ transactionId: posted[0].recordKey, pending: false }] },
+        {
+          amount: 300,
+          currency: "TWD",
+          history: [
+            {
+              transactionId: posted[0].recordKey,
+              pending: false,
+              amount: 10,
+              currency: "USD",
+            },
+          ],
+        },
       ],
     });
+    await db
+      .prepare("UPDATE recurring_expense_snapshot SET analyzed_at=NULL")
+      .run();
+    expect(await (await request()).json()).toMatchObject({
+      active: [{ mergedKey: id, currency: "USD" }],
+    });
+    const links = () =>
+      db
+        .prepare(
+          "SELECT manual_id FROM recurring_expense_preferences WHERE manual_id IS NOT NULL",
+        )
+        .first("manual_id");
+    expect(await links()).toBeNull();
     expect(await (await request("/analyze")).json()).toMatchObject({
-      monthly: 300,
       active: [
         {
           mergedKey: id,
+          currency: "USD",
+          amount: 10,
           name: input.name,
           kind: input.kind,
           history: expect.arrayContaining([
@@ -351,6 +381,7 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
         },
       ],
     });
+    expect(await links()).toBe(id);
     expect(
       (
         await request("/manual", {

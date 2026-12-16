@@ -866,7 +866,10 @@
                         ><time datetime={charge.date}>{charge.date}</time
                         >{charge.pending ? " · 待入帳" : ""}</span
                       ><strong
-                        >{formatMoney(charge.amount, selected.currency)}</strong
+                        >{formatMoney(
+                          charge.amount,
+                          charge.currency ?? selected.currency,
+                        )}</strong
                       >
                     </div>
                   {/each}

@@ -6,7 +6,10 @@ import {
   type CardAuthorizationLink,
 } from "./card-authorization-matching";
 import type { SyncWriteRecord } from "./persistence";
-import { PREFERENCE_COPY_ON_CONFLICT } from "./transaction-merge";
+import {
+  recurringSourcesCompatible,
+  PREFERENCE_COPY_ON_CONFLICT,
+} from "./transaction-merge";
 
 export type CardTransactionRow = Record<string, unknown> & {
   id: string;
@@ -47,6 +50,10 @@ export function mergeCardTransactionRows(
   return [...rows.values()];
 }
 
+// 每個寫入步驟在同一批次內重查衝突，包含保留授權 ID 的反向合併。
+export const CARD_LINKS = `(SELECT value FROM json_each(?) candidate
+  WHERE ${recurringSourcesCompatible("candidate.value ->> '$.id'", "candidate.value ->> '$.posted'")})`;
+
 export function cardTransactionPreferenceStatements(
   db: D1Database,
   links: readonly Pick<CardAuthorizationLink, "id" | "posted">[],
@@ -75,7 +82,7 @@ export function cardTransactionPreferenceStatements(
     bind(
       `INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, note, created_at, updated_at)
       SELECT json_extract(link.value, '$.posted'), preference.excluded_from_calculation, preference.note, preference.created_at, preference.updated_at
-      FROM json_each(?) link JOIN bank_transaction_preferences preference ON preference.transaction_id = json_extract(link.value, '$.id')
+      FROM ${CARD_LINKS} link JOIN bank_transaction_preferences preference ON preference.transaction_id = json_extract(link.value, '$.id')
       WHERE true /* settings guard */ ${PREFERENCE_COPY_ON_CONFLICT}`,
       json,
     ),
@@ -85,30 +92,30 @@ export function cardTransactionPreferenceStatements(
     bind(
       `UPDATE bank_transaction_preferences SET note = NULL
       WHERE note IS NOT NULL
-        AND transaction_id IN (SELECT json_extract(value, '$.id') FROM json_each(?))
-        AND transaction_id NOT IN (SELECT json_extract(value, '$.posted') FROM json_each(?)) /* settings guard */`,
+        AND transaction_id IN (SELECT json_extract(value, '$.id') FROM ${CARD_LINKS})
+        AND transaction_id NOT IN (SELECT json_extract(value, '$.posted') FROM ${CARD_LINKS}) /* settings guard */`,
       json,
       json,
     ),
     bind(
       `DELETE FROM bank_transaction_preferences
       WHERE excluded_from_calculation IS NULL AND note IS NULL
-        AND transaction_id IN (SELECT json_extract(value, '$.id') FROM json_each(?)) /* settings guard */`,
+        AND transaction_id IN (SELECT json_extract(value, '$.id') FROM ${CARD_LINKS}) /* settings guard */`,
       json,
     ),
     bind(
       `INSERT INTO classification_overrides (id, target_type, target_id, category_id, created_at, updated_at)
       SELECT 'override:bank_transaction:' || json_extract(link.value, '$.posted'), 'bank_transaction', json_extract(link.value, '$.posted'), preference.category_id, preference.created_at, preference.updated_at
-      FROM json_each(?) link JOIN classification_overrides preference ON preference.target_type = 'bank_transaction' AND preference.target_id = json_extract(link.value, '$.id')
+      FROM ${CARD_LINKS} link JOIN classification_overrides preference ON preference.target_type = 'bank_transaction' AND preference.target_id = json_extract(link.value, '$.id')
       WHERE true ${options.fillUncategorized ? "AND preference.category_id <> 'other'" : ""} /* settings guard */
       ON CONFLICT(target_type, target_id) ${options.fillUncategorized ? "DO UPDATE SET category_id = excluded.category_id, updated_at = excluded.updated_at WHERE classification_overrides.category_id = 'other'" : "DO NOTHING"}`,
       json,
     ),
     bind(
       `UPDATE invoice_transaction_preferences SET transaction_id = (
-        SELECT json_extract(link.value, '$.posted') FROM json_each(?) link WHERE json_extract(link.value, '$.id') = invoice_transaction_preferences.transaction_id
-      ) WHERE transaction_id IN (SELECT json_extract(value, '$.id') FROM json_each(?))
-      AND NOT EXISTS (SELECT 1 FROM invoice_transaction_preferences existing JOIN json_each(?) link ON existing.transaction_id = json_extract(link.value, '$.posted')
+        SELECT json_extract(link.value, '$.posted') FROM ${CARD_LINKS} link WHERE json_extract(link.value, '$.id') = invoice_transaction_preferences.transaction_id
+      ) WHERE transaction_id IN (SELECT json_extract(value, '$.id') FROM ${CARD_LINKS})
+      AND NOT EXISTS (SELECT 1 FROM invoice_transaction_preferences existing JOIN ${CARD_LINKS} link ON existing.transaction_id = json_extract(link.value, '$.posted')
         WHERE existing.decision = 'linked' AND json_extract(link.value, '$.id') = invoice_transaction_preferences.transaction_id) /* settings guard */`,
       json,
       json,
@@ -139,10 +146,10 @@ export function cardAuthorizationLinkStatements(
       );
   return [
     bind(`UPDATE bank_transactions SET matched_transaction_id = json_extract(link.value, '$.posted')
-      FROM json_each(?) link WHERE connector_id = ? AND bank_transactions.id = json_extract(link.value, '$.id')
+      FROM ${CARD_LINKS} link WHERE connector_id = ? AND bank_transactions.id = json_extract(link.value, '$.id')
       AND bank_transactions.status = 'pending' AND bank_transactions.matched_transaction_id IS NULL /* settings guard */`),
     bind(`UPDATE bank_transactions SET authorized_at = json_extract(link.value, '$.authorizedAt')
-      FROM json_each(?) link WHERE connector_id = ? AND bank_transactions.id = json_extract(link.value, '$.posted')
+      FROM ${CARD_LINKS} link WHERE connector_id = ? AND bank_transactions.id = json_extract(link.value, '$.posted')
       AND length(COALESCE(bank_transactions.authorized_at, '')) <= 10
       AND length(COALESCE(json_extract(link.value, '$.authorizedAt'), '')) > 10 /* settings guard */`),
     ...cardTransactionPreferenceStatements(db, links, {
