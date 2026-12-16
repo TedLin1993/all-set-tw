@@ -62,6 +62,34 @@ function bill(
 }
 
 describe("collectPaymentReminders", () => {
+  it("即將付款按未知已繳金額的帳單全額比對，同帳戶差額均為預估", () => {
+    const { reminders } = collectPaymentReminders(
+      [
+        card({ id: "a", paymentAccountId: "payer" }),
+        card({ id: "b", paymentAccountId: "payer" }),
+        card({
+          id: "payer",
+          accountType: "deposit",
+          balance: 3000,
+          availableBalance: 2000,
+        }),
+      ],
+      [
+        bill({ accountId: "a", statementAmount: 1800, paidAmount: null }),
+        bill({ accountId: "b", statementAmount: 1000, paidAmount: 500 }),
+      ],
+      now,
+      {},
+      7,
+    );
+    expect(reminders).toHaveLength(2);
+    for (const item of reminders)
+      expect(item).toMatchObject({ estimatedBalance: true, shortfall: 300 });
+    expect(
+      reminders.find((item) => item.accountId === "a")?.amount,
+    ).toBeUndefined();
+  });
+
   it("已繳、溢繳與已繳足的帳單不提醒，待繳金額扣除已繳部分", () => {
     const { reminders } = collectPaymentReminders(
       [

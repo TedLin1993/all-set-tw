@@ -9,7 +9,11 @@
   } from "@/data/investments/queries";
   import type { ApiClient } from "@/shared/api/client";
   import { isFailedWithoutData } from "@/shared/api/query-state";
-  import { formatCurrency, rateMap } from "@/shared/format/financial";
+  import {
+    formatCurrency,
+    rateMap,
+    normalizeFinancialDate,
+  } from "@/shared/format/financial";
   import { tick } from "svelte";
   import NetWorthSummary, {
     type AssetSection,
@@ -135,13 +139,50 @@
     }
   }
 
+  const paymentTarget = window.history.state?.paymentTarget as
+    { accountId: string; dueDate: string } | undefined;
+
+  async function openPayment(accountId: string, dueDate: string) {
+    const group = summary.institutionGroups.find(
+      (group) =>
+        group.cards.some((card) => card.id === accountId) ||
+        group.loans.some((loan) => loan.id === accountId),
+    );
+    if (!group) return openAsset("bank");
+    selectedKey = expandedKey = group.key;
+    await tick();
+    const prefix = desktopLedger?.offsetWidth ? "desktop" : "mobile";
+    let target = document.getElementById(prefix + "-loan-" + accountId);
+    if (!target) {
+      const list = document.getElementById(prefix + "-card-bills");
+      if (!(list instanceof HTMLDetailsElement)) return;
+      list.open = true;
+      const bill = bills.data?.find(
+        (row) =>
+          row.accountId === accountId &&
+          normalizeFinancialDate(row.paymentDueDate ?? undefined).slice(
+            0,
+            10,
+          ) === dueDate,
+      );
+      target =
+        (bill && document.getElementById(prefix + "-bill-" + bill.id)) ??
+        list.querySelector("summary");
+    }
+    target?.focus({ preventScroll: true });
+    target?.scrollIntoView({ block: "center" });
+  }
+
   let pendingSection = window.history.state?.assetSection as
     AssetSection | undefined;
   $effect(() => {
     if (!loading && !failed && pendingSection && ledgerItems.length) {
+      if (paymentTarget && bills.isPending) return;
       const section = pendingSection;
       pendingSection = undefined;
-      void openAsset(section);
+      if (paymentTarget)
+        void openPayment(paymentTarget.accountId, paymentTarget.dueDate);
+      else void openAsset(section);
     }
   });
 

@@ -44,6 +44,8 @@ export interface PaymentReminder {
   name: string;
   /** 剩餘應繳金額；來源未提供時為 undefined。 */
   amount?: number;
+  statementAmount?: number;
+  paidAmount?: number;
   currency: string;
   dueDate?: string;
   /** 0 為今天到期，負數為已過期限。 */
@@ -67,6 +69,8 @@ export interface PaymentReminder {
   };
   /** 扣款帳戶可用餘額與期限內應扣總額的差額（扣款帳戶幣別）；只有餘額不足時填入。 */
   shortfall?: number;
+  /** 同帳戶有已繳金額未知的帳單，按全額估算。 */
+  estimatedBalance?: boolean;
 }
 
 /** 可能有欠款，但帳戶與近期帳單都沒有繳款期限的信用卡，通常是帳單資料缺漏。 */
@@ -131,6 +135,7 @@ function cardReminder(
   bills: CreditCardBillRow[],
   today: string,
   now: Date,
+  days: number,
 ): PaymentReminder | "missing_due_date" | null {
   // 正餘額是溢繳、0 是沒有欠款；兩者都無需繳款。
   if (account.balance != null && account.balance >= 0) return null;
@@ -155,7 +160,7 @@ function cardReminder(
 
   const daysUntilDue = daysBetween(today, dueDate);
   const explicitlyUnpaid = bill?.isPaid === 0;
-  if (daysUntilDue > PAYMENT_REMINDER_DAYS) return null;
+  if (daysUntilDue > days) return null;
   if (daysUntilDue < 0 && !explicitlyUnpaid) return null;
   if (daysUntilDue < -OVERDUE_REMINDER_DAYS) return null;
 
@@ -166,6 +171,8 @@ function cardReminder(
     kind: "card",
     name: `${account.institutionName ?? ""}信用卡`,
     amount,
+    statementAmount: bill?.statementAmount ?? undefined,
+    paidAmount: bill?.paidAmount ?? undefined,
     currency: bill?.currency ?? account.currency,
     dueDate,
     daysUntilDue,
@@ -185,6 +192,7 @@ function loanReminder(
   account: BankAccountRow,
   today: string,
   now: Date,
+  days: number,
 ): PaymentReminder | null {
   const dueDate = dateKey(account.paymentDueDate);
   const daysUntilDue = dueDate ? daysBetween(today, dueDate) : undefined;
@@ -205,7 +213,7 @@ function loanReminder(
     return { ...base, state: "collection_failed" };
   // 貸款來源沒有已繳狀態，期限過後通常會換成下一期，只提醒即將扣款的期別。
   if (daysUntilDue === undefined) return null;
-  if (daysUntilDue < 0 || daysUntilDue > PAYMENT_REMINDER_DAYS) return null;
+  if (daysUntilDue < 0 || daysUntilDue > days) return null;
   if (account.loanPaymentAmount != null && account.loanPaymentAmount <= 0)
     return null;
   return { ...base, state: "confirm" };
@@ -244,12 +252,15 @@ function amountInPayerCurrency(
   payerCurrency: string,
   ratesToTwd: Readonly<Record<string, number>>,
 ) {
-  if (reminder.amount === undefined) return undefined;
-  if (reminder.currency === payerCurrency) return reminder.amount;
+  const amount =
+    reminder.amount ??
+    (reminder.estimatedBalance ? reminder.statementAmount : undefined);
+  if (amount === undefined) return undefined;
+  if (reminder.currency === payerCurrency) return amount;
   const rate =
     payerCurrency === "TWD" ? ratesToTwd[reminder.currency] : undefined;
   return rate != null && Number.isFinite(rate) && rate > 0
-    ? reminder.amount * rate * FX_DEBIT_BUFFER
+    ? amount * rate * FX_DEBIT_BUFFER
     : undefined;
 }
 
@@ -288,12 +299,16 @@ function applyPaymentAccounts(
       continue;
     }
     const available = payer.availableBalance ?? payer.balance;
+    const estimated = group.some((item) => item.estimatedBalance);
     const amounts = group.map((item) =>
       amountInPayerCurrency(item, payer.currency, ratesToTwd),
     );
     if (available == null || amounts.some((amount) => amount === undefined)) {
       mark("unknown");
       continue;
+    }
+    if (estimated) {
+      for (const item of group) item.estimatedBalance = true;
     }
     const required = amounts.reduce((sum, amount) => sum! + amount!, 0)!;
     const adjustable = group.filter(
@@ -319,6 +334,7 @@ function applyPaymentAccounts(
 /**
  * 依帳戶快照與帳單整理近期應繳款。缺少繳款狀態時不視為已繳，
  * 也不直接判定為待繳或逾期。設定扣款帳戶時再依可用餘額隱藏或升級提醒。
+ * 指定 upcomingDays 時，只列今天至指定天數內的款項，未確認的卡費只提供帳單金額。
  * 找不到繳款期限的信用卡另外列在 `missingDueDate`，不產生提醒。
  * `ratesToTwd` 為各幣別對台幣匯率，用於外幣款項由台幣帳戶扣繳時的換算。
  */
@@ -327,16 +343,18 @@ export function collectPaymentReminders(
   bills: CreditCardBillRow[],
   now = new Date(),
   ratesToTwd: Readonly<Record<string, number>> = {},
+  upcomingDays?: number,
 ): PaymentReminderSummary {
+  const days = upcomingDays ?? PAYMENT_REMINDER_DAYS;
   const today = taipeiDateKey(now);
   const reminders: PaymentReminder[] = [];
   const missingDueDate: MissingDueDateCard[] = [];
   for (const account of accounts) {
     const reminder =
       account.accountType === "credit"
-        ? cardReminder(account, bills, today, now)
+        ? cardReminder(account, bills, today, now, days)
         : account.accountType === "loan"
-          ? loanReminder(account, today, now)
+          ? loanReminder(account, today, now, days)
           : null;
     if (reminder === "missing_due_date") {
       missingDueDate.push({
@@ -347,7 +365,24 @@ export function collectPaymentReminders(
         asOfAt: account.asOfAt ?? undefined,
         stale: isStale(account.asOfAt, now),
       });
-    } else if (reminder) reminders.push(reminder);
+    } else if (reminder) {
+      if (upcomingDays != null) {
+        // 清單只比對所選期間的款項，不用帳單總額推斷未知的剩餘應繳。
+        const offset = reminder.daysUntilDue;
+        if (offset == null || offset < 0 || offset > days) continue;
+        if (reminder.kind === "card") {
+          if (reminder.state === "confirm") reminder.amount = undefined;
+          else if (
+            reminder.paidAmount == null &&
+            reminder.statementAmount != null
+          ) {
+            reminder.amount = undefined;
+            reminder.estimatedBalance = true;
+          }
+        }
+      }
+      reminders.push(reminder);
+    }
   }
   const summary = applyPaymentAccounts(reminders, accounts, now, ratesToTwd);
   const byPriority = (a: PaymentReminder, b: PaymentReminder) =>
