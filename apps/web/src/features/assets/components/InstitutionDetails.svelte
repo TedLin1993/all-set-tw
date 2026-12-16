@@ -34,6 +34,7 @@
     accounts?: BankAccountRow[];
   } = $props();
 
+  const prefix = $derived(compact ? "mobile" : "desktop");
   const cardsById = $derived(
     new Map(group.cards.map((card) => [card.id, card])),
   );
@@ -264,6 +265,8 @@
       <div class="mt-2 divide-y divide-border">
         {#each group.loans as loan (loan.id)}
           <div
+            id={prefix + "-loan-" + loan.id}
+            tabindex="-1"
             class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 py-3"
           >
             <div class="min-w-0">
@@ -370,6 +373,7 @@
 
   {#if group.cards.length > 0}
     <details
+      id={prefix + "-card-bills"}
       class={compact
         ? "border-t border-ink/8 pt-1"
         : "mx-5 border-t border-ink/10"}
@@ -393,7 +397,11 @@
           <p class="py-4 text-sm text-subtle">尚無信用卡帳單。</p>
         {:else}
           {#each institutionBills as bill (bill.id)}
-            <div class="grid gap-1 py-3 sm:grid-cols-[1fr_auto] sm:gap-3">
+            <div
+              id={prefix + "-bill-" + bill.id}
+              tabindex="-1"
+              class="grid gap-1 py-3 sm:grid-cols-[1fr_auto] sm:gap-3"
+            >
               <div>
                 <p class="text-sm font-semibold">{billAccountName(bill)}</p>
                 <p class="mt-1 text-caption text-subtle">

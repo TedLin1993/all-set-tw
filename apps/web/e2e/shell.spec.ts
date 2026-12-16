@@ -757,6 +757,129 @@ test("keeps showing the cached overview when reopening while API requests fail",
   await expect(page.getByText("無法載入總覽")).toHaveCount(0);
 });
 
+test("即將付款依期限列出卡費、貸款與非刷卡定期支出，隱藏金額包含明細", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  const asOfAt = "2026-12-25T12:00:00+08:00";
+  await page.clock.install({ time: new Date(asOfAt) });
+  const base = {
+    connectorId: "test",
+    currency: "TWD",
+    asOfAt,
+    institutionName: "測試銀行",
+  };
+  const accounts = [
+    {
+      ...base,
+      id: "card",
+      accountType: "credit",
+      balance: -5000,
+      paymentAccountId: "cash",
+    },
+    { ...base, id: "cash", accountType: "deposit", balance: 3000 },
+    {
+      ...base,
+      id: "loan",
+      accountType: "loan",
+      loanPaymentAmount: 1500,
+      paymentDueDate: "2027-01-05",
+      paymentAccountId: "cash",
+    },
+    {
+      ...base,
+      id: "unknown",
+      accountType: "credit",
+      balance: -2100,
+      paymentAccountId: "reserve",
+      institutionName: "範例銀行",
+    },
+    { ...base, id: "reserve", accountType: "deposit", balance: 2100 },
+  ].map((account) => ({ ...account, sourceId: account.id }));
+  await page.route(
+    (url) => url.pathname === "/api/bank",
+    (route) => route.fulfill({ json: { accounts, transactions: [] } }),
+  );
+  await page.route(isApiPath("/api/bank/accounts"), (route) =>
+    route.fulfill({ json: accounts }),
+  );
+  await page.route(isApiPath("/api/bank/bills"), (route) =>
+    route.fulfill({
+      json: [
+        {
+          ...base,
+          id: "bill-card",
+          accountId: "card",
+          billingPeriod: "2026-12",
+          paymentDueDate: "2027-01-04",
+          isPaid: 0,
+          statementAmount: 5000,
+          paidAmount: 1000,
+        },
+        {
+          ...base,
+          id: "bill-unknown",
+          accountId: "unknown",
+          billingPeriod: "2026-12",
+          paymentDueDate: "2026-12-31",
+          isPaid: 0,
+          statementAmount: 2100,
+          paidAmount: null,
+        },
+      ],
+    }),
+  );
+  await page.route("**/api/activity/recurring-expenses", (route) =>
+    route.fulfill({
+      json: {
+        preferences: {},
+        active: ["card", "cash"].map((id, i) => ({
+          key: id,
+          accountId: id,
+          name: i ? "管理費" : "刷卡訂閱",
+          next: "2026-12-25",
+          kind: "生活帳單",
+          currency: "TWD",
+          amount: 200,
+          interval: 1,
+        })),
+      },
+    }),
+  );
+  await page.goto("/#/overview");
+  const panel = page.getByRole("region", { name: "即將付款" });
+  await expect(panel.locator("summary")).toHaveText([
+    /今天.*管理費/,
+    /扣款帳戶餘額足夠.*帳單金額/,
+    /01\/04.*扣款帳戶差 NT\$1,000.*NT\$4,000/,
+  ]);
+  await panel.getByText("範例銀行信用卡").click();
+  await expect(panel.getByText("已繳金額未知，按全額估算")).toBeVisible();
+  await panel.getByText("測試銀行信用卡").click();
+  await expect(
+    panel.getByText(/本期帳單 NT\$5,000 · 已繳 NT\$1,000/),
+  ).toBeVisible();
+  await page.getByRole("button", { name: "隱藏金額" }).click();
+  await expect(panel).not.toContainText("NT$");
+  await expect(panel.getByRole("button", { name: "管理定期支出" })).toHaveCount(
+    0,
+  );
+  await panel
+    .locator("details")
+    .filter({ hasText: "測試銀行信用卡" })
+    .getByRole("button", { name: "查看信用卡帳單" })
+    .click();
+  await expect(page.locator(":focus")).toContainText("2026-12");
+  await page.goBack();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.getByRole("button", { name: "顯示金額" }).click();
+  await page.clock.fastForward(24 * 60 * 60 * 1000);
+  await expect(panel.getByText("扣款帳戶差 NT$2,500")).toHaveCount(2);
+  await panel.getByText("測試銀行貸款").click();
+  await panel.getByRole("button", { name: "查看貸款明細" }).click();
+  await expect(page.locator(":focus")).toContainText("貸款帳戶");
+});
+
 test("定期支出可查看扣款、保留名稱及復原取消決定", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await page.clock.install({ time: new Date("2026-06-10T12:00:00+08:00") });
@@ -967,26 +1090,32 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await expect(panel.getByText(/扣款待確認/)).toBeVisible();
   await panel.getByRole("button", { name: /測試串流/ }).click();
   await dialog.getByText("排除這項支出").click();
-  await expect(panel.getByText("全年預估 NT$0")).toBeVisible();
+  await expect(panel.getByText("全年預估 $0")).toBeVisible();
   await panel.getByText(/已取消或排除/).click();
   await panel.getByText("復原").click();
-  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await expect(panel.getByText("全年預估 $2,640")).toBeVisible();
+  await page.route(isApiPath("/api/activity/search"), (route) =>
+    route.fulfill({
+      json: { items: [], bank: { transactions: [] }, nextCursor: null },
+    }),
+  );
   await page.getByRole("button", { name: "＋ 新增" }).click();
+  await page.getByRole("button", { name: "自行輸入" }).click();
   await page.getByLabel("定期支出名稱").fill("虛構年費");
   await expect(page.getByLabel("幣別")).toHaveCount(0);
-  await page.getByLabel("每期金額（NT$）").fill("12000");
+  await page.getByLabel("每期金額（$）").fill("12000");
   await page.getByLabel("週期").selectOption({ label: "每年" });
   await page.getByLabel("下次扣款日").fill("2027-03-15");
   await page.getByRole("button", { name: "新增支出", exact: true }).click();
-  await expect(panel.getByText("全年預估 NT$14,640")).toBeVisible();
+  await expect(panel.getByText("全年預估 $14,640")).toBeVisible();
   await panel.getByText("合併為一筆").click();
-  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await expect(panel.getByText("全年預估 $2,640")).toBeVisible();
   await panel.getByRole("button", { name: /虛構年費.*已合併/ }).click();
   await expect(dialog.getByText("自動偵測 · 已合併")).toBeVisible();
   await expect(dialog.getByText(/每月.*220.*2026-07-04/)).toBeVisible();
   await expect(dialog.getByText(/扣款紀錄 · 3 期/)).toBeVisible();
   await dialog.getByText("解除合併").click();
-  await expect(panel.getByText("全年預估 NT$14,640")).toBeVisible();
+  await expect(panel.getByText("全年預估 $14,640")).toBeVisible();
   await expect(panel.getByText("合併為一筆")).toBeVisible();
   await panel.getByText("是不同支出").click();
   const notice = page
@@ -1003,12 +1132,12 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await panel.getByRole("button", { name: /虛構年費/ }).click();
   await expect(dialog.getByText(/每年.*12,000.*2027-03-15/)).toBeVisible();
   await expect(dialog.getByText("手動新增", { exact: true })).toBeVisible();
-  const amount = dialog.getByLabel("每期金額（NT$）");
+  const amount = dialog.getByLabel("每期金額（$）");
   const save = dialog.getByRole("button", { name: "儲存變更" });
   await expect(amount).toHaveValue("12000");
   await expect(save).toBeDisabled();
   const name = dialog.getByLabel("定期支出名稱");
-  await expect(name).toHaveValue("虛構月刊");
+  await expect(name).toHaveValue("虛構年費");
   await name.fill("閱讀訂閱");
   await dialog.getByLabel("週期").selectOption({ label: "每月" });
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
@@ -1016,17 +1145,22 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await expect(dialog.getByLabel("週期")).toHaveValue("12");
   await amount.fill("9600");
   await save.click();
-  await expect(panel.getByText("全年預估 NT$12,240")).toBeVisible();
+  await expect(panel.getByText("全年預估 $12,240")).toBeVisible();
   await panel.getByRole("button", { name: /虛構年費/ }).click();
   await expect(amount).toHaveValue("9600");
   await expect(save).toBeDisabled();
   await dialog.getByRole("button", { name: "刪除支出" }).click();
   await dialog.getByRole("button", { name: "確認刪除" }).click();
-  await expect(panel.getByText("全年預估 NT$2,640")).toBeVisible();
+  await expect(panel.getByText("全年預估 $2,640")).toBeVisible();
   await page.setViewportSize({ width: 1280, height: 800 });
   await page.goto("/#/overview");
-  const summary = page.getByRole("button", { name: /定期支出.*每月平均/ });
-  await expect(summary).toContainText("07/04測試影音");
+  const summary = page.getByRole("button", { name: "管理定期支出" });
+  const payments = page.getByRole("region", { name: "即將付款" });
+  await expect(payments.getByText("10 天內沒有即將付款的項目。")).toBeVisible();
+  await page.clock.fastForward(14 * 24 * 60 * 60 * 1000);
+  await expect(summary).toBeHidden();
+  await payments.getByText("測試影音").click();
+  await expect(summary).toBeVisible();
   await expect(page.getByText("尚無淨資產歷史資料。")).toBeVisible();
   await expect(page.getByText("讀取最近同步結果中")).toBeHidden();
   await summary.scrollIntoViewIfNeeded();
