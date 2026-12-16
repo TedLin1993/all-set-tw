@@ -1,5 +1,6 @@
 <script lang="ts">
   import {
+    canUseRecurringSource,
     type CashFlowInclusion,
     buildActivityItems,
     invoiceRuleSummary,
@@ -237,18 +238,16 @@
     ),
   );
   const searchResults = createInfiniteQuery(() =>
-    activitySearchQuery(
-      () => api,
-      submittedSearch,
-      searchDates.from,
-      searchDates.to,
+    activitySearchQuery(() => api, submittedSearch, {
+      from: searchDates.from,
+      to: searchDates.to,
       source,
       flow,
-      searchCategory,
+      category: searchCategory,
       minAmount,
       maxAmount,
       cashFlowInclusion,
-    ),
+    }),
   );
   // Adjacent result pages can share a day and therefore repeat matching context.
   function uniqueRows<T extends { id: string }>(rows: T[]): T[] {
@@ -2207,6 +2206,21 @@
                       >{transaction ? "管理配對" : "配對交易"}</Button
                     >
                   </div>{/if}
+
+                {#if transaction && canUseRecurringSource(transaction) && activityDateKey(detailItem)}
+                  {#key transaction.id}
+                    {#await import("./components/RecurringExpenses.svelte") then module}
+                      <module.default
+                        {api}
+                        source={{
+                          transaction,
+                          name: detailItem.title,
+                          date: activityDateKey(detailItem),
+                        }}
+                      />
+                    {/await}
+                  {/key}
+                {/if}
 
                 {#if detailItem.manual && detailItem.transactionId}{@const manualId =
                     detailItem.transactionId}{@const confirming =

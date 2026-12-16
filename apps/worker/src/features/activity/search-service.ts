@@ -1,5 +1,6 @@
 import {
   activityAmountTwd,
+  canUseRecurringSource,
   activityDateKey,
   buildActivityItems,
   compareActivityItems,
@@ -169,6 +170,9 @@ export async function searchActivity(
           });
       }
     }
+    const eligible = input.recurringOnly
+      ? new Set(transactions.filter(canUseRecurringSource).map((t) => t.id))
+      : undefined;
     matches.push(
       ...filterActivities(items, {
         month: "",
@@ -185,6 +189,8 @@ export async function searchActivity(
             item.transactionId && linkedTransactionIds.has(item.transactionId)
           ) &&
           !(item.source === "invoice" && linkedInvoiceIds.has(item.id)) &&
+          (!eligible ||
+            (item.transactionId && eligible.has(item.transactionId))) &&
           matchesFilters(item) &&
           (!input.categoryLabel || item.category === input.categoryLabel) &&
           (!cursor || compareActivityItems(item, cursor) > 0),

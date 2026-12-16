@@ -6,6 +6,7 @@ export interface ActivityBoundsResponse {
 export const RECURRING_INTERVALS = [1, 2, 3, 6, 12] as const;
 export const RECURRING_KINDS = ["固定轉帳", "生活帳單", "訂閱服務"] as const;
 export interface ManualRecurringInput {
+  transactionId?: string;
   name: string;
   amount: number;
   interval: number;
@@ -29,13 +30,20 @@ export interface RecurringPreferenceUpdate {
   onlyIfMissing?: boolean;
 }
 
-type RecurringCharge = { date: string; amount: number; pending: boolean };
+type RecurringCharge = {
+  transactionId?: string;
+  date: string;
+  amount: number;
+  pending: boolean;
+};
 export type RecurringExpense = {
   accountId: string | null;
   manual?: boolean;
   anchor?: string;
   /** 合併的手動項目 ID。 */
   mergedKey?: string;
+  /** 從交易建立時保留關聯，即使原交易已超出分析區間。 */
+  sourceTransactionId?: string;
   originalName?: string;
   key: string;
   name: string;

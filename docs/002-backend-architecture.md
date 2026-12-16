@@ -490,7 +490,11 @@ ATM 提款因此不會和之後的現金支出重複計算：現金轉入與銀�
 
 `GET /api/activity/recurring-preferences` 讀取同一部署的追蹤設定。後端依帳戶、幣別、正規化摘要組合辨識鍵，同商家拆成多個並存方案時，依上次快照的扣款日期與金額比對原方案，保留原辨識鍵，其餘方案附加金額。已使用金額鍵的方案即使只剩一項也沿用該鍵。`PATCH /api/activity/recurring-preferences` 每次只更新單一項目的指定欄位；清除自訂名稱或決定時傳入 `null`。復原後仍保留該列，讓其他裝置以 `onlyIfMissing` 匯入舊偏好時無法覆蓋較新的決定。刪除帳戶時由外鍵一併刪除其設定。
 
-手動項目的金額固定以新台幣儲存，寫入 API 與 D1 均省略幣別，組合預估時補上 `TWD`。手動項目由 `POST /api/activity/recurring-expenses/manual` 建立，以 `PUT`、`DELETE` 操作其 `/:id`。D1 獨立保存手動項目與扣款基準日，解除連結只清除其選填帳戶。每期可為 1、2、3、6 或 12 個月，按原始基準日推進，遇短月暫用月底。每月攤提金額為每期金額除以間隔月數，當月未到期的扣款則計整期。所有預估均不建立交易。
+選擇來源交易時，`GET /api/activity/search?recurringOnly=1` 允許空白搜尋，按扣款日取得最近支出，並沿用活動搜尋的游標、關鍵字與台幣金額篩選。分頁前排除無交易的活動、收入、互轉、退款與逾期未入帳授權。
+
+一般手動項目預設新台幣。從交易新增時傳入 `transactionId`，後端核對扣款帳戶及支出方向，從交易取得幣別。來源交易由唯一索引防止重複建立，授權轉入帳與舊交易合併時一併移轉關聯。來源日期作為基準日時，從下一期開始預估。手動項目由 `POST /api/activity/recurring-expenses/manual` 建立，以 `PUT`、`DELETE` 操作其 `/:id`。D1 獨立保存手動項目與扣款基準日，解除連結只清除其選填帳戶。每期可為 1、2、3、6 或 12 個月，按原始基準日推進，遇短月暫用月底。每月攤提金額為每期金額除以間隔月數，當月未到期的扣款則計整期。所有預估均不建立交易。
+
+扣款紀錄保留交易識別碼，舊快照首次讀取時重新分析一次。寫入快照時若同帳戶、同幣別的辨識項目包含手動項目的來源交易，會在同一批次自動合併，保留既有的合併或分開決定。解除這類合併時記錄為不同支出，避免下次分析再次合併。
 
 自動偵測項目只允許自訂名稱和類型，金額、週期與預計扣款日一律取自辨識快照。手動與自動項目幣別一致、指定帳戶相符，且名稱相同或同金額同週期且扣款日相差三天內時，提示使用者確認。合併後沿用自動項目的識別鍵、扣款紀錄、變價提醒與暫停狀態，名稱和類型預設取自手動項目。手動資料獨立保留，不重複計入。若快照已無對應項目，保留手動設定與合併關係，隱藏該項目並停止計入預估。相同識別鍵再次出現時自動套用原合併關係。刪除手動項目會解除合併，原辨識快照不變。
 
@@ -548,7 +552,7 @@ sequenceDiagram
 | `lock.ts`、`execution.ts`、`run-state.ts`                                                 | Lease 與 heartbeat、同步期限、失鎖取消與 D1 owner guard，以及 durable run 的停滯與重試狀態                                                                                        |
 | `record-mapper.ts`、`persistence.ts`                                                      | 把 `SyncResult` 轉成 write record，經 staging table 與 D1 batch 寫入正式資料表                                                                                                    |
 | `card-authorization-matching.ts`、`card-authorization-write.ts`、`card-unbilled-write.ts` | 信用卡即時授權與入帳明細的共用配對、配對保存與使用者設定移轉；以及未出帳已請款明細（`posted`）結帳合併至帳單列                                                                    |
-| `transaction-merge.ts`、`card-reconciliation.ts`                                          | 舊交易合併與單卡摘要帳戶修復，保留使用者偏好、分類與發票關聯                                                                                                                      |
+| `transaction-merge.ts`、`card-reconciliation.ts`                                          | 舊交易合併與單卡摘要帳戶修復，保留使用者偏好、分類、發票與定期支出關聯                                                                                                            |
 | `crypto-holdings-write.ts`                                                                | 交易所當天完整持倉快照：設定版本 guard、刪除同 connector 當天持倉、寫入新列與淨資產歷史在同一 batch                                                                               |
 | `scheduling/`                                                                             | 排程設定 API、到期工作選取、Queue producer／consumer、預設排程批次與停滯恢復                                                                                                      |
 | `reports/`                                                                                | 金融快照、報告查詢與修復、活動變化擷取與明細                                                                                                                                      |

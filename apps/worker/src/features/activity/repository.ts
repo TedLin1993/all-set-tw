@@ -25,6 +25,7 @@ import {
 } from "drizzle-orm";
 import { alias } from "drizzle-orm/sqlite-core";
 import {
+  activityDateKey,
   MANUAL_INVOICE_MATCH_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   normalizeFinancialDate,
@@ -266,24 +267,80 @@ export function deleteInvoiceMatchingRule(db: D1Database, id: string) {
     .run();
 }
 
-export function listManualRecurring(db: D1Database) {
-  return createDrizzle(db).select().from(manualRecurringExpenses);
+export async function listManualRecurring(db: D1Database) {
+  const plans = manualRecurringExpenses;
+  const tx = bankTransactions;
+  const rows = await createDrizzle(db)
+    .select({
+      plan: plans,
+      charge: {
+        id: tx.id,
+        amount: tx.amount,
+        authorizedAt: tx.authorizedAt,
+        postedDate: tx.postedDate,
+        status: tx.status,
+      },
+    })
+    .from(plans)
+    .leftJoin(tx, eq(tx.id, plans.transactionId));
+  return rows.map(
+    ({
+      plan: { id, name, kind, amount, interval, next, accountId, currency },
+      charge,
+    }) => ({
+      id,
+      name,
+      kind,
+      amount,
+      interval,
+      next,
+      accountId,
+      currency,
+      source: charge
+        ? {
+            transactionId: charge.id,
+            date: activityDateKey({
+              source: "bank",
+              date: charge.authorizedAt || charge.postedDate || "",
+              dateHasTime: true,
+            }),
+            amount: -charge.amount,
+            pending: charge.status === "pending",
+          }
+        : undefined,
+    }),
+  );
 }
 export async function saveManualRecurring(
   db: D1Database,
   input: ManualRecurringInput,
   id?: string,
+  currency = "TWD",
 ) {
   const client = createDrizzle(db);
   if (!id) {
     const key = crypto.randomUUID();
-    await client.insert(manualRecurringExpenses).values({ id: key, ...input });
-    return key;
+    const result = await client
+      .insert(manualRecurringExpenses)
+      .values({ id: key, ...input, currency })
+      .onConflictDoNothing()
+      .run();
+    return result.meta.changes ? key : null;
   }
   const result = await client
     .update(manualRecurringExpenses)
     .set(input)
-    .where(eq(manualRecurringExpenses.id, id))
+    .where(
+      and(
+        eq(manualRecurringExpenses.id, id),
+        or(
+          isNull(manualRecurringExpenses.transactionId),
+          input.accountId
+            ? eq(manualRecurringExpenses.accountId, input.accountId)
+            : undefined,
+        ),
+      ),
+    )
     .run();
   return result.meta.changes ? id : null;
 }
@@ -366,11 +423,29 @@ export async function finishRecurringSnapshot(
   items: RecurringExpense[],
   analyzedAt: string,
 ) {
-  const snapshot = recurringExpenseSnapshot;
-  const result = await createDrizzle(db)
-    .update(snapshot)
-    .set({ items, analyzedAt, token: crypto.randomUUID() })
-    .where(eq(snapshot.token, token))
-    .run();
+  // 同一批次只合併成功寫入快照的來源交易，保留使用者已指定的合併或分開決定。
+  const nextToken = crypto.randomUUID();
+  const [result] = await db.batch([
+    db
+      .prepare(
+        "UPDATE recurring_expense_snapshot SET items = ?, analyzed_at = ?, token = ? WHERE token = ?",
+      )
+      .bind(JSON.stringify(items), analyzedAt, nextToken, token),
+    db
+      .prepare(
+        `INSERT OR IGNORE INTO recurring_expense_preferences (series_key, account_id, manual_id)
+      SELECT item.value ->> '$.key', plan.account_id, plan.id
+      FROM recurring_expense_snapshot snapshot, json_each(snapshot.items) item,
+        json_each(json_array(item.value -> '$.history', item.value -> '$.additionalCharges')) charges,
+        json_each(charges.value) charge
+      JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
+      WHERE snapshot.token = ? AND plan.account_id = item.value ->> '$.accountId'
+        AND plan.currency = item.value ->> '$.currency'
+      ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
+      WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id
+        AND NOT EXISTS (SELECT 1 FROM recurring_expense_preferences existing WHERE existing.manual_id = excluded.manual_id)`,
+      )
+      .bind(nextToken),
+  ]);
   return result.meta.changes > 0;
 }

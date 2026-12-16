@@ -260,3 +260,106 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
     await mf.dispose();
   }
 }, 60000);
+
+it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動項目且不重複計算", async () => {
+  const { binding: db, mf } = await createTestD1();
+  try {
+    const now = new Date().toISOString();
+    const month = taipeiDay(now)!.slice(0, 7);
+    const account = bankAccountRecord(
+      "sinopac",
+      { sourceId: "sample", currency: "TWD", accountType: "credit" },
+      now,
+    );
+    const charge = (n: number, status: "pending" | "posted") =>
+      bankTransactionRecord(
+        "sinopac",
+        {
+          accountId: "sample",
+          sourceId: status + n,
+          description: "虛構服務",
+          amount: -300,
+          currency: "TWD",
+          status,
+          postedDate: shiftMonth(month, -n) + "-01",
+        },
+        now,
+      );
+    const pending = charge(2, "pending");
+    await persistStagedSyncWrite(db, { records: [account, pending] });
+    const path = "/activity/recurring-expenses";
+    const request = (suffix = "", body?: object) =>
+      activityRoutes.request(
+        path + suffix,
+        {
+          method: suffix ? "POST" : "GET",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        { DB: db },
+      );
+    const input = {
+      transactionId: pending.recordKey,
+      accountId: account.recordKey,
+      name: "自訂名稱",
+      kind: "生活帳單",
+      amount: 300,
+      interval: 1,
+      next: shiftMonth(month, -2) + "-01",
+    };
+    expect(
+      (await request("/manual", { ...input, accountId: null })).status,
+    ).toBe(400);
+    const response = await request("/manual", input);
+    expect(response.status).toBe(200);
+    const { id } = (await response.json()) as { id: string };
+    expect((await request("/manual", input)).status).toBe(400);
+    expect(await (await request()).json()).toMatchObject({
+      monthly: 300,
+      active: [
+        {
+          key: id,
+          history: [
+            { transactionId: pending.recordKey, amount: 300, pending: true },
+          ],
+        },
+      ],
+    });
+    const posted = [2, 1, 0].map((n) => charge(n, "posted"));
+    await persistStagedSyncWrite(db, { records: [account, ...posted] });
+    await db
+      .prepare(
+        "UPDATE bank_transactions SET matched_transaction_id=? WHERE id=?",
+      )
+      .bind(posted[0].recordKey, pending.recordKey)
+      .run();
+    expect(await (await request()).json()).toMatchObject({
+      active: [
+        { history: [{ transactionId: posted[0].recordKey, pending: false }] },
+      ],
+    });
+    expect(await (await request("/analyze")).json()).toMatchObject({
+      monthly: 300,
+      active: [
+        {
+          mergedKey: id,
+          name: input.name,
+          kind: input.kind,
+          history: expect.arrayContaining([
+            expect.objectContaining({ transactionId: posted[0].recordKey }),
+          ]),
+        },
+      ],
+    });
+    expect(
+      (
+        await request("/manual", {
+          ...input,
+          transactionId: posted[1].recordKey,
+        })
+      ).status,
+    ).toBe(400);
+  } finally {
+    await mf.dispose();
+  }
+}, 60000);

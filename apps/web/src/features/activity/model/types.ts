@@ -1,5 +1,14 @@
-import type { ActivityItem } from "@taiwan-fin-hub/shared";
+import type {
+  ActivityItem,
+  BankTransactionResponse,
+} from "@taiwan-fin-hub/shared";
 export type { ActivityItem } from "@taiwan-fin-hub/shared";
+
+export interface RecurringSource {
+  transaction: BankTransactionResponse;
+  name: string;
+  date: string;
+}
 
 export interface PendingCategoryUpdate {
   item: ActivityItem;

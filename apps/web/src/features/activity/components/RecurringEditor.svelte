@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack, type Snippet } from "svelte";
   import {
+    nextRecurringDue,
     RECURRING_KINDS,
     RECURRING_INTERVALS,
     type BankAccountResponse,
@@ -9,8 +10,10 @@
     type RecurringPreference,
   } from "@taiwan-fin-hub/shared";
   import Input from "@/shared/ui/Input.svelte";
+  import type { RecurringSource } from "../model/types";
   let {
     item,
+    source,
     accounts,
     today,
     busy,
@@ -23,6 +26,7 @@
     failed,
   }: {
     item?: RecurringExpense;
+    source?: RecurringSource;
     accounts: BankAccountResponse[];
     today: string;
     busy: boolean;
@@ -39,13 +43,24 @@
   } = $props();
   const formId = $props.id();
   const initial = untrack(() => item);
+  const draft = untrack(() => source);
+  const chargeDate = draft?.date ?? initial?.history[0]?.date;
+  const currency = draft?.transaction.currency ?? initial?.currency ?? "TWD";
   const manual = !initial || initial.manual;
-  let name = $state(initial?.name ?? "");
-  let amount = $state<number | undefined>(initial?.amount);
+  let name = $state(initial?.name ?? draft?.name.slice(0, 80) ?? "");
+  let amount = $state<number | undefined>(
+    initial?.amount ?? (draft ? -draft.transaction.amount : undefined),
+  );
   let interval = $state(initial?.interval ?? 1);
   let kind = $state<ManualRecurringInput["kind"]>(initial?.kind ?? "訂閱服務");
-  let next = $state(untrack(() => initial?.next ?? today));
-  let accountId = $state(initial?.accountId ?? "");
+  let next = $derived(
+    chargeDate && (draft || initial?.anchor === chargeDate)
+      ? nextRecurringDue(chargeDate, interval, today, true)
+      : (initial?.next ?? today),
+  );
+  let accountId = $state(
+    initial?.accountId ?? draft?.transaction.accountId ?? "",
+  );
   const labels: Record<number, string> = {
     1: "每月",
     2: "每兩個月",
@@ -79,10 +94,14 @@
       amount,
       kind,
       interval,
+      ...(draft && { transactionId: draft.transaction.id }),
       next:
-        next === initial?.next && interval === initial.interval
-          ? (initial.anchor ?? next)
-          : next,
+        chargeDate &&
+        next === nextRecurringDue(chargeDate, interval, today, true)
+          ? chargeDate
+          : next === initial?.next && interval === initial.interval
+            ? (initial.anchor ?? next)
+            : next,
       accountId: accountId || null,
     });
   }
@@ -117,7 +136,7 @@
         /></label
       >
       {#if manual}<label class="col-span-2">
-          每期金額（NT$）
+          每期金額（{currency === "TWD" ? "$" : currency}）
           <Input
             required
             type="number"
@@ -151,7 +170,9 @@
           /></label
         >
         <label class="col-span-2"
-          >扣款帳戶（選填）<select bind:value={accountId}
+          >扣款帳戶{chargeDate ? "" : "（選填）"}<select
+            disabled={!!chargeDate}
+            bind:value={accountId}
             ><option value="">未指定</option>
             {#if accountId && !accounts.some((a) => a.id === accountId)}<option
                 value={accountId}>原扣款帳戶</option

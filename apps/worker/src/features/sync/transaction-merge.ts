@@ -61,6 +61,8 @@ export function mergeLegacyTransactionStatements(
       FROM merges m JOIN classification_overrides p
         ON p.target_type = 'bank_transaction' AND p.target_id = m.old_id
       WHERE true ON CONFLICT(target_type, target_id) DO NOTHING`,
+    `UPDATE OR IGNORE manual_recurring_expenses
+      SET transaction_id = m.new_id FROM merges m WHERE transaction_id = m.old_id`,
     `UPDATE invoice_transaction_preferences
       SET transaction_id = m.new_id FROM merges m WHERE transaction_id = m.old_id`,
     `UPDATE bank_transactions SET

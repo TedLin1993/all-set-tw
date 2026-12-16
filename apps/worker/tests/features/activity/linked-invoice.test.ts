@@ -230,6 +230,17 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
       activityRoutes.request("/activity/search?" + query, undefined, {
         DB: db,
       });
+    expect((await request("")).status).toBe(400);
+    expect(await (await request("recurringOnly=1")).json()).toMatchObject({
+      items: expect.arrayContaining([
+        expect.objectContaining({ transactionId: "delayed-debit" }),
+      ]),
+    });
+    expect(
+      await (
+        await request("recurringOnly=1&minAmount=500&maxAmount=500")
+      ).json(),
+    ).toMatchObject({ items: [{ transactionId: "delayed-debit" }] });
     const response = await request(
       "maxAmount=480&from=2026-10-01&to=2026-10-31",
     );

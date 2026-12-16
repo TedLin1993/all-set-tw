@@ -1,10 +1,16 @@
-import type { RecurringExpensesResponse } from "@taiwan-fin-hub/shared";
+import {
+  includesRecurringTransaction,
+  type ManualRecurringInput,
+  type RecurringExpensesResponse,
+} from "@taiwan-fin-hub/shared";
+import { listBankTransactionsByIds } from "../bank/repository";
 import { getBankRange } from "../bank/service";
 import { taipeiDay } from "../bank/stale-authorization";
 import { getExchangeRates } from "../exchange-rates/service";
 import { detectRecurring, recurringSummary, shiftMonth } from "./recurring";
 import {
   beginRecurringSnapshot,
+  saveManualRecurring,
   finishRecurringSnapshot,
   listRecurringPreferences,
   listManualRecurring,
@@ -18,7 +24,10 @@ async function recurringSnapshot(
 ) {
   if (!refresh) {
     const saved = await readRecurringSnapshot(db);
-    if (saved?.items && saved.analyzedAt)
+    // 舊快照沒有交易識別碼，首次讀取時補建一次。
+    if (saved?.items?.some((item) => !item.history[0]?.transactionId))
+      refresh = true;
+    else if (saved?.items && saved.analyzedAt)
       return { items: saved.items, analyzedAt: saved.analyzedAt };
   }
   const snapshot = await beginRecurringSnapshot(db, refresh);
@@ -74,4 +83,29 @@ export async function getRecurringExpenses(
     preferences,
     ...recurringSummary(items, preferences, values, today, manual),
   };
+}
+
+export async function createManualRecurring(
+  db: D1Database,
+  input: ManualRecurringInput,
+) {
+  if (!input.transactionId) return saveManualRecurring(db, input);
+  const [rows, snapshot] = await Promise.all([
+    listBankTransactionsByIds(db, [input.transactionId]),
+    readRecurringSnapshot(db),
+  ]);
+  const tx = rows[0];
+  if (
+    !tx ||
+    tx.accountId !== input.accountId ||
+    tx.amount >= 0 ||
+    tx.transferPeerId ||
+    !(tx.authorizedAt || tx.postedDate)
+  )
+    return null;
+  if (
+    snapshot?.items?.some((item) => includesRecurringTransaction(item, tx.id))
+  )
+    return null;
+  return saveManualRecurring(db, input, undefined, tx.currency);
 }

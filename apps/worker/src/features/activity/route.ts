@@ -1,4 +1,7 @@
-import { getRecurringExpenses } from "./recurring-service";
+import {
+  createManualRecurring,
+  getRecurringExpenses,
+} from "./recurring-service";
 import type { Hono } from "hono";
 import {
   RECURRING_INTERVALS,
@@ -90,13 +93,19 @@ const recurringFields = {
   interval: z.literal(RECURRING_INTERVALS),
   next: z.iso.date(),
 };
-const manualBody = zValidator(
+const manualSchema = z.strictObject({
+  ...recurringFields,
+  accountId: z.string().min(1).nullable(),
+});
+const manualValidation = validationHook(
+  "INVALID_REQUEST",
+  "Invalid recurring expense.",
+);
+const manualBody = zValidator("json", manualSchema, manualValidation);
+const createBody = zValidator(
   "json",
-  z.strictObject({
-    ...recurringFields,
-    accountId: z.string().min(1).nullable(),
-  }),
-  validationHook("INVALID_REQUEST", "Invalid recurring expense."),
+  manualSchema.extend({ transactionId: z.string().min(1).optional() }),
+  manualValidation,
 );
 const recurringUpdate = z.strictObject({
   key: recurringKey,
@@ -117,9 +126,16 @@ registerActivityRoutes(activityRoutes);
 activityRoutes.onError((error) => mappingError(error));
 
 function registerActivityRoutes(api: Hono<AppBindings>) {
-  api.post("/activity/recurring-expenses/manual", manualBody, async (c) =>
-    c.json({ id: await saveManualRecurring(c.env.DB, c.req.valid("json")) }),
-  );
+  api.post("/activity/recurring-expenses/manual", createBody, async (c) => {
+    const id = await createManualRecurring(c.env.DB, c.req.valid("json"));
+    return id
+      ? c.json({ id })
+      : jsonError(
+          "INVALID_REQUEST",
+          "Invalid or already linked transaction.",
+          400,
+        );
+  });
   api.put("/activity/recurring-expenses/manual/:id", manualBody, async (c) => {
     const id = await saveManualRecurring(
       c.env.DB,
@@ -192,6 +208,7 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
       z
         .object({
           q: z.string().trim().max(200).default(""),
+          recurringOnly: z.literal("1").optional(),
           minAmount: searchAmount,
           maxAmount: searchAmount,
           cashFlowInclusion: z.enum(CASH_FLOW_INCLUSIONS).optional(),
@@ -205,6 +222,7 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
         })
         .refine(
           (value) =>
+            value.recurringOnly === "1" ||
             Boolean(value.q) ||
             value.minAmount != null ||
             value.maxAmount != null,
