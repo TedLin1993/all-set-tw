@@ -12,6 +12,11 @@ export const PREFERENCE_COPY_ON_CONFLICT = `ON CONFLICT(transaction_id) DO UPDAT
   WHERE (bank_transaction_preferences.excluded_from_calculation IS NULL AND excluded.excluded_from_calculation IS NOT NULL)
     OR (excluded.note IS NOT NULL AND excluded.note IS NOT bank_transaction_preferences.note)`;
 
+export const MOVE_RECURRING_SOURCE = `UPDATE manual_recurring_expenses
+  SET transaction_id = m.new_id, account_id = target.account_id
+  FROM merges m JOIN bank_transactions target ON target.id = m.new_id
+  WHERE transaction_id = m.old_id`;
+
 /** Internal SQL supplied by the bank-specific matchers, never user input.
  * Execute the returned statements together in the promotion batch.
  */
@@ -61,6 +66,7 @@ export function mergeLegacyTransactionStatements(
       FROM merges m JOIN classification_overrides p
         ON p.target_type = 'bank_transaction' AND p.target_id = m.old_id
       WHERE true ON CONFLICT(target_type, target_id) DO NOTHING`,
+    MOVE_RECURRING_SOURCE,
     `UPDATE invoice_transaction_preferences
       SET transaction_id = m.new_id FROM merges m WHERE transaction_id = m.old_id`,
     `UPDATE bank_transactions SET

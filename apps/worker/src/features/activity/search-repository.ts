@@ -1,4 +1,8 @@
 import type { CashFlowInclusion } from "@taiwan-fin-hub/shared";
+import {
+  bankTransactionDay,
+  visibleBankTransactionFilter,
+} from "../bank/repository";
 import { createDrizzle, isNotSupersededInvestmentTransaction } from "../../db";
 import { and, sql, type SQL } from "drizzle-orm";
 
@@ -6,6 +10,7 @@ export const DAY_BATCH_SIZE = 32;
 
 export interface ActivitySearchInput {
   q: string;
+  recurringOnly?: "1";
   minAmount?: number;
   maxAmount?: number;
   cashFlowInclusion?: CashFlowInclusion;
@@ -48,6 +53,17 @@ export async function findActivitySearchDays(
         : sql`day < ${beforeDay}`
       : undefined,
   );
+  // 空白搜尋只需要扣款日，避免為最近支出掃描所有發票與證券日期。
+  if (input.recurringOnly && !q) {
+    const days = await createDrizzle(db).all<{ day: string }>(sql`
+      SELECT DISTINCT ${bankTransactionDay} AS day
+      FROM bank_transactions txn JOIN bank_accounts account ON account.id = txn.account_id
+      WHERE ${dayFilter} AND ${visibleBankTransactionFilter}
+        AND txn.amount < 0 AND txn.transfer_peer_id IS NULL
+        ${amountOnly ? sql`AND (txn.currency <> 'TWD' OR (${amountRange(sql`txn.amount`)}))` : sql.empty()}
+      ORDER BY day DESC LIMIT ${DAY_BATCH_SIZE + 1}`);
+    return days.map((row) => row.day);
+  }
   const matchingIds = JSON.stringify(matchingAccountIds);
 
   // 先依交易日索引取最新的一批相異日期，多取一天判斷是否還有下一批。

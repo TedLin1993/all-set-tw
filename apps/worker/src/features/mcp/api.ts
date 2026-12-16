@@ -85,9 +85,9 @@ const ENDPOINT_NOTES: Record<string, string> = {
   "DELETE /classification/overrides/:targetType/*":
     "移除單筆交易的手動分類，路徑同上。",
   "POST /activity/recurring-expenses/manual":
-    "新增台幣定期支出預估。body 包含 name、kind（固定轉帳、生活帳單或訂閱服務）、amount、interval（1、2、3、6、12 個月）、next（YYYY-MM-DD）、accountId（可為 null）。",
+    "新增定期支出預估，預設台幣。可指定 transactionId 沿用來源交易幣別與帳戶，accountId 須相符。body 包含 name、kind（固定轉帳、生活帳單或訂閱服務）、amount、interval（1、2、3、6、12 個月）、next（YYYY-MM-DD）、accountId（可為 null）。",
   "PUT /activity/recurring-expenses/manual/:id":
-    "修改手動定期支出，body 同新增。",
+    "修改手動定期支出，body 同新增但不接受 transactionId，已關聯時不可更換帳戶。",
   "DELETE /activity/recurring-expenses/manual/:id":
     "刪除手動定期支出並解除合併。",
   "GET /activity/recurring-expenses":

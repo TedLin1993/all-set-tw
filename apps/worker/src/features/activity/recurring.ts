@@ -1,4 +1,9 @@
 import {
+  shiftRecurringMonth as shiftMonth,
+  recurringDue as due,
+  recurringDay as dayOf,
+  nextRecurringDue as nextDue,
+  includesRecurringTransaction,
   type ManualRecurringInput,
   type RecurringPreference,
   type RecurringPreferences,
@@ -12,11 +17,7 @@ import {
 
 type Charge = RecurringExpense["history"][number];
 
-export function shiftMonth(month: string, offset: number) {
-  const [year, m] = month.split("-").map(Number);
-  return new Date(Date.UTC(year, m - 1 + offset, 1)).toISOString().slice(0, 7);
-}
-
+export { shiftMonth };
 function identity(t: BankTransactionRow) {
   const description = (
     t.description?.trim() ||
@@ -49,14 +50,6 @@ function identity(t: BankTransactionRow) {
   };
 }
 
-function due(month: string, day: number) {
-  const [year, m] = month.split("-").map(Number);
-  const last = new Date(Date.UTC(year, m, 0)).getUTCDate();
-  return month + "-" + String(Math.min(last, day)).padStart(2, "0");
-}
-function dayOf(date: string) {
-  return Number(date.slice(8, 10));
-}
 function median(values: number[]) {
   return [...values].sort((a, b) => a - b)[Math.floor(values.length / 2)];
 }
@@ -221,6 +214,7 @@ export function detectRecurring(
       rows: [] as Charge[],
     };
     group.rows.push({
+      transactionId: t.id,
       date,
       amount: -t.amount,
       pending: t.status === "pending",
@@ -296,19 +290,6 @@ export function detectRecurring(
 }
 
 // 永遠從原始基準日推算，月底及閏日遇到短月時不永久改變扣款日。
-function nextDue(anchor: string, interval: number, today: string) {
-  const month = anchor.slice(0, 7);
-  const gap =
-    (Number(today.slice(0, 4)) - Number(month.slice(0, 4))) * 12 +
-    Number(today.slice(5, 7)) -
-    Number(month.slice(5, 7));
-  const offset = Math.max(0, Math.ceil(gap / interval) * interval);
-  const date = due(shiftMonth(month, offset), dayOf(anchor));
-  return date < today
-    ? due(shiftMonth(month, offset + interval), dayOf(anchor))
-    : date;
-}
-
 function similar(
   manual: RecurringExpense,
   auto: RecurringExpense,
@@ -337,7 +318,11 @@ export function recurringSummary(
   prefs: RecurringPreferences,
   rates: Record<string, number>,
   today: string,
-  manual: (ManualRecurringInput & { id: string })[] = [],
+  manual: (Omit<ManualRecurringInput, "transactionId"> & {
+    id: string;
+    currency?: string;
+    source?: Charge;
+  })[] = [],
 ) {
   const totals = { 固定轉帳: 0, 生活帳單: 0, 訂閱服務: 0 };
   const active: RecurringExpense[] = [],
@@ -352,32 +337,59 @@ export function recurringSummary(
   const linked = new Set(Object.values(prefs).map((pref) => pref.manualId));
   const detected = items.map((item) => {
     const pref = prefs[item.key];
-    const plan = byId.get(pref?.manualId ?? "");
+    // GET 補建快照只在本次回應合併，不提交追蹤設定。
+    const plan = pref?.manualId
+      ? byId.get(pref.manualId)
+      : manual.find(
+          (p) =>
+            p.source?.transactionId &&
+            p.accountId === item.accountId &&
+            !linked.has(p.id) &&
+            pref?.distinctId !== p.id &&
+            includesRecurringTransaction(item, p.source.transactionId),
+        );
+    if (plan) linked.add(plan.id);
     return {
       ...item,
       ...(plan && {
         mergedKey: plan.id,
+        sourceTransactionId: plan.source?.transactionId,
         originalName: item.name,
         name: plan.name,
       }),
       kind: pref?.kind ?? plan?.kind ?? item.kind,
     };
   });
+  // 銀行去重後保留所有設定，已合併者優先，否則先建立的設定繼續計入。
+  const claimed = new Set(
+    manual.filter((p) => linked.has(p.id)).map((p) => p.source?.transactionId),
+  );
   const plans: RecurringExpense[] = manual
     .filter((plan) => !linked.has(plan.id))
-    .map(({ id, ...plan }) => ({
+    .map(({ id, source, ...plan }) => ({
       ...plan,
-      currency: "TWD",
+      currency: plan.currency ?? "TWD",
       key: id,
       anchor: plan.next,
       manual: true,
-      history: [],
-      next: nextDue(plan.next, plan.interval, today),
+      sourceTransactionId: source?.transactionId,
+      history: source ? [source] : [],
+      next: nextDue(
+        plan.next,
+        plan.interval,
+        today,
+        source?.date === plan.next,
+      ),
       variable: false,
       priceChanged: false,
       duplicate: false,
       stopped: false,
     }));
+  for (const plan of plans) {
+    if (!plan.sourceTransactionId) continue;
+    if (claimed.has(plan.sourceTransactionId)) plan.sourceConflict = true;
+    claimed.add(plan.sourceTransactionId);
+  }
   const suggestions: { manualKey: string; autoKey: string }[] = [];
   for (const item of [...detected, ...plans].sort((a, b) =>
     a.next.localeCompare(b.next),
@@ -390,13 +402,13 @@ export function recurringSummary(
       excluded.push(item);
       continue;
     }
-    if (item.stopped) {
+    if (item.stopped || item.sourceConflict) {
       paused.push(item);
       continue;
     }
     if (!item.manual && !item.mergedKey) {
       for (const plan of plans)
-        if (similar(plan, item, pref))
+        if (!plan.sourceConflict && similar(plan, item, pref))
           suggestions.push({ manualKey: plan.key, autoKey: item.key });
     }
     active.push(item);

@@ -17,6 +17,7 @@ describe("legacy transaction merges on D1", () => {
   beforeEach(async () => {
     await db.batch(
       [
+        "manual_recurring_expenses",
         "invoice_transaction_preferences",
         "bank_transaction_preferences",
         "classification_overrides",
@@ -224,6 +225,33 @@ describe("legacy transaction merges on D1", () => {
       expect(await snapshot()).toEqual(before);
     },
   );
+  it("兩份定期設定保留同一來源，不阻擋銀行交易去重", async () => {
+    await fixture();
+    await db
+      .prepare(
+        `INSERT INTO manual_recurring_expenses(id,transaction_id,name,kind,amount,interval_months,next_date)
+          SELECT id,id,'測試','訂閱服務',100,1,'2026-01-01' FROM bank_transactions`,
+      )
+      .run();
+    await db.batch(reconcileSinopacLegacyTransactionStatements(db));
+    expect(
+      await db
+        .prepare("SELECT count(*) FROM bank_transactions")
+        .first("count(*)"),
+    ).toBe(1);
+    expect(
+      (
+        await db
+          .prepare(
+            "SELECT id,transaction_id FROM manual_recurring_expenses ORDER BY id",
+          )
+          .all()
+      ).results,
+    ).toEqual([
+      { id: "new", transaction_id: "new" },
+      { id: "old", transaction_id: "new" },
+    ]);
+  });
   it("rolls back all moves when a later statement fails", async () => {
     await fixture();
     const before = await snapshot();

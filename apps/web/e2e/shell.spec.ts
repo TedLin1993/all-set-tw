@@ -18,7 +18,7 @@ test.beforeEach(async ({ page }) => {
     else if (path === "/api/bank/accounts" || path === "/api/bank/bills")
       body = [];
     else if (path === "/api/activity/recurring-expenses")
-      body = { active: [], missing: [] };
+      body = { active: [], paused: [], excluded: [], missing: [] };
     else if (path === "/api/investments") body = [];
     else if (path === "/api/investment-transactions") body = [];
     else if (path === "/api/invoices") body = [];
@@ -1007,6 +1007,9 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   const save = dialog.getByRole("button", { name: "儲存變更" });
   await expect(amount).toHaveValue("12000");
   await expect(save).toBeDisabled();
+  const name = dialog.getByLabel("定期支出名稱");
+  await expect(name).toHaveValue("虛構月刊");
+  await name.fill("閱讀訂閱");
   await dialog.getByLabel("週期").selectOption({ label: "每月" });
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await panel.getByRole("button", { name: /虛構年費/ }).click();
@@ -1042,4 +1045,184 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await page.goBack();
   await expect(summary).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(scroll);
+});
+
+test("從活動明細建立定期支出，月底依週期調整且可回看原扣款", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const today = "2026-01-31";
+  await page.clock.setFixedTime(new Date(today + "T12:00:00+08:00"));
+  const transaction = {
+    id: "first",
+    accountId: "example",
+    connectorId: "fixture",
+    sourceId: "first",
+    postedDate: today,
+    amount: -300,
+    currency: "TWD",
+    description: "虛構月刊",
+    status: "posted",
+  };
+  await page.route(
+    (url) => url.pathname === "/api/bank",
+    (route) =>
+      route.fulfill({ json: { accounts: [], transactions: [transaction] } }),
+  );
+  let saved: Record<string, unknown> | undefined;
+  const path = "/api/activity/recurring-expenses";
+  await page.route("**" + path, (route) =>
+    route.fulfill({
+      json: {
+        today,
+        paused: [],
+        excluded: [],
+        active: saved
+          ? [
+              {
+                ...saved,
+                key: "plan",
+                manual: true,
+                currency: "TWD",
+                next: "2026-04-30",
+                history: [
+                  {
+                    transactionId: "first",
+                    date: today,
+                    amount: 300,
+                    pending: false,
+                  },
+                ],
+              },
+            ]
+          : [],
+      },
+    }),
+  );
+  await page.route("**" + path + "/manual", (route) => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { id: "plan" } });
+  });
+  await page.goto("/#/activity");
+  await page.getByRole("button", { name: "查看 虛構月刊 活動詳情" }).click();
+  await page.getByRole("button", { name: "設為定期支出" }).click();
+  const dialog = page.getByRole("dialog", { name: "新增定期支出" });
+  await expect(dialog.getByLabel("下次扣款日")).toHaveValue("2026-02-28");
+  const name = dialog.getByLabel("定期支出名稱");
+  await expect(name).toHaveValue("虛構月刊");
+  await name.fill("閱讀訂閱");
+  await dialog.getByLabel("週期").selectOption({ label: "每季" });
+  await expect(dialog.getByLabel("下次扣款日")).toHaveValue("2026-04-30");
+  await dialog.getByRole("button", { name: "新增支出" }).click();
+  await expect(page.getByText("閱讀訂閱", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "查看定期支出" }).click();
+  expect(saved).toMatchObject({
+    transactionId: "first",
+    name: "閱讀訂閱",
+    accountId: "example",
+    amount: 300,
+    interval: 3,
+    kind: "訂閱服務",
+    next: today,
+  });
+  await expect(page.getByText("扣款紀錄 · 1 期")).toBeVisible();
+});
+
+test("定期支出新增可跨月選擇交易、返回重選或自行輸入", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const today = "2026-03-01";
+  const path = "/api/activity/recurring-expenses";
+  let saved: Record<string, unknown> | undefined;
+  await page.route("**" + path, (route) =>
+    route.fulfill({
+      json: {
+        today,
+        analyzedAt: today + "T00:00:00Z",
+        paused: [],
+        excluded: [],
+        missing: [],
+        preferences: {},
+        active: [
+          {
+            key: "existing",
+            name: "已追蹤",
+            kind: "訂閱服務",
+            next: today,
+            interval: 1,
+            amount: 100,
+            currency: "TWD",
+            history: [
+              { transactionId: "linked", amount: 100, date: "2026-02-01" },
+            ],
+          },
+        ],
+        monthly: 100,
+        remaining: 100,
+        count: 1,
+        totals: { 訂閱服務: 100, 固定轉帳: 0, 生活帳單: 0 },
+      },
+    }),
+  );
+  await page.route("**" + path + "/manual", (route) => {
+    saved = route.request().postDataJSON();
+    return route.fulfill({ json: { id: "new" } });
+  });
+  await page.route(isApiPath("/api/activity/search"), (route) => {
+    const p = new URL(route.request().url()).searchParams;
+    const recent = !p.get("q") && !p.has("minAmount") && !p.has("cursor");
+    const id = recent ? "linked" : "older";
+    const match =
+      p.get("recurringOnly") === "1" &&
+      (recent ||
+        p.has("cursor") ||
+        p.get("q") === "月刊" ||
+        (p.get("minAmount") === "1200" && p.get("maxAmount") === "1200"));
+    const title = recent ? "已追蹤" : "測試月刊";
+    const date = recent ? "2026-02-01" : "2026-01-31";
+    return route.fulfill({
+      json: {
+        items: match
+          ? [{ transactionId: id, source: "card", date, title }]
+          : [],
+        bank: {
+          transactions: [
+            {
+              id,
+              accountId: "sample",
+              amount: recent ? -100 : -1200,
+              currency: "TWD",
+            },
+          ],
+        },
+        nextCursor: recent ? "older" : null,
+      },
+    });
+  });
+  await page.goto("/#/activity/recurring");
+  await page.getByRole("button", { name: "＋ 新增" }).click();
+  const dialog = page.getByRole("dialog", { name: "新增定期支出" });
+  await expect(
+    dialog.getByRole("button", { name: /已設為定期支出/ }),
+  ).toBeDisabled();
+  const row = dialog.getByRole("button", { name: /測試月刊/ });
+  await expect(row).toBeVisible();
+  const search = dialog.getByRole("searchbox");
+  await search.fill("月刊");
+  await row.click();
+  await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
+  await dialog.getByRole("button", { name: "返回選擇支出" }).click();
+  await expect(search).toHaveValue("月刊");
+  await dialog.getByRole("button", { name: "自行輸入" }).click();
+  await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("");
+  await dialog.getByRole("button", { name: "返回選擇支出" }).click();
+  await search.fill("1,200");
+  await row.click();
+  await dialog.getByRole("button", { name: "新增支出" }).click();
+  await expect(dialog).toBeHidden();
+  expect(saved).toMatchObject({
+    transactionId: "older",
+    accountId: "sample",
+    amount: 1200,
+    name: "測試月刊",
+  });
 });

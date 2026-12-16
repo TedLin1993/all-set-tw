@@ -29,14 +29,27 @@ export interface ActivitySearchPage {
 export function activitySearchQuery(
   getApi: () => ApiClient,
   q: string,
-  from = "",
-  to = "",
-  source = "all",
-  flow = "all",
-  category = "",
-  minAmount?: number,
-  maxAmount?: number,
-  cashFlowInclusion: CashFlowInclusion = "all",
+  {
+    from = "",
+    to = "",
+    source = "all",
+    flow = "all",
+    category = "",
+    minAmount,
+    maxAmount,
+    cashFlowInclusion = "all",
+    recurringOnly = false,
+  }: {
+    from?: string;
+    to?: string;
+    source?: string;
+    flow?: string;
+    category?: string;
+    minAmount?: number;
+    maxAmount?: number;
+    cashFlowInclusion?: CashFlowInclusion;
+    recurringOnly?: boolean;
+  },
 ) {
   return infiniteQueryOptions({
     queryKey: [
@@ -51,13 +64,18 @@ export function activitySearchQuery(
       minAmount,
       maxAmount,
       cashFlowInclusion,
+      recurringOnly,
     ],
     enabled:
-      (Boolean(q.trim()) || minAmount != null || maxAmount != null) &&
+      (recurringOnly ||
+        Boolean(q.trim()) ||
+        minAmount != null ||
+        maxAmount != null) &&
       (!from || !to || from <= to),
     initialPageParam: null as string | null,
     queryFn: ({ pageParam }) => {
       const params = new URLSearchParams({ q, source, flow });
+      if (recurringOnly) params.set("recurringOnly", "1");
       if (minAmount != null) params.set("minAmount", String(minAmount));
       if (maxAmount != null) params.set("maxAmount", String(maxAmount));
       params.set("cashFlowInclusion", cashFlowInclusion);

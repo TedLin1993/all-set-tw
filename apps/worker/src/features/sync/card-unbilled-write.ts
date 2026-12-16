@@ -5,7 +5,10 @@ import {
   type CardTransactionRow,
 } from "./card-authorization-write";
 import type { SyncWriteRecord } from "./persistence";
-import { PREFERENCE_COPY_ON_CONFLICT } from "./transaction-merge";
+import {
+  MOVE_RECURRING_SOURCE,
+  PREFERENCE_COPY_ON_CONFLICT,
+} from "./transaction-merge";
 
 function parseRawObject(rawPayload: string | null | undefined) {
   try {
@@ -114,6 +117,7 @@ function mergeUnbilledCardStatements(
       FROM merges m JOIN classification_overrides p
         ON p.target_type = 'bank_transaction' AND p.target_id = m.old_id
       WHERE true ON CONFLICT(target_type, target_id) DO NOTHING`),
+    bind(`${cte} ${MOVE_RECURRING_SOURCE}`),
     bind(`${cte}
       UPDATE invoice_transaction_preferences
       SET transaction_id = (SELECT m.new_id FROM merges m WHERE m.old_id = invoice_transaction_preferences.transaction_id)

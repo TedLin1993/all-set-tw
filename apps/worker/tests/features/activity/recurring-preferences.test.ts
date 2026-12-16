@@ -7,6 +7,8 @@ import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import { taipeiDay } from "../../../src/features/bank/stale-authorization";
 import { shiftMonth } from "../../../src/features/activity/recurring";
 import {
+  beginRecurringSnapshot,
+  saveManualRecurring,
   finishRecurringSnapshot,
   readRecurringSnapshot,
   saveRecurringPreference,
@@ -256,6 +258,172 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
     await db.prepare("DELETE FROM bank_transactions").run();
     await db.prepare("DELETE FROM bank_accounts").run();
     expect((await readRecurringSnapshot(db))?.items).toEqual([]);
+  } finally {
+    await mf.dispose();
+  }
+}, 60000);
+
+it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動項目且不重複計算", async () => {
+  const { binding: db, mf } = await createTestD1();
+  try {
+    const now = new Date().toISOString();
+    const month = taipeiDay(now)!.slice(0, 7);
+    const account = bankAccountRecord(
+      "sinopac",
+      { sourceId: "sample", currency: "TWD", accountType: "credit" },
+      now,
+    );
+    const charge = (n: number, status: "pending" | "posted") =>
+      bankTransactionRecord(
+        "sinopac",
+        {
+          accountId: "sample",
+          sourceId: status + n,
+          description: "虛構服務",
+          amount: status === "posted" ? -10 : -300,
+          currency: status === "posted" ? "USD" : "TWD",
+          status,
+          postedDate: shiftMonth(month, -n) + "-01",
+        },
+        now,
+      );
+    const pending = charge(2, "pending");
+    await persistStagedSyncWrite(db, { records: [account, pending] });
+    const path = "/activity/recurring-expenses";
+    const request = (suffix = "", body?: object) =>
+      activityRoutes.request(
+        path + suffix,
+        {
+          method: suffix ? "POST" : "GET",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+        { DB: db },
+      );
+    const input = {
+      transactionId: pending.recordKey,
+      accountId: account.recordKey,
+      name: "自訂名稱",
+      kind: "生活帳單" as const,
+      amount: 300,
+      interval: 1 as const,
+      next: shiftMonth(month, -2) + "-01",
+    };
+    expect(
+      (await request("/manual", { ...input, accountId: null })).status,
+    ).toBe(400);
+    const response = await request("/manual", input);
+    expect(response.status).toBe(200);
+    const { id } = (await response.json()) as { id: string };
+    expect((await request("/manual", input)).status).toBe(400);
+    expect(await (await request()).json()).toMatchObject({
+      monthly: 300,
+      active: [
+        {
+          key: id,
+          history: [
+            { transactionId: pending.recordKey, amount: 300, pending: true },
+          ],
+        },
+      ],
+    });
+    const posted = [2, 1, 0].map((n) => charge(n, "posted"));
+    const stale = charge(3, "pending");
+    await persistStagedSyncWrite(db, { records: [account, stale] });
+    const inFlight = (await beginRecurringSnapshot(db, true))!;
+    expect(inFlight.items).toEqual([]);
+    await persistStagedSyncWrite(db, { records: [account, ...posted] });
+    // 模擬資格讀取後，同帳戶出現新的入帳交易，寫入時須重驗基準日。
+    expect(
+      await saveManualRecurring(
+        db,
+        { ...input, transactionId: stale.recordKey },
+        undefined,
+        {
+          amount: -300,
+          currency: "TWD",
+          status: "pending",
+          token: inFlight.token,
+        },
+      ),
+    ).toBeNull();
+    const second = await request("/manual", {
+      ...input,
+      transactionId: posted[0].recordKey,
+      name: "第二份設定",
+    });
+    expect(second.status).toBe(200);
+    expect(
+      (await request("/manual", { ...input, transactionId: stale.recordKey }))
+        .status,
+    ).toBe(400);
+    await db
+      .prepare(
+        "UPDATE bank_transactions SET matched_transaction_id=? WHERE id=?",
+      )
+      .bind(posted[0].recordKey, pending.recordKey)
+      .run();
+    expect(
+      await finishRecurringSnapshot(db, inFlight.token, [], now, true),
+    ).toBe(false);
+    expect((await readRecurringSnapshot(db))?.analyzedAt).toBe(
+      inFlight.analyzedAt,
+    );
+    expect(await (await request()).json()).toMatchObject({
+      monthly: 300,
+      paused: [{ name: "第二份設定", sourceConflict: true }],
+      active: [
+        {
+          amount: 300,
+          currency: "TWD",
+          history: [
+            {
+              transactionId: posted[0].recordKey,
+              pending: false,
+              amount: 10,
+              currency: "USD",
+            },
+          ],
+        },
+      ],
+    });
+    await db
+      .prepare("UPDATE recurring_expense_snapshot SET analyzed_at=NULL")
+      .run();
+    expect(await (await request()).json()).toMatchObject({
+      active: [{ mergedKey: id, currency: "USD" }],
+      paused: [{ name: "第二份設定", sourceConflict: true }],
+    });
+    const links = () =>
+      db
+        .prepare(
+          "SELECT manual_id FROM recurring_expense_preferences WHERE manual_id IS NOT NULL",
+        )
+        .first("manual_id");
+    expect(await links()).toBeNull();
+    expect(await (await request("/analyze")).json()).toMatchObject({
+      active: [
+        {
+          mergedKey: id,
+          currency: "USD",
+          amount: 10,
+          name: input.name,
+          kind: input.kind,
+          history: expect.arrayContaining([
+            expect.objectContaining({ transactionId: posted[0].recordKey }),
+          ]),
+        },
+      ],
+    });
+    expect(await links()).toBe(id);
+    expect(
+      (
+        await request("/manual", {
+          ...input,
+          transactionId: posted[1].recordKey,
+        })
+      ).status,
+    ).toBe(400);
   } finally {
     await mf.dispose();
   }

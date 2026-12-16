@@ -13,6 +13,7 @@ export * from "./api/sync";
 export * from "./api/sync-reports";
 export * from "./activity/types";
 export * from "./activity/list";
+export * from "./activity/recurring";
 export * from "./activity/flow";
 export * from "./activity/filter";
 export * from "./activity/items";

@@ -289,8 +289,14 @@ export const manualRecurringExpenses = sqliteTable(
     amount: real("amount").notNull(),
     interval: integer("interval_months").notNull(),
     next: text("next_date").notNull(),
+    currency: text("currency").notNull().default("TWD"),
+    transactionId: text("transaction_id").references(
+      () => bankTransactions.id,
+      { onDelete: "set null" },
+    ),
   },
-  () => [
+  (table) => [
+    index("idx_manual_recurring_transaction").on(table.transactionId),
     check("manual_recurring_expenses_check_1", sql`amount > 0`),
     check(
       "manual_recurring_expenses_check_2",

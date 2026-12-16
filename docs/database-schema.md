@@ -9,9 +9,9 @@
 ## 目錄
 
 - Tables：39
-- Explicit indexes：53
-- Other objects：1
-- Migrations：84
+- Explicit indexes：54
+- Other objects：6
+- Migrations：87
 
 ## Tables
 
@@ -39,7 +39,7 @@
 | [`invoice_transaction_preferences`](#invoice_transaction_preferences) | 使用者對電子發票與銀行交易是否關聯的決策。 | 5 | 2 | 3 |
 | [`invoices`](#invoices) | 電子發票的抬頭與總額主檔。 | 11 | 0 | 3 |
 | [`manual_assets`](#manual_assets) | 使用者手動登錄、無法由銀行或投資連接器同步的資產。 | 6 | 0 | 0 |
-| [`manual_recurring_expenses`](#manual_recurring_expenses) | 手動建立的定期支出預估，不產生交易。 | 7 | 1 | 0 |
+| [`manual_recurring_expenses`](#manual_recurring_expenses) | 手動建立的定期支出預估，不產生交易。 | 9 | 2 | 1 |
 | [`manual_sync_runs`](#manual_sync_runs) | 使用者按下同步後交由 Queue consumer 執行的背景手動同步，讓前端離開或重新整理不影響同步。 | 11 | 0 | 2 |
 | [`net_worth_history`](#net_worth_history) | 按日期保存的淨資產或資產類別歷史數值，用於圖表與歷史查詢。 | 6 | 0 | 2 |
 | [`notification_preferences`](#notification_preferences) | 此單一部署的同步推播偏好設定。 | 6 | 0 | 0 |
@@ -1236,7 +1236,7 @@ CREATE TABLE "manual_assets" (
 ### `manual_recurring_expenses`
 
 > 用途：手動建立的定期支出預估，不產生交易。
-> 注意：解除連結後保留手動項目並清除扣款帳戶。
+> 注意：新增時不可重複使用來源。銀行去重後可保留多筆設定，重複項目暫停預估。解除連結後保留手動項目並清除扣款帳戶。
 
 #### Columns
 
@@ -1246,19 +1246,24 @@ CREATE TABLE "manual_assets" (
 | 2 | `account_id` | 選填的扣款帳戶。 | TEXT | YES | — | — | — |
 | 3 | `name` | 支出名稱。 | TEXT | NO | — | — | — |
 | 4 | `kind` | 支出類型。 | TEXT | NO | — | — | — |
-| 5 | `amount` | 每期新台幣金額。 | REAL | NO | — | — | — |
+| 5 | `amount` | 每期原幣金額。 | REAL | NO | — | — | — |
 | 6 | `interval_months` | 每期間隔月數。 | INTEGER | NO | — | — | — |
 | 7 | `next_date` | 推算未來各期的基準扣款日。 | TEXT | NO | — | — | — |
+| 8 | `currency` | 每期金額幣別，預設為新台幣。 | TEXT | NO | 'TWD' | — | — |
+| 9 | `transaction_id` | 隨換號移轉的來源扣款交易，實際扣款金額與幣別取自該交易，獨立於預估。 | TEXT | YES | — | — | — |
 
 #### Foreign keys
 
 | 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
 | --- | --- | --- | --- | --- |
+| `transaction_id` | `bank_transactions` | `id` | NO ACTION | SET NULL |
 | `account_id` | `bank_accounts` | `id` | NO ACTION | SET NULL |
 
 #### Indexes
 
-—
+| Index | Unique | Partial | 欄位 | 定義 |
+| --- | :---: | :---: | --- | --- |
+| `idx_manual_recurring_transaction` | 否 | 否 | `transaction_id` | `CREATE INDEX idx_manual_recurring_transaction ON manual_recurring_expenses(transaction_id)` |
 
 #### DDL
 
@@ -1271,7 +1276,7 @@ CREATE TABLE manual_recurring_expenses (
   amount REAL NOT NULL CHECK (amount > 0),
   interval_months INTEGER NOT NULL CHECK (interval_months IN (1, 2, 3, 6, 12)),
   next_date TEXT NOT NULL
-)
+, currency TEXT NOT NULL DEFAULT 'TWD', transaction_id TEXT REFERENCES bank_transactions(id) ON DELETE SET NULL)
 ```
 
 ### `manual_sync_runs`
@@ -2033,6 +2038,11 @@ CREATE TABLE "tdcc_sync_runs" (
 
 | Type | Name | Definition |
 | --- | --- | --- |
+| trigger | `invalidate_recurring_source` | CREATE TRIGGER invalidate_recurring_source<br>AFTER DELETE ON bank_transactions<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      analyzed_at = CASE WHEN instr(items, json_quote(OLD.id)) > 0 THEN NULL ELSE analyzed_at END;<br>END |
+| trigger | `prevent_duplicate_recurring_source` | CREATE TRIGGER prevent_duplicate_recurring_source<br>BEFORE INSERT ON manual_recurring_expenses<br>WHEN NEW.transaction_id IS NOT NULL AND EXISTS (<br>  SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = NEW.transaction_id<br>)<br>BEGIN<br>  SELECT RAISE(IGNORE);<br>END |
+| trigger | `protect_recurring_source` | CREATE TRIGGER protect_recurring_source<br>BEFORE DELETE ON bank_transactions<br>WHEN OLD.connector_id <> 'manual'<br>  AND EXISTS (SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = OLD.id)<br>BEGIN<br>  SELECT RAISE(ABORT, 'Recurring source must be transferred before deletion');<br>END |
+| trigger | `recurring_account_moved` | CREATE TRIGGER recurring_account_moved<br>AFTER UPDATE OF account_id ON bank_transactions<br>WHEN NEW.account_id <> OLD.account_id<br>BEGIN<br>  UPDATE manual_recurring_expenses SET account_id = NEW.account_id WHERE transaction_id = NEW.id;<br>END |
+| trigger | `recurring_authorization_posted` | CREATE TRIGGER recurring_authorization_posted<br>AFTER UPDATE OF matched_transaction_id ON bank_transactions<br>WHEN NEW.status = 'pending' AND NEW.matched_transaction_id IS NOT NULL<br>  AND NEW.matched_transaction_id IS NOT OLD.matched_transaction_id<br>BEGIN<br>  UPDATE manual_recurring_expenses<br>  SET transaction_id = NEW.matched_transaction_id,<br>      account_id = (SELECT account_id FROM bank_transactions WHERE id = NEW.matched_transaction_id)<br>  WHERE transaction_id = NEW.id;<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      analyzed_at = CASE WHEN instr(items, json_quote(OLD.id)) > 0 THEN NULL ELSE analyzed_at END;<br>END |
 | trigger | `remove_recurring_bank_account` | CREATE TRIGGER remove_recurring_bank_account<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      items = CASE WHEN items IS NOT NULL THEN (<br>        SELECT json_group_array(json(value)) FROM json_each(items)<br>        WHERE json_extract(value, '$.accountId') <> OLD.id<br>      ) END;<br>END |
 
 ## Migration history
@@ -2123,6 +2133,9 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0084_sync_debt_balances_complete.sql`](../apps/worker/migrations/0084_sync_debt_balances_complete.sql)
 - [`0085_consolidate_esun_credit_account.sql`](../apps/worker/migrations/0085_consolidate_esun_credit_account.sql)
 - [`0086_recurring_expenses.sql`](../apps/worker/migrations/0086_recurring_expenses.sql)
+- [`0087_recurring_source.sql`](../apps/worker/migrations/0087_recurring_source.sql)
+- [`0088_recurring_source_handoff.sql`](../apps/worker/migrations/0088_recurring_source_handoff.sql)
+- [`0089_recurring_source_reconciliation.sql`](../apps/worker/migrations/0089_recurring_source_reconciliation.sql)
 
 ## 程式碼導覽
 

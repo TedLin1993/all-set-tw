@@ -1,4 +1,7 @@
-import { mergeLegacyTransactionStatements } from "../../features/sync/transaction-merge";
+import {
+  MOVE_RECURRING_SOURCE,
+  mergeLegacyTransactionStatements,
+} from "../../features/sync/transaction-merge";
 
 const ESUN_MAIN_ACCOUNT_ID = "esun:credit:esun:main";
 
@@ -161,6 +164,7 @@ export function reconcileEsunCreditAccountStatements(db: D1Database) {
       c.input_hash, c.model, c.created_at, c.updated_at
     FROM merges m
     JOIN ai_classifications c ON c.transaction_id = m.old_id`,
+    `${ESUN_DUPLICATE_TRANSACTIONS_CTE} ${MOVE_RECURRING_SOURCE}`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE}
     UPDATE invoice_transaction_preferences
     SET transaction_id = (
