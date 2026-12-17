@@ -547,48 +547,116 @@ async function fetchWithTimeout(
   }
 }
 
+// Only fixed diagnostic labels may reach persisted sync errors.
+const platformLabels = new Set([
+  "系統維護公告",
+  "系統維護中",
+  "系統維護中，請稍後再試",
+  "系統忙碌",
+  "服務暫停",
+  "暫停服務",
+  "服務暫時無法使用",
+  "Service Unavailable",
+]);
+
+function safePlatformText(value: unknown) {
+  const text =
+    typeof value === "string" ? value.trim().replace(/[。！]$/, "") : "";
+  return platformLabels.has(text) ? text : "";
+}
+
+export class EInvoiceResponseError extends Error {
+  constructor(
+    message: string,
+    readonly httpStatus: number,
+    readonly credentialsRejected = false,
+  ) {
+    super(message);
+  }
+}
+
+function platformMessage(body: unknown) {
+  const root = recordValue(body);
+  const payload = recordValue(root?.payload);
+  return (
+    root?.message ??
+    root?.msg ??
+    root?.description ??
+    root?.error ??
+    payload?.message ??
+    payload?.msg ??
+    payload?.description ??
+    payload?.error ??
+    (typeof body === "string" ? body : undefined)
+  );
+}
+
+export function platformReason(body: unknown) {
+  const message = safePlatformText(platformMessage(body));
+  return message ? `（平台訊息：${message}）` : "";
+}
+
 async function readJsonResponse(response: Response, path: string) {
-  const text = await response.text();
+  const stage = path.endsWith("/login")
+    ? "電子發票平台登入"
+    : path.endsWith("-header")
+      ? "發票清單查詢"
+      : "發票明細查詢";
+  const prefix = `${stage}（HTTP ${response.status}）`;
+  const responseError = (message: string) =>
+    new EInvoiceResponseError(message, response.status);
+  const text = (await response.text()).trim();
+  if (!text) throw responseError(`${prefix}收到空白回應。`);
   let body: unknown;
   try {
-    body = text ? JSON.parse(text) : {};
+    body = JSON.parse(text);
   } catch {
-    body = text;
-  }
-  if (!response.ok) {
-    const root = recordValue(body);
-    const message = stringValue(
-      root?.message ?? root?.msg ?? root?.description ?? root?.error,
-    );
-    throw new Error(
-      `新版電子發票 ${path} HTTP ${response.status}${message ? `：${message}` : ""}`,
-    );
+    if (text.startsWith("<")) {
+      const title = safePlatformText(
+        /<title\b[^>]*>([^<]*)<\/title>/i.exec(text)?.[1],
+      );
+      throw responseError(
+        `${prefix}收到非預期網頁${title ? `（網頁標題：${title}）` : ""}。`,
+      );
+    }
+    throw responseError(`${prefix}收到無法解析的 JSON 回應。`);
   }
   const root = recordValue(body);
-  if (typeof root?.result === "number" && root.result !== 0) {
-    const payload = recordValue(root.payload);
-    const encryptedPayload =
-      typeof root.payload === "string"
-        ? await tryDecryptErrorPayload(root.payload)
-        : undefined;
-    const decodedPayload = recordValue(encryptedPayload);
-    const message = stringValue(
-      root.message ??
-        root.msg ??
-        root.description ??
-        root.error ??
-        payload?.message ??
-        payload?.msg ??
-        payload?.description ??
-        payload?.error ??
-        decodedPayload?.message ??
-        decodedPayload?.msg ??
-        decodedPayload?.description ??
-        decodedPayload?.error ??
-        (typeof root.payload === "string" ? root.payload : undefined),
-    );
-    throw new Error(
-      `新版電子發票 ${path} 回應錯誤（代碼 ${root.result}）${message ? `：${message}` : ""}`,
+  const result = root?.result;
+  const code =
+    typeof result === "number" ||
+    (typeof result === "string" && /^-?\d+$/.test(result))
+      ? Number(result)
+      : undefined;
+  if (
+    !response.ok ||
+    root?.success === false ||
+    (code !== undefined && code !== 0)
+  ) {
+    let message = platformMessage(body);
+    if (!message && typeof root?.payload === "string") {
+      message =
+        platformMessage(await tryDecryptErrorPayload(root.payload)) ??
+        root.payload;
+    }
+    // Only explicit login rejections can require credentials on a successful HTTP response.
+    if (
+      response.ok &&
+      path.endsWith("/login") &&
+      typeof message === "string" &&
+      /登入失敗|(?:帳號|密碼)(?:錯誤|不正確|已鎖定)|invalid credentials|unauthori[sz]ed/i.test(
+        message,
+      )
+    ) {
+      throw new EInvoiceResponseError(
+        `${prefix}登入失敗，請確認帳號與密碼。`,
+        response.status,
+        true,
+      );
+    }
+    const reason = platformReason(message);
+    throw responseError(
+      `${prefix}回應錯誤${code ? `（代碼 ${code}）` : ""}${reason}。`,
     );
   }
   return body;

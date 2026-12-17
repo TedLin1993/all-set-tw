@@ -242,6 +242,8 @@ npm run build
 
 電子發票不使用一般的 `runConnectorSync`。初始化只取得發票清單並寫入 durable item，品項明細一律分段擷取，每段最多 35 張。Run items 同時是 promotion 的 staging，所有 item 完成前不得 promotion；Queue 重送只能接管已過期的 run lease 與 item，不得解除其他 invocation 的 lease。排隊、續跑、寫入與結案見[後端架構](002-backend-architecture.md#電子發票分段同步)。
 
+清單與明細查詢必須取得可辨識的資料陣列，明確的空陣列才視為零筆。空白、網頁、無法解析的 JSON 或缺少資料陣列時，沿用同步失敗與重試流程。多個候選陣列中只要有非空資料，就因無法確定來源而中止同步。平台訊息或網頁標題只保留允許的固定診斷文字，不自行推斷維護原因。HTTP 回應錯誤以狀態碼判斷是否更新工作階段，不依診斷文字決定重試。
+
 ### 集保 e 存摺
 
 集保的銀行與投資交易按頁擷取，每段最多處理一頁。同一來源的不同 scope 共用鎖及進行中的 run。排程需要 OTP 時，以 `needs_user_action` 結案；使用者提交 OTP 後，在該次手動請求內驗證。排隊、續跑、寫入與失敗結案見[集保分段同步](002-backend-architecture.md#集保分段同步)。

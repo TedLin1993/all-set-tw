@@ -10,7 +10,11 @@ import {
   type EInvoiceDetailTask,
   type InvoiceConfig,
 } from "./protocol";
-import { EInvoiceV2Client, type EInvoiceV2Session } from "./v2-client";
+import {
+  EInvoiceResponseError,
+  EInvoiceV2Client,
+  type EInvoiceV2Session,
+} from "./v2-client";
 import type { SyncNotificationStatus } from "@taiwan-fin-hub/shared";
 import {
   getConnectorSettings,
@@ -829,6 +833,8 @@ function chunkLeaseRetryAfterSeconds(run: EinvoiceRunRow) {
 }
 
 export function isEinvoiceUserActionError(error: unknown) {
+  if (error instanceof EInvoiceResponseError)
+    return error.credentialsRejected || isExpiredEinvoiceSessionError(error);
   if (isUserActionError(error)) return true;
   const message = error instanceof Error ? error.message : String(error);
   if (/HTTP (?:429|5\d\d)\b/.test(message)) return false;
@@ -838,6 +844,8 @@ export function isEinvoiceUserActionError(error: unknown) {
 }
 
 function isExpiredEinvoiceSessionError(error: unknown) {
+  if (error instanceof EInvoiceResponseError)
+    return error.httpStatus === 401 || error.httpStatus === 403;
   const message = error instanceof Error ? error.message : String(error);
   return /HTTP 40[13]\b/i.test(message);
 }
