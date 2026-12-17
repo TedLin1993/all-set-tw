@@ -424,7 +424,10 @@ function getV2DetailItems(payload: unknown) {
 }
 
 function invoiceRows(body: unknown, stage: string, keys: string[]) {
-  const rows = findArray(body, keys);
+  const candidates = findArrays(body, keys);
+  if (candidates.length > 1 && candidates.some((rows) => rows.length > 0))
+    throw new Error(`${stage}查詢回應格式異常，包含多個候選陣列。`);
+  const rows = candidates[0];
   if (!rows)
     throw new Error(
       `${stage}查詢回應格式異常，找不到${stage}陣列${platformReason(body)}。`,
@@ -440,21 +443,18 @@ function invoiceRows(body: unknown, stage: string, keys: string[]) {
   return rows;
 }
 
-function findArray(
-  value: unknown,
-  keys: string[],
-  depth = 0,
-): unknown[] | undefined {
-  if (depth > 5 || value == null || typeof value !== "object") return;
-  if (Array.isArray(value)) return value;
+function findArrays(value: unknown, keys: string[], depth = 0): unknown[][] {
+  if (depth > 5 || value == null || typeof value !== "object") return [];
+  if (Array.isArray(value)) return [value];
   const record = value as Record<string, unknown>;
-  for (const key of keys) {
-    if (Array.isArray(record[key])) return record[key] as unknown[];
+  const arrays: unknown[][] = [];
+  for (const key of [...keys, "payload"]) {
+    const child = record[key];
+    if (Array.isArray(child)) arrays.push(child);
+    else if (key === "payload" || key === "data" || key === "result")
+      arrays.push(...findArrays(child, keys, depth + 1));
   }
-  for (const key of ["payload", "data", "result"]) {
-    const found = findArray(record[key], keys, depth + 1);
-    if (found) return found;
-  }
+  return arrays;
 }
 
 function firstStringValue(...values: unknown[]) {

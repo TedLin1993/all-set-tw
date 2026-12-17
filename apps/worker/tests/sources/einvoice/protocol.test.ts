@@ -4,7 +4,11 @@ import {
   initializeEInvoiceSync,
   parseInvoiceConfig,
 } from "../../../src/sources/einvoice/protocol";
-import { EInvoiceV2Client } from "../../../src/sources/einvoice/v2-client";
+import { isEinvoiceUserActionError } from "../../../src/sources/einvoice/sync";
+import {
+  EInvoiceResponseError,
+  EInvoiceV2Client,
+} from "../../../src/sources/einvoice/v2-client";
 
 const config = parseInvoiceConfig({
   mobile: "test",
@@ -29,6 +33,10 @@ it.each([
   [
     "<html><title>系統維護公告</title><body>private</body></html>",
     "網頁標題：系統維護公告",
+  ],
+  [
+    '{"payload":{"data":[]},"result":{"headers":[{"invDate":"2026/01/01"}]}}',
+    "多個候選陣列",
   ],
   ["invalid", "無法解析的 JSON"],
   [
@@ -64,9 +72,12 @@ it("允許明確的空清單，明細格式錯誤時不回傳空品項", async (
       client: responses(body),
     });
   await expect(detail('{"payload":{}}')).rejects.toThrow("找不到發票明細陣列");
-  await expect(detail("<title>token=private</title>private")).rejects.toThrow(
-    /^發票明細查詢（HTTP 200）收到非預期網頁。$/,
-  );
+  await expect(
+    detail('{"payload":{"details":[]},"data":{"items":[{"amount":1}]}}'),
+  ).rejects.toThrow("多個候選陣列");
+  await expect(
+    detail("<title>測試姓名 帳號驗證 OTP</title>private"),
+  ).rejects.toThrow(/^發票明細查詢（HTTP 200）收到非預期網頁。$/);
   await expect(detail('{"payload":{"details":[]}}')).resolves.toMatchObject({
     invoiceLineItems: [],
   });
@@ -80,4 +91,15 @@ it("保留工作階段失效的 HTTP 狀態，不附上敏感訊息", async () =
   await expect(initializeEInvoiceSync(config, { client })).rejects.toThrow(
     /^發票清單查詢（HTTP 401）回應錯誤。$/,
   );
+});
+
+it("HTTP 錯誤的診斷文字不會改變重試判斷", () => {
+  expect(
+    isEinvoiceUserActionError(
+      new EInvoiceResponseError("帳號驗證 OTP HTTP 401", 400),
+    ),
+  ).toBe(false);
+  expect(
+    isEinvoiceUserActionError(new EInvoiceResponseError("服務暫停", 401)),
+  ).toBe(true);
 });
