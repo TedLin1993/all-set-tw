@@ -58,6 +58,8 @@ export interface EsunSnapshot {
   hasCreditCard: boolean;
   cardOverview: unknown;
   realtime: unknown;
+  /** 預設即時消費畫面未涵蓋的其他卡片，各自的 `realTime/getFilterResult` 回應。 */
+  otherCardsRealtime?: unknown[];
   creditHistory: unknown[];
   billSummary: unknown;
   billPeriod: string | null;
@@ -110,12 +112,17 @@ interface IescMonth {
   transDetailList?: IescDetail[];
 }
 
+interface IescCardInfo {
+  cardNo?: string;
+  conversionCardNo?: string;
+}
+
 interface IescCardBody {
   rtnCode?: string;
   credit?: boolean;
   cursor?: number;
   transList?: IescMonth[];
-  cardInfoList?: Array<{ cardNo?: string }>;
+  cardInfoList?: IescCardInfo[];
   lastBillYearMonth?: string | number;
 }
 
@@ -232,8 +239,14 @@ export async function collectEsunSnapshot(
       ...(await loadAllDeposits(api)),
     };
   }
-  const realtime = (await api.readRealtime()).payload;
+  const realtimeRead = await api.readRealtime();
+  const realtime = realtimeRead.payload;
   assertIescOk(realtime, "realtime");
+  const otherCardsRealtime = await loadOtherCardsRealtime(
+    api,
+    realtime,
+    realtimeRead.body,
+  );
   const creditHistory = await loadCreditHistory(api);
   logEsunStep("credit-history-loaded");
   const { billPeriod, billSummary } = await loadLatestBill(api);
@@ -257,6 +270,7 @@ export async function collectEsunSnapshot(
     hasCreditCard,
     cardOverview,
     realtime,
+    otherCardsRealtime,
     creditHistory,
     billSummary,
     billPeriod,
@@ -299,7 +313,10 @@ async function loadAllDeposits(api: EsunPortalApi) {
 }
 
 export function buildEsunCreditTimelinePages(
-  snapshot: Pick<EsunSnapshot, "realtime" | "creditHistory">,
+  snapshot: Pick<
+    EsunSnapshot,
+    "realtime" | "otherCardsRealtime" | "creditHistory"
+  >,
 ): EsunTimelinePage[] {
   const months = new Map<
     string,
@@ -318,6 +335,8 @@ export function buildEsunCreditTimelinePages(
   for (const page of snapshot.creditHistory)
     addIescMonths(page, add, "history");
   addIescMonths(snapshot.realtime, add, "realtime");
+  for (const page of snapshot.otherCardsRealtime ?? [])
+    addIescMonths(page, add, "realtime");
   return [{ timelineList: [...months.values()] }];
 }
 
@@ -963,4 +982,96 @@ function parseBillPeriod(value: string | null) {
     return `${Number(digits.slice(0, 3)) + 1911}-${digits.slice(3)}`;
   }
   return undefined;
+}
+
+/**
+ * 即時消費畫面一次只顯示一張卡：`realTime/getDetailResult` 只回傳預設卡片的明細，
+ * `cardInfoList` 卻列出同一身分下的所有卡。網頁切換卡片時改呼叫
+ * `realTime/getFilterResult`，帶入該卡的 `conversionCardNo` 與相同的 `cardType`。
+ * 這裡對預設回應沒有明細的卡逐張查詢，只保留目標卡片的明細，避免回應落回預設卡時重複加入。
+ * 單張卡查詢失敗不影響已取得的資料，僅記錄聚合筆數。
+ */
+async function loadOtherCardsRealtime(
+  api: EsunPortalApi,
+  realtime: unknown,
+  requestBody: string,
+): Promise<unknown[]> {
+  const cards = iescData(realtime)?.cardInfoList ?? [];
+  if (cards.length < 2) return [];
+  const seenCardNos = detailCardNos(realtime);
+  const cardNoCounts = new Map<string, number>();
+  for (const card of cards)
+    if (card.cardNo)
+      cardNoCounts.set(card.cardNo, (cardNoCounts.get(card.cardNo) ?? 0) + 1);
+  const cardType = realtimeCardType(requestBody);
+  const pages: unknown[] = [];
+  let failed = 0;
+  let skipped = 0;
+  for (const card of cards) {
+    const { cardNo, conversionCardNo } = card;
+    if (!cardNo || seenCardNos.has(cardNo)) continue;
+    // 遮蔽後卡號相同時無法分辨明細屬於哪張卡，不查詢也不猜測。
+    if (!conversionCardNo || cardNoCounts.get(cardNo) !== 1) {
+      skipped += 1;
+      continue;
+    }
+    try {
+      const page = await api.postIesc("realTime/getFilterResult", {
+        conversionCardNo,
+        cardType,
+      });
+      assertIescOk(page, "realtime");
+      pages.push(onlyCardDetails(page, cardNo));
+      seenCardNos.add(cardNo);
+    } catch {
+      failed += 1;
+    }
+  }
+  if (pages.length || failed || skipped)
+    console.log(
+      JSON.stringify({
+        event: "esun_other_cards_realtime",
+        loaded: pages.length,
+        failed,
+        skipped,
+      }),
+    );
+  return pages;
+}
+
+function realtimeCardType(requestBody: string) {
+  try {
+    const parsed = JSON.parse(requestBody) as { cardType?: unknown };
+    if (typeof parsed.cardType === "string" && parsed.cardType)
+      return parsed.cardType;
+  } catch {
+    // 沒有可用的原始請求時使用網頁的信用卡類型。
+  }
+  return "C";
+}
+
+function detailCardNos(payload: unknown) {
+  const cardNos = new Set<string>();
+  for (const month of iescData(payload)?.transList ?? [])
+    for (const detail of month.transDetailList ?? [])
+      if (detail.cardNo) cardNos.add(detail.cardNo);
+  return cardNos;
+}
+
+function onlyCardDetails(payload: unknown, cardNo: string): unknown {
+  const envelope = payload as IescEnvelope<IescCardBody>;
+  const body = envelope.body;
+  if (!body) return payload;
+  return {
+    ...envelope,
+    body: {
+      ...body,
+      transList: (body.transList ?? []).map((month) => ({
+        ...month,
+        transDetailList: (month.transDetailList ?? []).filter(
+          (detail) => detail.cardNo === cardNo,
+        ),
+      })),
+    },
+  };
 }

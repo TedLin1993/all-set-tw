@@ -407,3 +407,267 @@ describe("E.SUN latest bill", () => {
     },
   );
 });
+
+type IescRequest = { path: string; body: Record<string, unknown> };
+
+function realtimeDetail(cardNo: string, merchantName: string, amount: number) {
+  return {
+    cardNo,
+    merchantName,
+    transMonthDay: "0703",
+    transTime: "120000",
+    paymentAmount: amount,
+    paymentCurrency: "TWD",
+  };
+}
+
+function realtimePayload(
+  cards: Array<{ cardNo?: string; conversionCardNo?: string }>,
+  details: ReturnType<typeof realtimeDetail>[],
+) {
+  return {
+    body: {
+      rtnCode: "S",
+      cardInfoList: cards,
+      transList: [{ year: "2026", month: "07", transDetailList: details }],
+    },
+  };
+}
+
+function multiCardApi(
+  defaultRealtime: unknown,
+  filterResult: (body: Record<string, unknown>) => unknown,
+  requests: IescRequest[],
+): EsunPortalApi {
+  return {
+    ...depositApi(noTwdAccount, noForeignAccount),
+    postIesc: async (path, body) => {
+      requests.push({ path, body });
+      if (path === "common/isCardholder")
+        return { body: { rtnCode: "S", credit: true } };
+      if (path === "realTime/getFilterResult") return filterResult(body);
+      return { body: { rtnCode: "S" } };
+    },
+    readRealtime: async () => ({
+      body: JSON.stringify({ cardType: "C" }),
+      payload: defaultRealtime,
+    }),
+  };
+}
+
+function filterRequests(requests: IescRequest[]) {
+  return requests.filter(
+    (request) => request.path === "realTime/getFilterResult",
+  );
+}
+
+function realtimeStoreNames(snapshot: EsunSnapshot) {
+  return buildEsunCreditTimelinePages(snapshot)
+    .flatMap((timeline) => timeline.timelineList ?? [])
+    .flatMap((month) => month.txnList ?? [])
+    .map((txn) => `${txn.cardNo}:${txn.storeName}:${txn.payAmt}`)
+    .sort();
+}
+
+const cardA = { cardNo: "****1111", conversionCardNo: "fixture-a" };
+const cardB = { cardNo: "****2222", conversionCardNo: "fixture-b" };
+const cardC = { cardNo: "****3333", conversionCardNo: "fixture-c" };
+
+describe("E.SUN realtime transactions for every card", () => {
+  it("keeps single-card accounts on the default request only", async () => {
+    const requests: IescRequest[] = [];
+    const snapshot = await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        () => {
+          throw new Error("unexpected filter request");
+        },
+        requests,
+      ),
+    );
+
+    expect(filterRequests(requests)).toEqual([]);
+    expect(snapshot.otherCardsRealtime).toEqual([]);
+    expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
+  });
+
+  it("asks getFilterResult for each card missing from the default response", async () => {
+    const requests: IescRequest[] = [];
+    const snapshot = await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA, cardB, cardC],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        (body) =>
+          body.conversionCardNo === "fixture-b"
+            ? realtimePayload(
+                [cardA, cardB, cardC],
+                [realtimeDetail("****2222", "Merchant B", 80)],
+              )
+            : realtimePayload([cardA, cardB, cardC], []),
+        requests,
+      ),
+    );
+
+    expect(filterRequests(requests).map((request) => request.body)).toEqual([
+      { conversionCardNo: "fixture-b", cardType: "C" },
+      { conversionCardNo: "fixture-c", cardType: "C" },
+    ]);
+    expect(realtimeStoreNames(snapshot)).toEqual([
+      "****1111:Merchant A:120",
+      "****2222:Merchant B:80",
+    ]);
+  });
+
+  it("does not query cards already present in the default response", async () => {
+    const requests: IescRequest[] = [];
+    await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA, cardB],
+          [
+            realtimeDetail("****1111", "Merchant A", 120),
+            realtimeDetail("****2222", "Merchant B", 80),
+          ],
+        ),
+        () => {
+          throw new Error("unexpected filter request");
+        },
+        requests,
+      ),
+    );
+
+    expect(filterRequests(requests)).toEqual([]);
+  });
+
+  it("drops rows of other cards when the bank falls back to the default card", async () => {
+    const requests: IescRequest[] = [];
+    const snapshot = await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA, cardB],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        () =>
+          realtimePayload(
+            [cardA, cardB],
+            [realtimeDetail("****1111", "Merchant A", 120)],
+          ),
+        requests,
+      ),
+    );
+
+    expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
+  });
+
+  it("keeps the default card's rows when another card's request fails", async () => {
+    const requests: IescRequest[] = [];
+    const snapshot = await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA, cardB],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        () => ({ status: "CARD-9999", msg: ["error"] }),
+        requests,
+      ),
+    );
+
+    expect(filterRequests(requests)).toHaveLength(1);
+    expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
+  });
+
+  it("skips cards without a conversion number or with an ambiguous masked number", async () => {
+    const requests: IescRequest[] = [];
+    await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [
+            cardA,
+            { cardNo: "****2222" },
+            { cardNo: "****3333", conversionCardNo: "fixture-c" },
+            { cardNo: "****3333", conversionCardNo: "fixture-d" },
+          ],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        () => {
+          throw new Error("unexpected filter request");
+        },
+        requests,
+      ),
+    );
+
+    expect(filterRequests(requests)).toEqual([]);
+  });
+
+  it("keeps same-day same-amount purchases on another card as separate rows", async () => {
+    const requests: IescRequest[] = [];
+    const snapshot = await collectEsunSnapshot(
+      multiCardApi(
+        realtimePayload(
+          [cardA, cardB],
+          [realtimeDetail("****1111", "Merchant A", 120)],
+        ),
+        () =>
+          realtimePayload(
+            [cardA, cardB],
+            [
+              realtimeDetail("****2222", "Merchant B", 50),
+              {
+                ...realtimeDetail("****2222", "Merchant B", 50),
+                transTime: "130000",
+              },
+            ],
+          ),
+        requests,
+      ),
+    );
+
+    const pages = buildEsunCreditTimelinePages(snapshot);
+    const cardBRows = pages
+      .flatMap((timeline) => timeline.timelineList ?? [])
+      .flatMap((month) => month.txnList ?? [])
+      .filter((txn) => txn.cardNo === "****2222");
+    expect(cardBRows).toHaveLength(2);
+    expect(cardBRows.map((txn) => txn.acfg)).toEqual(["未入帳", "未入帳"]);
+  });
+
+  it("logs only aggregate counts", async () => {
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
+    try {
+      await collectEsunSnapshot(
+        multiCardApi(
+          realtimePayload(
+            [cardA, cardB],
+            [realtimeDetail("****1111", "Merchant A", 120)],
+          ),
+          () =>
+            realtimePayload(
+              [cardA, cardB],
+              [realtimeDetail("****2222", "Merchant B", 80)],
+            ),
+          [],
+        ),
+      );
+    } finally {
+      console.log = original;
+    }
+
+    const event = logs.find((line) =>
+      line.includes("esun_other_cards_realtime"),
+    );
+    expect(event && JSON.parse(event)).toEqual({
+      event: "esun_other_cards_realtime",
+      loaded: 1,
+      failed: 0,
+      skipped: 0,
+    });
+    expect(logs.join("\n")).not.toMatch(/1111|2222|fixture-|Merchant/);
+  });
+});
