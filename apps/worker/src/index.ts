@@ -44,11 +44,19 @@ api.use("*", demoReadOnlyMiddleware);
 api.use("*", async (c, next) => {
   await next();
   if (
-    !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
-    !isDemoMode(c.env)
+    c.res.status >= 400 ||
+    ["GET", "HEAD", "OPTIONS"].includes(c.req.method) ||
+    isDemoMode(c.env)
   ) {
-    await safelyRefreshBankResults(c.env.DB);
+    return;
   }
+  let executionCtx: typeof c.executionCtx | undefined;
+  try {
+    executionCtx = c.executionCtx;
+  } catch {
+    // 測試環境未提供 ExecutionContext。
+  }
+  executionCtx?.waitUntil(safelyRefreshBankResults(c.env.DB));
 });
 api.use("/connectors/:connectorId/*", connectorContextMiddleware);
 
