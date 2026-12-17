@@ -1,4 +1,12 @@
 import {
+  resultStartDay,
+  pendingRevision,
+  publishBankResults,
+  type BankMatch,
+  type BankResult,
+} from "./result-repository";
+import {
+  listVisibleTransactions,
   deletePaymentAccountOverride,
   listBankAccounts,
   listBankTransactions,
@@ -35,12 +43,11 @@ import {
 import {
   listClassificationOverrides,
   listEnabledClassificationRules,
-  type ClassificationRuleMatchRow,
 } from "../classification/repository";
 import { listAiClassifications } from "../classification/ai-repository";
 import {
-  findAutomaticCreditOffsetTransactionIds,
-  findAutomaticTransferTransactionIds,
+  findAutomaticCreditOffsetPairs,
+  findAutomaticTransferPairs,
   findOwnAccountMaskedTransferIds,
   getAutomaticTransferDay,
 } from "./transfer-matching";
@@ -76,7 +83,6 @@ function settle<T>(promise: Promise<T>): Promise<Settled<T>> {
 }
 
 function loadClassificationRules(db: D1Database) {
-  // Rules do not depend on the transactions, so fetch them in the first D1 round trip.
   return settle(listEnabledClassificationRules(db));
 }
 
@@ -143,7 +149,6 @@ export async function getBankPage(
   cursor?: TransactionPageCursor,
   range?: MonthDateRange,
 ) {
-  const rules = loadClassificationRules(db);
   const paymentSources = loadPaymentAccountSources(db);
   const [accounts, transactions] = await Promise.all([
     listBankAccounts(db),
@@ -153,7 +158,7 @@ export async function getBankPage(
   const page = transactions.slice(0, limit);
   const [presentedAccounts, presentedTransactions] = await Promise.all([
     presentBankAccounts(db, accounts, paymentSources),
-    presentBankTransactions(db, page, rules, accounts, paymentSources),
+    presentBankTransactions(db, page, accounts, paymentSources),
   ]);
   return {
     hasMore,
@@ -169,7 +174,6 @@ export async function getBankRange(
   days?: string[],
   accountRows?: Awaited<ReturnType<typeof listBankAccounts>>,
 ) {
-  const rules = loadClassificationRules(db);
   const paymentSources = loadPaymentAccountSources(db);
   const [accounts, transactions] = await Promise.all([
     accountRows ? Promise.resolve(accountRows) : listBankAccounts(db),
@@ -177,7 +181,7 @@ export async function getBankRange(
   ]);
   const [presentedAccounts, presentedTransactions] = await Promise.all([
     presentBankAccounts(db, accounts, paymentSources),
-    presentBankTransactions(db, transactions, rules, accounts, paymentSources),
+    presentBankTransactions(db, transactions, accounts, paymentSources),
   ]);
   return {
     accounts: presentedAccounts,
@@ -188,18 +192,14 @@ export async function getBankRange(
 /** 依 ID 讀取可見交易，呈現與分類方式與區間讀取相同。 */
 export async function getBankTransactionsByIds(db: D1Database, ids: string[]) {
   if (ids.length === 0) return [];
-  const rules = loadClassificationRules(db);
-  const paymentSources = loadPaymentAccountSources(db);
-  const [accounts, transactions] = await Promise.all([
-    listBankAccounts(db),
-    listBankTransactionsByIds(db, ids),
-  ]);
+  const transactions = await listBankTransactionsByIds(db, ids);
+  const stored = readPublishedResults(transactions);
+  if (stored) return stored;
   return presentBankTransactions(
     db,
     transactions,
-    rules,
-    accounts,
-    paymentSources,
+    await listBankAccounts(db),
+    loadPaymentAccountSources(db),
   );
 }
 
@@ -217,19 +217,94 @@ function loadClassificationOverrides(
   );
 }
 
+/** 只發布完整計算，讀取時的容錯結果不可寫回。 */
+export async function refreshBankResults(db: D1Database) {
+  const state = await pendingRevision(db);
+  if (!state) return;
+  const { revision } = state;
+  const start = await resultStartDay(
+    db,
+    state.start,
+    CARD_PAYMENT_POST_LAG_DAYS + CARD_PAYMENT_EARLY_RECEIPT_DAYS,
+  );
+  const [rows, accounts] = await Promise.all([
+    listVisibleTransactions(db, start),
+    listBankAccounts(db),
+  ]);
+  const matches: BankMatch[] = [];
+  const computed = await presentBankTransactions(
+    db,
+    rows,
+    accounts,
+    loadPaymentAccountSources(db),
+    matches,
+    !start,
+  );
+  const results = computed.map((row) => {
+    if (!row.classification)
+      throw new Error("Missing transaction classification");
+    return { ...row, classification: row.classification };
+  });
+  const ids = new Set(rows.map((row) => row.id));
+  await publishBankResults(
+    db,
+    revision,
+    start,
+    results,
+    matches.filter((m) => ids.has(m.id)),
+  );
+}
+
+export async function safelyRefreshBankResults(db: D1Database) {
+  try {
+    await refreshBankResults(db);
+  } catch {
+    console.error("[bank] 無法更新交易計算結果，暫用即時計算");
+  }
+}
+
+type TransactionWithResult = BankTransactionPageRow & {
+  storedResult: BankResult | null;
+};
+function readPublishedResults(rows: TransactionWithResult[]) {
+  if (rows.every((row) => row.storedResult)) {
+    return rows.map(
+      ({ effectiveDate: _date, updatedAt: _updated, storedResult, ...tx }) => ({
+        ...normalizeBankTransactionDisplay(tx),
+        ...storedResult!,
+      }),
+    );
+  }
+  return null;
+}
+
 async function presentBankTransactions(
   db: D1Database,
-  transactions: BankTransactionPageRow[],
-  rules: Promise<Settled<ClassificationRuleMatchRow[]>>,
+  rows: TransactionWithResult[],
   accounts: BankAccountRows,
   paymentSources: Promise<Settled<PaymentAccountSourceRows>>,
+  matches?: BankMatch[],
+  complete = false,
 ) {
+  if (!matches) {
+    const stored = readPublishedResults(rows);
+    if (stored) return stored;
+  }
+  const transactions = rows.map(({ storedResult: _result, ...row }) => row);
+  const rules = loadClassificationRules(db);
   // Page overrides load beside the transfer candidates; only candidates from
   // outside the page need a further round trip.
   const pageOverrides = loadClassificationOverrides(db, transactions);
   const [matching, refundPurchaseCandidates] = await Promise.all([
-    loadMatchingContext(db, transactions, accounts, paymentSources),
-    loadRefundPurchaseCandidates(db, transactions),
+    loadMatchingContext(
+      db,
+      transactions,
+      accounts,
+      paymentSources,
+      complete,
+      !!matches,
+    ),
+    complete ? [] : loadRefundPurchaseCandidates(db, transactions, !!matches),
   ]);
   const transferCandidates = matching.transactions;
   const transactionsById = new Map(
@@ -254,7 +329,11 @@ async function presentBankTransactions(
       ),
     ),
     settle(listAiClassifications(db, [...transactionsById.keys()])),
-    loadLatestPostedDaysForPendingCards(db, transactionsForClassification),
+    loadLatestPostedDaysForPendingCards(
+      db,
+      transactionsForClassification,
+      !!matches,
+    ),
   ]);
   const syncedDayByAccountId = resolveSyncedDayByAccountId(
     accounts,
@@ -283,6 +362,7 @@ async function presentBankTransactions(
       rulesResult.value,
     );
   } catch (error) {
+    if (matches) throw error;
     console.error("[classify] resolveClassifications failed:", error);
     classificationMap = new Map();
     classificationsReady = false;
@@ -304,6 +384,7 @@ async function presentBankTransactions(
       });
     }
   } else if (!aiClassificationsResult.ok) {
+    if (matches) throw aiClassificationsResult.error;
     console.error(
       "[classify] load AI classifications failed:",
       aiClassificationsResult.error,
@@ -334,16 +415,22 @@ async function presentBankTransactions(
       );
     },
   );
-  const automaticTransferIds = classificationsReady
-    ? new Set(
-        [
-          ...findAutomaticTransferTransactionIds(transferPairingTransactions),
-        ].filter((id) => classificationMap.get(id)?.source !== "user_rule"),
-      )
-    : new Set<string>();
-  const automaticCreditOffsetIds = classificationsReady
-    ? findAutomaticCreditOffsetTransactionIds(eligibleTransactions)
-    : new Set<string>();
+  const transfers = classificationsReady
+    ? findAutomaticTransferPairs(transferPairingTransactions)
+    : [];
+  const offsets = classificationsReady
+    ? findAutomaticCreditOffsetPairs(eligibleTransactions)
+    : [];
+  const automaticTransferIds = new Set(
+    transfers
+      .flat()
+      .filter((id) => classificationMap.get(id)?.source !== "user_rule"),
+  );
+  const automaticCreditOffsetIds = new Set(offsets.flat());
+  for (const [id, peer] of transfers)
+    matches?.push({ id, peer, type: "transfer" });
+  for (const [id, peer] of offsets)
+    matches?.push({ id, peer, type: "credit_offset" });
   if (classificationsReady) {
     const maskedTransferIds = findOwnAccountMaskedTransferIds(
       eligibleTransactions,
@@ -355,7 +442,12 @@ async function presentBankTransactions(
     }
 
     if (matching.receipts.length || matching.bills.length) {
+      const payments = new Map<string, BankMatch>();
       const matched = findAutomaticCardPaymentTransactionIds({
+        onMatch: (id, target) => {
+          if (!payments.has(id))
+            payments.set(id, { id, type: "card_payment", ...target });
+        },
         depositOutflows: eligibleTransactions.filter(
           (tx) =>
             !automaticTransferIds.has(tx.id) &&
@@ -366,6 +458,7 @@ async function presentBankTransactions(
         bills: matching.bills,
         paymentAccountByCardId: matching.paymentAccountByCardId,
       });
+      matches?.push(...payments.values());
       for (const id of matched) automaticTransferIds.add(id);
     }
   }
@@ -382,6 +475,8 @@ async function presentBankTransactions(
   const refundPurchaseIds = classificationsReady
     ? matchRefundsToPurchases(transactions, calculatedTransactions)
     : new Map<string, string>();
+  for (const [id, peer] of refundPurchaseIds)
+    matches?.push({ id, peer, type: "refund" });
   // Month ranges hold both sides of a same-day pair, so no extra lookup is needed.
   const sameDayRefundOffsetIds = classificationsReady
     ? findSameDayRefundOffsetTransactionIds(
@@ -394,6 +489,7 @@ async function presentBankTransactions(
             classification?.source !== "user_rule"
           );
         }),
+        (id, peer) => matches?.push({ id, peer, type: "refund_offset" }),
       )
     : new Set<string>();
 
@@ -474,6 +570,8 @@ async function loadMatchingContext(
   transactions: BankTransactionPageRow[],
   accounts: BankAccountRows,
   paymentSources: Promise<Settled<PaymentAccountSourceRows>>,
+  complete: boolean,
+  strict: boolean,
 ) {
   const paymentAccountByCardId = new Map<string, string | null>();
   const days = new Set<string>();
@@ -497,6 +595,7 @@ async function loadMatchingContext(
   let bills: CardPaymentBill[] = [];
   if (outflowDays.size) {
     const sources = await paymentSources;
+    if (strict && !sources.ok) throw sources.error;
     if (sources.ok) {
       const resolved = resolvePaymentAccounts(accounts, sources.value);
       for (const card of accounts) {
@@ -513,9 +612,20 @@ async function loadMatchingContext(
     try {
       bills = await listCreditCardBillsForMatching(db, cardIds);
     } catch (error) {
+      if (strict) throw error;
       console.error("[card-payment] load bills failed:", error);
     }
 
+    if (complete)
+      return {
+        transactions,
+        bills,
+        paymentAccountByCardId,
+        receipts: transactions.filter(
+          (tx) =>
+            tx.calculationPreference !== 0 && isCardPaymentReceivedText(tx),
+        ),
+      };
     // 扣款 → 入帳 → 競爭扣款，雙向唯一只需查這兩步，不會沿配對鏈重分配。
     const span = CARD_PAYMENT_POST_LAG_DAYS + CARD_PAYMENT_EARLY_RECEIPT_DAYS;
     for (const day of outflowDays) {
@@ -538,9 +648,9 @@ async function loadMatchingContext(
   }
 
   try {
-    const candidates = await listBankTransactionsForTransferMatching(db, [
-      ...days,
-    ]);
+    const candidates = complete
+      ? []
+      : await listBankTransactionsForTransferMatching(db, [...days]);
     const byId = new Map(transactions.map((tx) => [tx.id, tx]));
     for (const tx of candidates) {
       const day = getAutomaticTransferDay(tx);
@@ -559,6 +669,7 @@ async function loadMatchingContext(
         : [],
     };
   } catch (error) {
+    if (strict) throw error;
     console.error("[transfer] load matching transactions failed:", error);
     return { transactions, bills: [], receipts: [], paymentAccountByCardId };
   }
@@ -568,6 +679,7 @@ async function loadMatchingContext(
 async function loadRefundPurchaseCandidates(
   db: D1Database,
   transactions: BankTransactionPageRow[],
+  strict: boolean,
 ) {
   const refunds = transactions.filter(isRefundCandidate);
   const range = refundOriginalDayRange(refunds);
@@ -579,6 +691,7 @@ async function loadRefundPurchaseCandidates(
       range,
     );
   } catch (error) {
+    if (strict) throw error;
     console.error("[refund] load refund candidates failed:", error);
     return [];
   }
@@ -588,6 +701,7 @@ async function loadRefundPurchaseCandidates(
 async function loadLatestPostedDaysForPendingCards(
   db: D1Database,
   transactions: BankTransactionPageRow[],
+  strict: boolean,
 ) {
   const pendingAccountIds = [
     ...new Set(
@@ -598,6 +712,7 @@ async function loadLatestPostedDaysForPendingCards(
   try {
     return await listLatestPostedDaysByAccountIds(db, pendingAccountIds);
   } catch (error) {
+    if (strict) throw error;
     console.error("[stale-auth] load latest posted days failed:", error);
     return new Map<string, string>();
   }

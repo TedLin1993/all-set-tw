@@ -8,10 +8,10 @@
 
 ## 目錄
 
-- Tables：39
-- Explicit indexes：54
-- Other objects：6
-- Migrations：87
+- Tables：42
+- Explicit indexes：57
+- Other objects：33
+- Migrations：88
 
 ## Tables
 
@@ -22,8 +22,11 @@
 | [`bank_account_payment_accounts`](#bank_account_payment_accounts) | 使用者手動指定的信用卡或貸款扣款帳戶，優先於銀行提供的自動扣繳帳戶。 | 4 | 0 | 0 |
 | [`bank_accounts`](#bank_accounts) | 各銀行與信用卡連接器同步回來的帳戶主檔；同一個實體帳戶可能同時存在多個來源記錄。 | 24 | 1 | 1 |
 | [`bank_balance_snapshots`](#bank_balance_snapshots) | 帳戶在特定時間點的餘額快照，供資產總值與歷史圖表計算。 | 19 | 1 | 2 |
+| [`bank_result_state`](#bank_result_state) | 銀行交易分類與配對共用的發布狀態。 | 4 | 0 | 0 |
+| [`bank_transaction_matches`](#bank_transaction_matches) | 自動配對的交易或帳單依據，每組關聯只記一個方向。 | 4 | 3 | 2 |
 | [`bank_transaction_preferences`](#bank_transaction_preferences) | 使用者對銀行交易的個別偏好：是否排除計算，以及交易備註。 | 5 | 1 | 1 |
-| [`bank_transactions`](#bank_transactions) | 銀行帳戶、信用卡與其他存款型連接器同步回來的交易明細。 | 19 | 3 | 8 |
+| [`bank_transaction_results`](#bank_transaction_results) | 可由交易、配對與設定重建的最終分類與計算結果。 | 8 | 3 | 0 |
+| [`bank_transactions`](#bank_transactions) | 銀行帳戶、信用卡與其他存款型連接器同步回來的交易明細。 | 19 | 3 | 9 |
 | [`classification_categories`](#classification_categories) | 交易與發票使用的分類字典，包含系統預設分類與使用者分類。 | 6 | 0 | 1 |
 | [`classification_overrides`](#classification_overrides) | 使用者對單筆目標資料指定的分類覆寫。 | 6 | 1 | 1 |
 | [`classification_rules`](#classification_rules) | 以文字條件自動判斷交易或其他資料分類的規則。 | 14 | 1 | 2 |
@@ -342,6 +345,81 @@ CREATE TABLE "bank_balance_snapshots" (
 )
 ```
 
+### `bank_result_state`
+
+> 用途：銀行交易分類與配對共用的發布狀態。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `id` | 固定為 1。 | INTEGER | YES | — | 1 | — |
+| 2 | `revision` | 最新來源異動版號。 | INTEGER | NO | — | — | — |
+| 3 | `published` | 已完整寫入的結果版號。 | INTEGER | NO | — | — | — |
+| 4 | `dirty_from` | 最早異動日，空字串表示全部重算，發布後重設上界。 | TEXT | NO | — | — | — |
+
+#### Foreign keys
+
+—
+
+#### Indexes
+
+—
+
+#### DDL
+
+```sql
+CREATE TABLE bank_result_state (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  revision INTEGER NOT NULL,
+  published INTEGER NOT NULL,
+  dirty_from TEXT NOT NULL
+)
+```
+
+### `bank_transaction_matches`
+
+> 用途：自動配對的交易或帳單依據，每組關聯只記一個方向。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `transaction_id` | 配對的主要交易。 | TEXT | NO | — | 1 | — |
+| 2 | `match_type` | 轉帳、退款、年費沖銷、卡費或同日退款沖銷。 | TEXT | NO | — | 2 | — |
+| 3 | `peer_transaction_id` | 對應交易，與帳單擇一。 | TEXT | YES | — | — | — |
+| 4 | `bill_id` | 以帳單辨識繳款時的對應帳單。 | TEXT | YES | — | — | — |
+
+#### Foreign keys
+
+| 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
+| --- | --- | --- | --- | --- |
+| `bill_id` | `credit_card_bills` | `id` | NO ACTION | CASCADE |
+| `peer_transaction_id` | `bank_transactions` | `id` | NO ACTION | CASCADE |
+| `transaction_id` | `bank_transactions` | `id` | NO ACTION | CASCADE |
+
+#### Indexes
+
+| Index | Unique | Partial | 欄位 | 定義 |
+| --- | :---: | :---: | --- | --- |
+| `idx_bank_matches_bill` | 否 | 是 | `bill_id` | `CREATE INDEX idx_bank_matches_bill ON bank_transaction_matches(bill_id) WHERE bill_id IS NOT NULL` |
+| `idx_bank_matches_peer` | 否 | 否 | `peer_transaction_id` | `CREATE INDEX idx_bank_matches_peer ON bank_transaction_matches(peer_transaction_id)` |
+
+#### DDL
+
+```sql
+CREATE TABLE bank_transaction_matches (
+  transaction_id TEXT NOT NULL REFERENCES bank_transactions(id) ON DELETE CASCADE,
+  match_type TEXT NOT NULL CHECK (match_type IN ('transfer','refund','credit_offset','card_payment','refund_offset')),
+  peer_transaction_id TEXT REFERENCES bank_transactions(id) ON DELETE CASCADE,
+  bill_id TEXT REFERENCES credit_card_bills(id) ON DELETE CASCADE,
+  PRIMARY KEY (transaction_id, match_type),
+  CHECK (transaction_id <> peer_transaction_id),
+  CHECK ((peer_transaction_id IS NULL) <> (bill_id IS NULL)),
+  CHECK (bill_id IS NULL OR match_type = 'card_payment')
+)
+```
+
 ### `bank_transaction_preferences`
 
 > 用途：使用者對銀行交易的個別偏好：是否排除計算，以及交易備註。
@@ -378,6 +456,50 @@ CREATE TABLE "bank_transaction_preferences" (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   note TEXT CHECK (note IS NULL OR length(trim(note)) > 0)
+)
+```
+
+### `bank_transaction_results`
+
+> 用途：可由交易、配對與設定重建的最終分類與計算結果。
+
+#### Columns
+
+| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
+| ---: | --- | --- | --- | :---: | --- | ---: | --- |
+| 1 | `transaction_id` | 原始交易。 | TEXT | NO | — | 1 | — |
+| 2 | `category_id` | 最終分類。 | TEXT | NO | — | — | — |
+| 3 | `classification_source` | 分類判斷來源。 | TEXT | NO | — | — | — |
+| 4 | `classification_rule_id` | 命中的分類規則。 | TEXT | YES | — | — | — |
+| 5 | `classification_excluded` | 分類本身的排除設定；NULL 表示未指定。 | INTEGER | YES | — | — | — |
+| 6 | `is_refund` | 是否抵減消費。 | INTEGER | NO | — | — | — |
+| 7 | `excluded_from_calculation` | 套用偏好後是否排除收支。 | INTEGER | NO | — | — | — |
+| 8 | `stale_pending` | 是否為過期未入帳授權。 | INTEGER | NO | — | — | — |
+
+#### Foreign keys
+
+| 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
+| --- | --- | --- | --- | --- |
+| `classification_rule_id` | `classification_rules` | `id` | NO ACTION | SET NULL |
+| `category_id` | `classification_categories` | `id` | NO ACTION | CASCADE |
+| `transaction_id` | `bank_transactions` | `id` | NO ACTION | CASCADE |
+
+#### Indexes
+
+—
+
+#### DDL
+
+```sql
+CREATE TABLE bank_transaction_results (
+  transaction_id TEXT NOT NULL PRIMARY KEY REFERENCES bank_transactions(id) ON DELETE CASCADE,
+  category_id TEXT NOT NULL REFERENCES classification_categories(id) ON DELETE CASCADE,
+  classification_source TEXT NOT NULL,
+  classification_rule_id TEXT REFERENCES classification_rules(id) ON DELETE SET NULL,
+  classification_excluded INTEGER,
+  is_refund INTEGER NOT NULL,
+  excluded_from_calculation INTEGER NOT NULL,
+  stale_pending INTEGER NOT NULL
 )
 ```
 
@@ -422,6 +544,7 @@ CREATE TABLE "bank_transaction_preferences" (
 
 | Index | Unique | Partial | 欄位 | 定義 |
 | --- | :---: | :---: | --- | --- |
+| `idx_bank_results_pending` | 否 | 是 | `account_id` | `CREATE INDEX idx_bank_results_pending ON bank_transactions(account_id)<br>  WHERE status = 'pending' AND matched_transaction_id IS NULL` |
 | `idx_bank_transactions_updated_at` | 否 | 否 | `updated_at` | `CREATE INDEX idx_bank_transactions_updated_at<br>  ON bank_transactions (updated_at)` |
 | `idx_bank_transactions_transfer_peer` | 否 | 否 | `transfer_peer_id` | `CREATE INDEX idx_bank_transactions_transfer_peer ON bank_transactions (transfer_peer_id)` |
 | `idx_bank_transactions_account_posted_date` | 否 | 否 | `account_id`, `posted_date` | `CREATE INDEX idx_bank_transactions_account_posted_date<br>  ON bank_transactions (account_id, posted_date)` |
@@ -2039,6 +2162,33 @@ CREATE TABLE "tdcc_sync_runs" (
 | Type | Name | Definition |
 | --- | --- | --- |
 | trigger | `invalidate_recurring_source` | CREATE TRIGGER invalidate_recurring_source<br>AFTER DELETE ON bank_transactions<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      analyzed_at = CASE WHEN instr(items, json_quote(OLD.id)) > 0 THEN NULL ELSE analyzed_at END;<br>END |
+| trigger | `invalidate_results_ai_classifications_delete` | CREATE TRIGGER invalidate_results_ai_classifications_delete<br>AFTER DELETE ON ai_classifications<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_ai_classifications_insert` | CREATE TRIGGER invalidate_results_ai_classifications_insert<br>AFTER INSERT ON ai_classifications<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_ai_classifications_update` | CREATE TRIGGER invalidate_results_ai_classifications_update<br>AFTER UPDATE ON ai_classifications<br>WHEN (OLD.transaction_id IS NOT NEW.transaction_id OR<br>      OLD.category_id IS NOT NEW.category_id OR<br>      OLD.excluded_from_calculation IS NOT NEW.excluded_from_calculation)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.transaction_id), ''),<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_account_payment_accounts_delete` | CREATE TRIGGER invalidate_results_bank_account_payment_accounts_delete<br>AFTER DELETE ON bank_account_payment_accounts<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_account_payment_accounts_insert` | CREATE TRIGGER invalidate_results_bank_account_payment_accounts_insert<br>AFTER INSERT ON bank_account_payment_accounts<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_account_payment_accounts_update` | CREATE TRIGGER invalidate_results_bank_account_payment_accounts_update<br>AFTER UPDATE ON bank_account_payment_accounts<br>WHEN (OLD.account_id IS NOT NEW.account_id OR<br>      OLD.payment_account_id IS NOT NEW.payment_account_id)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_accounts_delete` | CREATE TRIGGER invalidate_results_bank_accounts_delete<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_accounts_insert` | CREATE TRIGGER invalidate_results_bank_accounts_insert<br>AFTER INSERT ON bank_accounts<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_accounts_update` | CREATE TRIGGER invalidate_results_bank_accounts_update<br>AFTER UPDATE ON bank_accounts<br>WHEN (OLD.id IS NOT NEW.id OR<br>      OLD.connector_id IS NOT NEW.connector_id OR<br>      OLD.account_type IS NOT NEW.account_type OR<br>      OLD.currency IS NOT NEW.currency OR<br>      OLD.account_last4 IS NOT NEW.account_last4 OR<br>      OLD.bank_code IS NOT NEW.bank_code OR<br>      OLD.canonical_account_id IS NOT NEW.canonical_account_id OR<br>      OLD.inactive_at IS NOT NEW.inactive_at OR<br>      OLD.source_id IS NOT NEW.source_id OR<br>      OLD.autopay_status IS NOT NEW.autopay_status OR<br>      OLD.autopay_bank_code IS NOT NEW.autopay_bank_code OR<br>      OLD.autopay_account_last4 IS NOT NEW.autopay_account_last4 OR<br>      OLD.autopay_account_source_id IS NOT NEW.autopay_account_source_id)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_balance_snapshots_delete` | CREATE TRIGGER invalidate_results_bank_balance_snapshots_delete<br>AFTER DELETE ON bank_balance_snapshots<br>WHEN EXISTS (SELECT 1 FROM bank_transactions WHERE account_id IN (OLD.account_id) AND status = 'pending' AND matched_transaction_id IS NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(OLD.as_of_at), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_balance_snapshots_insert` | CREATE TRIGGER invalidate_results_bank_balance_snapshots_insert<br>AFTER INSERT ON bank_balance_snapshots<br>WHEN EXISTS (SELECT 1 FROM bank_transactions WHERE account_id IN (NEW.account_id) AND status = 'pending' AND matched_transaction_id IS NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(NEW.as_of_at), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_balance_snapshots_update` | CREATE TRIGGER invalidate_results_bank_balance_snapshots_update<br>AFTER UPDATE ON bank_balance_snapshots<br>WHEN (OLD.account_id IS NOT NEW.account_id OR<br>      OLD.as_of_at IS NOT NEW.as_of_at) AND EXISTS (SELECT 1 FROM bank_transactions WHERE account_id IN (OLD.account_id, NEW.account_id) AND status = 'pending' AND matched_transaction_id IS NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(OLD.as_of_at), ''),<br>    coalesce(date(NEW.as_of_at), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transaction_preferences_delete` | CREATE TRIGGER invalidate_results_bank_transaction_preferences_delete<br>AFTER DELETE ON bank_transaction_preferences<br>WHEN (OLD.excluded_from_calculation IS NOT NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transaction_preferences_insert` | CREATE TRIGGER invalidate_results_bank_transaction_preferences_insert<br>AFTER INSERT ON bank_transaction_preferences<br>WHEN (NEW.excluded_from_calculation IS NOT NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transaction_preferences_update` | CREATE TRIGGER invalidate_results_bank_transaction_preferences_update<br>AFTER UPDATE ON bank_transaction_preferences<br>WHEN (OLD.transaction_id IS NOT NEW.transaction_id OR<br>      OLD.excluded_from_calculation IS NOT NEW.excluded_from_calculation) AND (OLD.excluded_from_calculation IS NOT NULL OR NEW.excluded_from_calculation IS NOT NULL)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.transaction_id), ''),<br>    coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.transaction_id), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transactions_delete` | CREATE TRIGGER invalidate_results_bank_transactions_delete<br>AFTER DELETE ON bank_transactions<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(OLD.authorized_at), date(OLD.posted_date), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transactions_insert` | CREATE TRIGGER invalidate_results_bank_transactions_insert<br>AFTER INSERT ON bank_transactions<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(NEW.authorized_at), date(NEW.posted_date), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_bank_transactions_update` | CREATE TRIGGER invalidate_results_bank_transactions_update<br>AFTER UPDATE ON bank_transactions<br>WHEN (OLD.id IS NOT NEW.id OR<br>      OLD.connector_id IS NOT NEW.connector_id OR<br>      OLD.account_id IS NOT NEW.account_id OR<br>      OLD.source_id IS NOT NEW.source_id OR<br>      OLD.status IS NOT NEW.status OR<br>      OLD.amount IS NOT NEW.amount OR<br>      OLD.currency IS NOT NEW.currency OR<br>      OLD.description IS NOT NEW.description OR<br>      OLD.counterparty IS NOT NEW.counterparty OR<br>      OLD.posted_date IS NOT NEW.posted_date OR<br>      OLD.authorized_at IS NOT NEW.authorized_at OR<br>      OLD.transfer_peer_id IS NOT NEW.transfer_peer_id OR<br>      OLD.matched_transaction_id IS NOT NEW.matched_transaction_id)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    coalesce(date(OLD.authorized_at), date(OLD.posted_date), ''),<br>    coalesce(date(NEW.authorized_at), date(NEW.posted_date), ''))<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_overrides_delete` | CREATE TRIGGER invalidate_results_classification_overrides_delete<br>AFTER DELETE ON classification_overrides<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    CASE WHEN instr(OLD.target_id, '/') > 0 THEN '' ELSE coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.target_id), '') END)<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_overrides_insert` | CREATE TRIGGER invalidate_results_classification_overrides_insert<br>AFTER INSERT ON classification_overrides<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    CASE WHEN instr(NEW.target_id, '/') > 0 THEN '' ELSE coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.target_id), '') END)<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_overrides_update` | CREATE TRIGGER invalidate_results_classification_overrides_update<br>AFTER UPDATE ON classification_overrides<br>WHEN (OLD.target_id IS NOT NEW.target_id OR<br>      OLD.target_type IS NOT NEW.target_type OR<br>      OLD.category_id IS NOT NEW.category_id)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = min(dirty_from,<br>    CASE WHEN instr(OLD.target_id, '/') > 0 THEN '' ELSE coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = OLD.target_id), '') END,<br>    CASE WHEN instr(NEW.target_id, '/') > 0 THEN '' ELSE coalesce((SELECT date(coalesce(authorized_at, posted_date)) FROM bank_transactions WHERE id = NEW.target_id), '') END)<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_rules_delete` | CREATE TRIGGER invalidate_results_classification_rules_delete<br>AFTER DELETE ON classification_rules<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_rules_insert` | CREATE TRIGGER invalidate_results_classification_rules_insert<br>AFTER INSERT ON classification_rules<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_classification_rules_update` | CREATE TRIGGER invalidate_results_classification_rules_update<br>AFTER UPDATE ON classification_rules<br>WHEN (OLD.id IS NOT NEW.id OR<br>      OLD.category_id IS NOT NEW.category_id OR<br>      OLD.target_type IS NOT NEW.target_type OR<br>      OLD.field IS NOT NEW.field OR<br>      OLD.operator IS NOT NEW.operator OR<br>      OLD.pattern IS NOT NEW.pattern OR<br>      OLD.priority IS NOT NEW.priority OR<br>      OLD.updated_at IS NOT NEW.updated_at OR<br>      OLD.enabled IS NOT NEW.enabled OR<br>      OLD.is_system IS NOT NEW.is_system OR<br>      OLD.excluded_from_calculation IS NOT NEW.excluded_from_calculation)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_credit_card_bills_delete` | CREATE TRIGGER invalidate_results_credit_card_bills_delete<br>AFTER DELETE ON credit_card_bills<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_credit_card_bills_insert` | CREATE TRIGGER invalidate_results_credit_card_bills_insert<br>AFTER INSERT ON credit_card_bills<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
+| trigger | `invalidate_results_credit_card_bills_update` | CREATE TRIGGER invalidate_results_credit_card_bills_update<br>AFTER UPDATE ON credit_card_bills<br>WHEN (OLD.id IS NOT NEW.id OR<br>      OLD.account_id IS NOT NEW.account_id OR<br>      OLD.statement_amount IS NOT NEW.statement_amount OR<br>      OLD.paid_amount IS NOT NEW.paid_amount OR<br>      OLD.currency IS NOT NEW.currency OR<br>      OLD.payment_due_date IS NOT NEW.payment_due_date OR<br>      OLD.statement_closing_date IS NOT NEW.statement_closing_date)<br>BEGIN<br>  UPDATE bank_result_state SET revision = revision + 1, dirty_from = ''<br>  WHERE id = 1;<br>END |
 | trigger | `prevent_duplicate_recurring_source` | CREATE TRIGGER prevent_duplicate_recurring_source<br>BEFORE INSERT ON manual_recurring_expenses<br>WHEN NEW.transaction_id IS NOT NULL AND EXISTS (<br>  SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = NEW.transaction_id<br>)<br>BEGIN<br>  SELECT RAISE(IGNORE);<br>END |
 | trigger | `protect_recurring_source` | CREATE TRIGGER protect_recurring_source<br>BEFORE DELETE ON bank_transactions<br>WHEN OLD.connector_id <> 'manual'<br>  AND EXISTS (SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = OLD.id)<br>BEGIN<br>  SELECT RAISE(ABORT, 'Recurring source must be transferred before deletion');<br>END |
 | trigger | `recurring_account_moved` | CREATE TRIGGER recurring_account_moved<br>AFTER UPDATE OF account_id ON bank_transactions<br>WHEN NEW.account_id <> OLD.account_id<br>BEGIN<br>  UPDATE manual_recurring_expenses SET account_id = NEW.account_id WHERE transaction_id = NEW.id;<br>END |
@@ -2136,6 +2286,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0087_recurring_source.sql`](../apps/worker/migrations/0087_recurring_source.sql)
 - [`0088_recurring_source_handoff.sql`](../apps/worker/migrations/0088_recurring_source_handoff.sql)
 - [`0089_recurring_source_reconciliation.sql`](../apps/worker/migrations/0089_recurring_source_reconciliation.sql)
+- [`0090_bank_transaction_results.sql`](../apps/worker/migrations/0090_bank_transaction_results.sql)
 
 ## 程式碼導覽
 

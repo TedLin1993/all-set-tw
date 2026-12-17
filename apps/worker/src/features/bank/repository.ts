@@ -1,3 +1,4 @@
+import type { BankResult } from "./result-repository";
 import {
   createDrizzle,
   bankAccountPaymentAccounts,
@@ -124,9 +125,39 @@ export type CreditCardBillPageCursor = {
   id: string;
 };
 
-function bankTransactionQuery(db: D1Database) {
+// 交易與已發布結果在同一個 SQLite snapshot 讀取，避免混用不同版號。
+function bankTransactionQuery(db: D1Database, withResults = false) {
   return createDrizzle(db)
-    .select(bankTransactionColumns)
+    .select({
+      ...bankTransactionColumns,
+      storedResult: withResults
+        ? sql<string | null>`(
+      SELECT json_object('categoryId',r.category_id,'label',c.label,'source',r.classification_source,
+        'ruleId',r.classification_rule_id,'classificationExcluded',r.classification_excluded,
+        'refund',r.is_refund,'excluded',r.excluded_from_calculation,'stale',r.stale_pending)
+      FROM bank_transaction_results r JOIN classification_categories c ON c.id=r.category_id
+      WHERE r.transaction_id=txn.id AND (SELECT published=revision FROM bank_result_state WHERE id=1)
+    )`
+            .mapWith((raw: string): BankResult => {
+              const r = JSON.parse(raw);
+              return {
+                classification: {
+                  categoryId: r.categoryId,
+                  label: r.label,
+                  source: r.source,
+                  ...(r.ruleId ? { ruleId: r.ruleId } : {}),
+                  ...(r.classificationExcluded != null
+                    ? { excludedFromCalculation: !!r.classificationExcluded }
+                    : {}),
+                  ...(r.refund ? { refund: true } : {}),
+                },
+                excludedFromCalculation: !!r.excluded,
+                ...(r.stale ? { stalePending: true } : {}),
+              };
+            })
+            .as("storedResult")
+        : sql<null>`NULL`.as("storedResult"),
+    })
     .from(txn)
     .innerJoin(account, eq(account.id, txn.accountId))
     .leftJoin(preference, eq(preference.transactionId, txn.id));
@@ -189,13 +220,25 @@ export async function listBankAccounts(db: D1Database) {
     .all();
 }
 
+export async function listVisibleTransactions(db: D1Database, start: string) {
+  return bankTransactionQuery(db)
+    .where(
+      and(
+        visibleBankTransactionFilter,
+        start ? sql`(${bankTransactionDay}) >= ${start}` : undefined,
+      ),
+    )
+    .orderBy(desc(txn.effectiveDate), desc(txn.updatedAt), desc(txn.id))
+    .all();
+}
+
 export async function listBankTransactions(
   db: D1Database,
   limit: number,
   cursor?: TransactionPageCursor,
   range?: MonthDateRange,
 ) {
-  return bankTransactionQuery(db)
+  return bankTransactionQuery(db, true)
     .where(
       and(
         visibleBankTransactionFilter,
@@ -220,7 +263,7 @@ export async function listBankTransactionsInRange(
   range: MonthDateRange,
   days?: string[],
 ) {
-  return bankTransactionQuery(db)
+  return bankTransactionQuery(db, true)
     .where(
       and(
         visibleBankTransactionFilter,
@@ -237,7 +280,7 @@ export async function listBankTransactionsInRange(
 }
 
 export async function listBankTransactionsByIds(db: D1Database, ids: string[]) {
-  return bankTransactionQuery(db)
+  return bankTransactionQuery(db, true)
     .where(
       and(
         visibleBankTransactionFilter,
@@ -330,6 +373,7 @@ export async function listCreditCardBillsForMatching(
   const to = sql<string>`coalesce(date(${due}, '+7 days'), date(${closing}, '+35 days'))`;
   return createDrizzle(db)
     .select({
+      id: bill.id,
       accountId: bill.accountId,
       currency: bill.currency,
       statementAmount: bill.statementAmount,

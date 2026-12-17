@@ -101,6 +101,7 @@ const NON_DEPOSIT_ACCOUNT_TYPES = new Set([
 ]);
 
 export type CardPaymentBill = {
+  id?: string;
   accountId: string;
   statementAmount: number | null;
   paidAmount: number | null;
@@ -196,22 +197,31 @@ function isCommonRoundAmount(absAmount: number) {
 }
 
 /** 一端有多個候選時保留歧義，其他配對的結果不能改變候選數。 */
-function uniqueOutflowIds(groups: { id: string; supported?: boolean }[][]) {
+function uniqueOutflowIds(
+  groups: { id: string; supported?: boolean }[][],
+  record: (id: string, index: number) => void,
+) {
   const seen = new Set<string>();
   const ambiguous = new Set<string>();
-  const singles: string[] = [];
-  for (const candidates of groups) {
+  const singles: { id: string; index: number }[] = [];
+  for (const [index, candidates] of groups.entries()) {
     for (const { id } of candidates) {
       if (seen.has(id)) ambiguous.add(id);
       seen.add(id);
     }
     if (candidates.length === 1 && candidates[0]!.supported !== false)
-      singles.push(candidates[0]!.id);
+      singles.push({ id: candidates[0]!.id, index });
   }
-  return singles.filter((id) => !ambiguous.has(id));
+  return singles
+    .filter(({ id }) => !ambiguous.has(id))
+    .map(({ id, index }) => {
+      record(id, index);
+      return id;
+    });
 }
 
 export function findAutomaticCardPaymentTransactionIds(input: {
+  onMatch?: (id: string, target: { peer: string } | { bill: string }) => void;
   depositOutflows: TransferMatchTransaction[];
   cardPaymentReceipts: TransferMatchTransaction[];
   bills: CardPaymentBill[];
@@ -254,6 +264,7 @@ export function findAutomaticCardPaymentTransactionIds(input: {
       return [];
     return [
       {
+        id: tx.id,
         cardId: tx.accountId,
         amount: tx.amount,
         currency: tx.currency.trim().toUpperCase(),
@@ -317,7 +328,12 @@ export function findAutomaticCardPaymentTransactionIds(input: {
   });
 
   return new Set([
-    ...uniqueOutflowIds(receiptGroups),
-    ...uniqueOutflowIds(billGroups),
+    ...uniqueOutflowIds(receiptGroups, (id, i) =>
+      input.onMatch?.(id, { peer: receipts[i]!.id }),
+    ),
+    ...uniqueOutflowIds(billGroups, (id, i) => {
+      const bill = input.bills[i]!.id;
+      if (bill) input.onMatch?.(id, { bill });
+    }),
   ]);
 }

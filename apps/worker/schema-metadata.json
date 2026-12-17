@@ -663,6 +663,37 @@
         "activity_id": "來源種類及活動 ID，作為執行內的去重鍵。",
         "snapshot": "供 API 回傳的日期、名稱、原幣金額、變動種類、發票關係與同步時間 JSON 快照。"
       }
+    },
+    "bank_result_state": {
+      "description": "銀行交易分類與配對共用的發布狀態。",
+      "columns": {
+        "id": "固定為 1。",
+        "revision": "最新來源異動版號。",
+        "published": "已完整寫入的結果版號。",
+        "dirty_from": "最早異動日，空字串表示全部重算，發布後重設上界。"
+      }
+    },
+    "bank_transaction_results": {
+      "description": "可由交易、配對與設定重建的最終分類與計算結果。",
+      "columns": {
+        "transaction_id": "原始交易。",
+        "category_id": "最終分類。",
+        "classification_source": "分類判斷來源。",
+        "classification_rule_id": "命中的分類規則。",
+        "classification_excluded": "分類本身的排除設定；NULL 表示未指定。",
+        "is_refund": "是否抵減消費。",
+        "excluded_from_calculation": "套用偏好後是否排除收支。",
+        "stale_pending": "是否為過期未入帳授權。"
+      }
+    },
+    "bank_transaction_matches": {
+      "description": "自動配對的交易或帳單依據，每組關聯只記一個方向。",
+      "columns": {
+        "transaction_id": "配對的主要交易。",
+        "match_type": "轉帳、退款、年費沖銷、卡費或同日退款沖銷。",
+        "peer_transaction_id": "對應交易，與帳單擇一。",
+        "bill_id": "以帳單辨識繳款時的對應帳單。"
+      }
     }
   }
 }
