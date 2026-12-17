@@ -34,7 +34,7 @@ function identity(t: BankTransactionRow) {
   const merchant = name
     .toUpperCase()
     .replace(/([A-Z.])[AO](?:\d{4}\b|\*{4}\d{4}).*$/, "$1")
-    .replace(/\.COM[A-Z]+$/, ".COM")
+    .replace(/\.COM[A-Z]+(?:\s+[A-Z]{1,3})?$/, ".COM")
     .replace(/(\bSUB)[A-Z]{4,}$/, "$1")
     .replace(/\s+\d{6,}$/, "")
     .replace(/\s+/g, " ");
