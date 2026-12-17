@@ -24,6 +24,22 @@ function charges(
   }));
 }
 const dates = ["2025-12-31", "2026-01-31", "2026-02-28"];
+it("商家網址緊接兩段地名時，提前一天入帳仍計入原訂閱", () => {
+  const transactions = charges(["2026-01-08", "2026-02-08", "2026-03-08"], {
+    description: "Example.comO1234 New Yo",
+  });
+  const [original] = detectRecurring(
+    { accounts: [], transactions },
+    "2026-03-09",
+  );
+  transactions.push(
+    ...charges(["2026-04-07"], { description: "Example.comNew Yo" }),
+  );
+  const items = detectRecurring({ accounts: [], transactions }, "2026-04-10");
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({ key: original.key, next: "2026-05-08" });
+  expect(items[0].history[0].date).toBe("2026-04-07");
+});
 it("同一期相近扣款只估一次，保留月底並排除手續費、互轉及排除項目", () => {
   const transactions = [
     ...charges(dates),
