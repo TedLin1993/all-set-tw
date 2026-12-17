@@ -547,48 +547,82 @@ async function fetchWithTimeout(
   }
 }
 
+function safePlatformText(value: unknown) {
+  if (typeof value !== "string") return "";
+  const text = value.replace(/\s+/g, " ").trim();
+  // Upstream text may echo credentials, identifiers or even an encrypted payload.
+  if (
+    /[<>@/=&]|\d{4}|[a-z0-9_-]{16}|(?:帳號|密碼|手機|姓名|載具)\s*[：:]|HTTP\s*\d|token|cookie|session|password|authorization/i.test(
+      text,
+    )
+  )
+    return "";
+  return text.slice(0, 100);
+}
+
+export function platformReason(body: unknown) {
+  const root = recordValue(body);
+  const payload = recordValue(root?.payload);
+  const message = safePlatformText(
+    root?.message ??
+      root?.msg ??
+      root?.description ??
+      root?.error ??
+      payload?.message ??
+      payload?.msg ??
+      payload?.description ??
+      payload?.error,
+  );
+  return message ? `（平台訊息：${message}）` : "";
+}
+
 async function readJsonResponse(response: Response, path: string) {
-  const text = await response.text();
+  const stage = path.endsWith("/login")
+    ? "電子發票平台登入"
+    : path.endsWith("-header")
+      ? "發票清單查詢"
+      : "發票明細查詢";
+  const prefix = `${stage}（HTTP ${response.status}）`;
+  const text = (await response.text()).trim();
+  if (!text) throw new Error(`${prefix}收到空白回應。`);
   let body: unknown;
   try {
-    body = text ? JSON.parse(text) : {};
+    body = JSON.parse(text);
   } catch {
-    body = text;
-  }
-  if (!response.ok) {
-    const root = recordValue(body);
-    const message = stringValue(
-      root?.message ?? root?.msg ?? root?.description ?? root?.error,
-    );
-    throw new Error(
-      `新版電子發票 ${path} HTTP ${response.status}${message ? `：${message}` : ""}`,
-    );
+    if (text.startsWith("<")) {
+      const title = safePlatformText(
+        /<title\b[^>]*>([^<]*)<\/title>/i.exec(text)?.[1],
+      );
+      throw new Error(
+        `${prefix}收到非預期網頁${title ? `（網頁標題：${title}）` : ""}。`,
+      );
+    }
+    throw new Error(`${prefix}收到無法解析的 JSON 回應。`);
   }
   const root = recordValue(body);
-  if (typeof root?.result === "number" && root.result !== 0) {
-    const payload = recordValue(root.payload);
-    const encryptedPayload =
-      typeof root.payload === "string"
-        ? await tryDecryptErrorPayload(root.payload)
-        : undefined;
-    const decodedPayload = recordValue(encryptedPayload);
-    const message = stringValue(
-      root.message ??
-        root.msg ??
-        root.description ??
-        root.error ??
-        payload?.message ??
-        payload?.msg ??
-        payload?.description ??
-        payload?.error ??
-        decodedPayload?.message ??
-        decodedPayload?.msg ??
-        decodedPayload?.description ??
-        decodedPayload?.error ??
-        (typeof root.payload === "string" ? root.payload : undefined),
-    );
+  const result = root?.result;
+  const code =
+    typeof result === "number" ||
+    (typeof result === "string" && /^-?\d+$/.test(result))
+      ? Number(result)
+      : undefined;
+  if (
+    !response.ok ||
+    root?.success === false ||
+    (code !== undefined && code !== 0)
+  ) {
+    let reason = platformReason(body);
+    if (!reason && typeof root?.payload === "string") {
+      const decoded = await tryDecryptErrorPayload(root.payload);
+      reason = platformReason(decoded);
+      const message = safePlatformText(
+        decoded ??
+          (/\p{Script=Han}/u.test(root.payload) ? root.payload : undefined),
+      );
+      if (!reason && message) reason = `（平台訊息：${message}）`;
+    }
     throw new Error(
-      `新版電子發票 ${path} 回應錯誤（代碼 ${root.result}）${message ? `：${message}` : ""}`,
+      `${prefix}回應錯誤${code ? `（代碼 ${code}）` : ""}${reason}。`,
     );
   }
   return body;
