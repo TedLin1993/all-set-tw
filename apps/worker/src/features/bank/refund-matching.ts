@@ -184,6 +184,7 @@ function financialTime(transaction: TransferMatchTransaction) {
  */
 export function findSameDayRefundOffsetTransactionIds(
   transactions: TransferMatchTransaction[],
+  onMatch?: (refund: string, purchase: string) => void,
 ): Set<string> {
   const byTime = (
     left: TransferMatchTransaction,
@@ -216,6 +217,7 @@ export function findSameDayRefundOffsetTransactionIds(
         isSameMerchant(merchant, merchantKey(candidate)),
     );
     if (!purchase) continue;
+    onMatch?.(refund.id, purchase.id);
     ids.add(purchase.id);
     ids.add(refund.id);
   }

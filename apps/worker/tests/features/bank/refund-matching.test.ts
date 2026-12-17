@@ -1,7 +1,14 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import {
+  pendingRevision,
+  publishBankResults,
+} from "../../../src/features/bank/result-repository";
 import { createTestD1 } from "../../helpers/d1";
 import { matchRefundsToPurchases } from "../../../src/features/bank/refund-matching";
-import { getBankRange } from "../../../src/features/bank/service";
+import {
+  refreshBankResults,
+  getBankRange,
+} from "../../../src/features/bank/service";
 
 type CardEntry = {
   id: string;
@@ -275,5 +282,60 @@ describe("退費分類（隔離 D1）", () => {
       classification: { refund: true },
     });
     expect(byId.get("bakery-refund")?.excludedFromCalculation).toBe(false);
+  });
+
+  it("跨月退款隨原始交易分類失效並重新發布", async () => {
+    const range = { from: "2026-10-01", to: "2026-11-01" };
+    const before = await getBankRange(db, range);
+    await refreshBankResults(db);
+    expect(await getBankRange(db, range)).toEqual(before);
+    const stored = () =>
+      db
+        .prepare(
+          "SELECT category_id FROM bank_transaction_results WHERE transaction_id='bakery-refund'",
+        )
+        .first("category_id");
+    expect(await stored()).toBe("food");
+    await db
+      .prepare(
+        "UPDATE classification_overrides SET category_id='shopping' WHERE target_id='bakery'",
+      )
+      .run();
+    try {
+      const previous = await pendingRevision(db);
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET amount=amount-1 WHERE id='bakery'",
+        )
+        .run();
+      await publishBankResults(db, previous!.revision, "", [], []);
+      expect((await pendingRevision(db))?.revision).toBeGreaterThan(
+        previous!.revision,
+      );
+      expect(
+        await db
+          .prepare(
+            "SELECT peer_transaction_id FROM bank_transaction_matches WHERE transaction_id='bakery-refund' AND match_type='refund'",
+          )
+          .first("peer_transaction_id"),
+      ).toBe("bakery");
+      const dirty = await getBankRange(db, range);
+      expect(
+        dirty.transactions.find((t) => t.id === "bakery-refund")?.classification
+          ?.categoryId,
+      ).toBe("shopping");
+      await refreshBankResults(db);
+      expect(await stored()).toBe("shopping");
+      expect(await getBankRange(db, range)).toEqual(dirty);
+    } finally {
+      await db
+        .prepare("UPDATE bank_transactions SET amount=-300 WHERE id='bakery'")
+        .run();
+      await db
+        .prepare(
+          "UPDATE classification_overrides SET category_id='food' WHERE target_id='bakery'",
+        )
+        .run();
+    }
   });
 });

@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
-import { getBankPage, getBankRange } from "../../../src/features/bank/service";
+import {
+  refreshBankResults,
+  getBankPage,
+  getBankRange,
+} from "../../../src/features/bank/service";
 
 describe("自動互轉配對（隔離 D1）", () => {
   let harness: Awaited<ReturnType<typeof createTestD1>>;
@@ -663,6 +667,19 @@ describe("自動互轉配對（隔離 D1）", () => {
       };
     }
   }
+
+  it("發布後整月分類與配對不變，跨帳戶關聯可追溯", async () => {
+    const before = await loadById();
+    await refreshBankResults(db);
+    expect(await loadById()).toEqual(before);
+    expect(
+      await db
+        .prepare(
+          "SELECT peer_transaction_id FROM bank_transaction_matches WHERE transaction_id='own-in' AND match_type='transfer'",
+        )
+        .first("peer_transaction_id"),
+    ).toBe("own-out");
+  });
 
   it("不計入統計的使用者規則命中的一邊仍可當配對對象，另一邊被認成帳戶互轉", async () => {
     const byId = await loadById();

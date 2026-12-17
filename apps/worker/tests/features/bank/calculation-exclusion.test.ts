@@ -5,6 +5,7 @@ import { createTestD1 } from "../../helpers/d1";
 import { isDefaultCalculationExcluded } from "../../../src/features/bank/calculation-service";
 import { findAutomaticCardPaymentTransactionIds } from "../../../src/features/bank/card-payment-matching";
 import {
+  refreshBankResults,
   getBankPage,
   getBankRange,
   getBankTransactionsByIds,
@@ -602,6 +603,22 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
       from: "2026-09-01",
       to: "2026-11-01",
     });
+    await refreshBankResults(db);
+    expect(
+      (await getBankRange(db, { from: "2026-09-01", to: "2026-11-01" }))
+        .transactions,
+    ).toEqual(transactions);
+    const links = await db
+      .prepare(
+        "SELECT transaction_id, peer_transaction_id, bill_id FROM bank_transaction_matches WHERE match_type='card_payment'",
+      )
+      .all();
+    expect(links.results).toContainEqual({
+      transaction_id: "partial-out",
+      peer_transaction_id: expect.any(String),
+      bill_id: null,
+    });
+    expect(links.results.some((row) => row.bill_id != null)).toBe(true);
     const byId = new Map(transactions.map((tx) => [tx.id, tx]));
 
     // 跨行部分繳款配對卡端入帳

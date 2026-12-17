@@ -279,7 +279,7 @@ export async function updateClassificationRule(
     })
     .where(and(eq(rules.id, ruleId), eq(rules.isSystem, 0)))
     .run();
-  return result.meta.changes === 1;
+  return result.meta.changes > 0;
 }
 
 export async function deleteClassificationRule(db: D1Database, ruleId: string) {
@@ -287,5 +287,5 @@ export async function deleteClassificationRule(db: D1Database, ruleId: string) {
     .delete(rules)
     .where(and(eq(rules.id, ruleId), eq(rules.isSystem, 0)))
     .run();
-  return result.meta.changes === 1;
+  return result.meta.changes > 0;
 }

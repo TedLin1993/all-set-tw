@@ -285,24 +285,6 @@ export function getAutomaticTransferDay(
   return storedFinancialDay(authorizedAt ?? postedDate);
 }
 
-export function findAutomaticTransferTransactionIds(
-  transactions: TransferMatchTransaction[],
-): Set<string> {
-  const pairs = findAutomaticTransferPairs(transactions);
-  return new Set(
-    pairs.flatMap(([positiveId, negativeId]) => [positiveId, negativeId]),
-  );
-}
-
-export function findAutomaticCreditOffsetTransactionIds(
-  transactions: TransferMatchTransaction[],
-): Set<string> {
-  const pairs = findAutomaticCreditOffsetPairs(transactions);
-  return new Set(
-    pairs.flatMap(([positiveId, negativeId]) => [positiveId, negativeId]),
-  );
-}
-
 /**
  * Finds same-card annual-fee reversals. These are not account transfers, but
  * they are a deliberate same-day, same-amount offset that should not affect

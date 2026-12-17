@@ -1,3 +1,4 @@
+import { safelyRefreshBankResults } from "./features/bank/service";
 import { activityRoutes } from "./features/activity/route";
 import { bankCalculationRoutes } from "./features/bank/calculation-route";
 import { bankNoteRoutes } from "./features/bank/note-route";
@@ -40,6 +41,15 @@ export const api = honoFactory.createApp();
 
 api.use("*", accessMiddleware);
 api.use("*", demoReadOnlyMiddleware);
+api.use("*", async (c, next) => {
+  await next();
+  if (
+    !["GET", "HEAD", "OPTIONS"].includes(c.req.method) &&
+    !isDemoMode(c.env)
+  ) {
+    await safelyRefreshBankResults(c.env.DB);
+  }
+});
 api.use("/connectors/:connectorId/*", connectorContextMiddleware);
 
 api.route("/", manualAssetRoutes);
@@ -71,10 +81,12 @@ export default {
   fetch: app.fetch,
   async scheduled(_controller, env, ctx) {
     ctx.waitUntil(enqueueScheduledSync(env));
+    if (!isDemoMode(env)) ctx.waitUntil(safelyRefreshBankResults(env.DB));
     // Demo deployments never start background work.
     if (!isDemoMode(env)) ctx.waitUntil(safelyKickAiClassification(env));
   },
   async queue(batch: MessageBatch<SyncQueueMessage>, env) {
     await consumeScheduledSyncQueue(batch, env);
+    if (!isDemoMode(env)) await safelyRefreshBankResults(env.DB);
   },
 } satisfies ExportedHandler<Env, SyncQueueMessage>;
