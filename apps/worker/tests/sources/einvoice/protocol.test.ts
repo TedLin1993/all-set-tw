@@ -38,6 +38,10 @@ it.each([
     '{"payload":{"data":[]},"result":{"headers":[{"invDate":"2026/01/01"}]}}',
     "多個候選陣列",
   ],
+  [
+    '{"payload":{"data":[]},"headers":{"data":[{"invDate":"2026/01/01"}]}}',
+    "多個候選陣列",
+  ],
   ["invalid", "無法解析的 JSON"],
   [
     '{"payload":{"warnings":[]},"msg":"服務暫停"}',
@@ -71,6 +75,12 @@ it("允許明確的空清單，明細格式錯誤時不回傳空品項", async (
     fetchEInvoiceInvoiceDetail(session, detailTasks[0]!, {
       client: responses(body),
     });
+  await expect(
+    detail('{"items":{"data":[{"amount":10}]}}'),
+  ).resolves.toMatchObject({ invoiceLineItems: [{ amount: 10 }] });
+  await expect(
+    detail('{"payload":{"details":[]},"items":{"data":[{"amount":10}]}}'),
+  ).rejects.toThrow("多個候選陣列");
   await expect(detail('{"payload":{}}')).rejects.toThrow("找不到發票明細陣列");
   await expect(
     detail('{"payload":{"details":[]},"data":{"items":[{"amount":1}]}}'),

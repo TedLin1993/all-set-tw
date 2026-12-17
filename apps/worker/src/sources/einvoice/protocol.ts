@@ -451,7 +451,7 @@ function findArrays(value: unknown, keys: string[], depth = 0): unknown[][] {
   for (const key of [...keys, "payload"]) {
     const child = record[key];
     if (Array.isArray(child)) arrays.push(child);
-    else if (key === "payload" || key === "data" || key === "result")
+    else if (child && typeof child === "object")
       arrays.push(...findArrays(child, keys, depth + 1));
   }
   return arrays;
