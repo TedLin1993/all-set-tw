@@ -86,7 +86,7 @@
     window.location.reload();
   }
 
-  const isDesktop = new MediaQuery("(min-width: 768px)");
+  const isDesktop = new MediaQuery("(min-width: 744px)");
   const panelVariant = $derived<"default" | "desktop">(
     isDesktop.current ? "desktop" : "default",
   );

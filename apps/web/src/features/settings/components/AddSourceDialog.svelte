@@ -33,7 +33,7 @@
   let selected = false;
   // 手機版是全螢幕子頁：左上返回鍵；PWA 中可從左緣跟手右滑返回，底下露出原頁面。
   const SWIPE_SETTLE_MS = 200;
-  const mobileLayout = new MediaQuery("(max-width: 767.98px)");
+  const mobileLayout = new MediaQuery("(width < 744px)");
   let swipeOffset = $state(0);
   let swiping = $state(false);
   let swipeTimer: ReturnType<typeof setTimeout> | undefined;

@@ -1,5 +1,5 @@
 // 手機分類快篩卡的狀態與 history 處理。
-// 手機（< 768px）點分類圖表時開底部快篩卡，取代直接套用列表篩選；斷點變化即時反映。
+// 手機（< 744px）點分類圖表時開底部快篩卡，取代直接套用列表篩選；斷點變化即時反映。
 // 沿用活動明細抽屜的 history.pushState 模式，讓返回手勢／返回鍵可以關卡片；卡片開著時再開
 // 活動明細會疊在上面，關明細會回到卡片仍開著的狀態。需在元件初始化時呼叫。
 import { onMount, tick } from "svelte";
@@ -24,7 +24,7 @@ export function createCategorySheet({
 }) {
   let isMobileViewport = $state(false);
   onMount(() => {
-    const query = window.matchMedia("(max-width: 767px)");
+    const query = window.matchMedia("(width < 744px)");
     const update = () => {
       isMobileViewport = query.matches;
     };

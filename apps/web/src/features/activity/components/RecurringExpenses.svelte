@@ -898,7 +898,7 @@
 </Dialog.Root>
 
 <style>
-  @media (width < 48rem) and (prefers-reduced-motion: no-preference) {
+  @media (width < 744px) and (prefers-reduced-motion: no-preference) {
     :global(.recurring-dialog) {
       transition: transform 180ms ease-out;
       @starting-style {
