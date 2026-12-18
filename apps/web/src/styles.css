@@ -6,7 +6,7 @@
 @theme {
   --breakpoint-*: initial;
   --breakpoint-sm: 640px;
-  --breakpoint-md: 768px;
+  --breakpoint-md: 744px;
   --breakpoint-lg: 1024px;
   --breakpoint-xl: 1200px;
   --breakpoint-2xl: 1536px;

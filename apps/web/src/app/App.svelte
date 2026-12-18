@@ -456,7 +456,7 @@
   // 跟手返回：目前頁面跟著手指往右，底下暫時掛上返回目標的頁面；放開後動畫收尾。
   // 只在手機版版面啟用，較寬的版面維持放開後直接返回。
   const PAGE_SWIPE_SETTLE_MS = 220;
-  const mobileLayout = new MediaQuery("(max-width: 767.98px)");
+  const mobileLayout = new MediaQuery("(width < 744px)");
   let pageSwipe = $state<{
     phase: "dragging" | "settling" | "committing";
     offset: number;
@@ -956,21 +956,21 @@
 
     <nav
       aria-label="主要導覽"
-      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pb-[max(calc(env(safe-area-inset-bottom)-0.75rem),0.375rem)] pt-1.5 text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
+      class="fixed inset-x-0 bottom-0 z-50 grid grid-cols-4 gap-1 border-t border-ink/10 bg-inverse pl-[max(env(safe-area-inset-left),0.5rem)] pr-[max(env(safe-area-inset-right),0.5rem)] pb-[max(calc(env(safe-area-inset-bottom)-0.3125rem),0.8125rem)] pt-[0.1875rem] text-white shadow-[0_-8px_28px_rgba(31,41,51,0.12)] md:hidden"
     >
       {#each mobilePrimaryViews as mobileView (mobileView)}
         {@const item = navItems.find(
           (candidate) => candidate.view === mobileView,
         )!}{@const NavIcon = item.icon}
         <button
-          class={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
+          class={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${primaryView === item.view ? "bg-white/10 text-white" : "text-white/65"}`}
           onpointerdown={() => preloadView(item.view)}
           onclick={() => navigate(item.view)}
           ><NavIcon class="size-5" />{item.shortLabel}</button
         >
       {/each}
       <button
-        class={`flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
+        class={`flex min-h-11 min-w-0 flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[11px] font-medium transition active:scale-[0.96] motion-reduce:active:scale-100 ${view === "more" || !mobilePrimaryViews.includes(primaryView) ? "bg-white/10 text-white" : "text-white/65"}`}
         onpointerdown={() => preloadView("more")}
         onclick={() => navigate("more")}
         ><span class="relative"

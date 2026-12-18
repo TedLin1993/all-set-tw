@@ -86,7 +86,7 @@
     window.location.reload();
   }
 
-  const isDesktop = new MediaQuery("(min-width: 768px)");
+  const isDesktop = new MediaQuery("(min-width: 744px)");
   const panelVariant = $derived<"default" | "desktop">(
     isDesktop.current ? "desktop" : "default",
   );
@@ -218,6 +218,17 @@
   }
 
   let desktopDetailHeading = $state<HTMLElement>();
+  $effect(() => {
+    if (!activeConnector || !matchMedia("(744px <= width < 1024px)").matches)
+      return;
+
+    // 單欄平板的詳情在清單下方，等 App 還原頁面捲動位置後再定位。
+    const frame = requestAnimationFrame(() => {
+      desktopDetailHeading?.scrollIntoView({ block: "start" });
+    });
+    return () => cancelAnimationFrame(frame);
+  });
+
   async function focusConnectorDetail() {
     await tick();
     // 桌面聚焦詳情面板標題；手機版的連接器名稱在 App 頁首，改聚焦頁首標題。
@@ -417,7 +428,7 @@
                 <div>
                   <h2
                     bind:this={desktopDetailHeading}
-                    class="text-lg font-bold outline-none"
+                    class="scroll-mt-[calc(7rem+env(safe-area-inset-top))] text-lg font-bold outline-none"
                     tabindex="-1"
                   >
                     {selectedSource?.title}
