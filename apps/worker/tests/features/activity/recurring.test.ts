@@ -284,6 +284,24 @@ it("跨帳戶輪流扣款延續原追蹤，換卡後保留排除設定", () => {
   const [stable] = detectRecurring(data, today, items);
   expect(stable.key).toBe(original.key);
   expect(stable.accountId).toBe("other");
+  const parallel = charges(["2026-03-31", "2026-04-30", "2026-05-31"], {
+    accountId: "third",
+  }).map((t) => ({ ...t, id: "third" + t.id }));
+  const prefs = { [original.key]: { excluded: true } };
+  const split = detectRecurring(
+    { accounts: [], transactions: [...transactions, ...parallel] },
+    today,
+    [stable],
+    prefs,
+  );
+  expect(split.find((plan) => plan.accountId === "other")?.key).toBe(
+    original.key,
+  );
+  expect(
+    recurringSummary(split, prefs, {}, today).active.map(
+      (plan) => plan.accountId,
+    ),
+  ).toEqual(["third"]);
   expect(
     recurringSummary(
       [stable],
@@ -348,6 +366,7 @@ it("配對過的新摘要可接續下期扣款，不重複計算", () => {
     description: "新版月刊",
   });
   const period = {
+    decisionId: 1,
     key: original.key,
     due: "2026-03-31",
     transactionId: matched.id,
@@ -367,6 +386,29 @@ it("配對過的新摘要可接續下期扣款，不重複計算", () => {
     [period],
   );
   expect(result).toMatchObject([{ key: original.key, next: "2026-05-31" }]);
+  const summary = recurringSummary(
+    result,
+    {},
+    {},
+    "2026-05-01",
+    [
+      {
+        id: "manual",
+        name: "手動項目",
+        kind: "訂閱服務",
+        amount: 180,
+        interval: 1,
+        next: "2026-05-31",
+        accountId: "primary",
+        source: period.charge,
+      },
+    ],
+    [period],
+  );
+  expect(summary.monthly).toBe(180);
+  expect(summary.paused).toMatchObject([
+    { key: "manual", sourceConflict: true },
+  ]);
   expect(result[0].history.map((row) => row.date)).toEqual([
     "2026-04-30",
     "2026-03-30",

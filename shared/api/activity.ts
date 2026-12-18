@@ -42,11 +42,12 @@ export type RecurringPeriodInput = {
   key: string;
   due: string;
   transactionId: string;
+  decisionId?: number;
   undo?: boolean;
 };
 export type RecurringExpense = {
   day?: number;
-  lastDecision?: RecurringPeriodInput;
+  lastDecision?: RecurringPeriodInput & { decisionId: number };
   matchOnly?: boolean;
   accountId: string | null;
   manual?: boolean;

@@ -18,7 +18,7 @@ import {
 
 type Charge = RecurringExpense["history"][number];
 
-type Period = RecurringPeriodInput & { charge: Charge };
+type Period = RecurringPeriodInput & { charge: Charge; decisionId: number };
 
 function applyPeriods(item: RecurringExpense, periods: Period[]) {
   const decisions = periods.filter(
@@ -37,7 +37,14 @@ function applyPeriods(item: RecurringExpense, periods: Period[]) {
     );
   }
   history.sort((a, b) => b.date.localeCompare(a.date));
-  const { key, due: date, transactionId } = decisions.at(-1)!;
+  const {
+    key,
+    due: date,
+    transactionId,
+    decisionId,
+  } = decisions.reduce((latest, entry) =>
+    entry.decisionId > latest.decisionId ? entry : latest,
+  );
   return {
     ...item,
     history,
@@ -45,7 +52,7 @@ function applyPeriods(item: RecurringExpense, periods: Period[]) {
     accountId: item.manual
       ? item.accountId
       : (history[0]?.accountId ?? item.accountId),
-    lastDecision: { key, due: date, transactionId },
+    lastDecision: { key, due: date, transactionId, decisionId },
     stopped: item.stopped && (item.matchOnly || next === item.next),
   };
 }
@@ -261,7 +268,12 @@ export function detectRecurring(
     const base = item.key.slice(0, item.key.lastIndexOf("]") + 1);
     if (!base) continue;
     const [accountId] = JSON.parse(base);
-    if (accountIds.size && !accountIds.has(accountId)) continue;
+    if (
+      accountIds.size &&
+      !accountIds.has(accountId) &&
+      !periods.some((p) => p.key === item.key)
+    )
+      continue;
     // 舊版分帳戶追蹤的項目合成一筆時，先保留手動關聯，再保留有設定的項目。
     const pref = preferences[item.key];
     const priority = pref?.manualId ? 2 : pref ? 1 : 0;
@@ -380,20 +392,41 @@ export function detectRecurring(
         b.date.localeCompare(a.date) || a.accountId.localeCompare(b.accountId),
     );
     const matches = accountSchedules(rows, matched);
-    for (const plan of matches) {
-      // 帳戶只用來沿用舊版設定鍵。換卡後即使原帳戶的扣款已移出視窗，仍可由重疊交易接續。
+    const candidates = matches.map((plan) => {
       const { transaction: t } = details.get(plan.history.at(-1)!)!;
-      const concurrent = matches.some(
-        (other) => other !== plan && other.amount === plan.amount,
+      const fallback = JSON.stringify([t.accountId, t.currency, merchant]);
+      const prior = plan.history
+        .map((row) => previousKeys.get(row.transactionId!))
+        .filter((entry) => entry != null)
+        .sort((a, b) => b.priority - a.priority)[0];
+      return { plan, fallback, prior: prior?.base };
+    });
+    for (const candidate of candidates) {
+      const { fallback, prior } = candidate;
+      let { plan } = candidate;
+      let key = prior ?? fallback;
+      // 同額並存時，舊帳戶與換卡後的紀錄可能分成兩組。只有兩組都能
+      // 追溯到同一舊鍵且期別不重疊時，才接回同一個方案。
+      const peers = candidates.filter(
+        (other) =>
+          other.plan.amount === plan.amount &&
+          (other.prior ?? other.fallback) === key,
       );
-      const prior = concurrent
-        ? undefined
-        : plan.history
-            .map((row) => previousKeys.get(row.transactionId!))
-            .filter((entry) => entry != null)
-            .sort((a, b) => b.priority - a.priority)[0];
-      const key =
-        prior?.base ?? JSON.stringify([t.accountId, t.currency, merchant]);
+      if (peers.length > 1) {
+        const history = peers
+          .flatMap((p) => p.plan.history)
+          .sort((a, b) => b.date.localeCompare(a.date));
+        const combined =
+          peers.every((p) => p.prior === key) && schedule(history, matched);
+        if (combined && combined.history.length === history.length) {
+          if (candidate !== peers[0]) continue;
+          plan = {
+            ...combined,
+            additionalCharges: peers.flatMap((p) => p.plan.additionalCharges),
+            duplicate: peers.some((p) => p.plan.duplicate),
+          };
+        } else key = fallback;
+      }
       const plans = plansByKey.get(key) ?? [];
       plans.push(plan);
       plansByKey.set(key, plans);
@@ -538,6 +571,7 @@ export function recurringSummary(
   const byId = new Map(manual.map((plan) => [plan.id, plan]));
   // 即使本次快照不再包含自動項目，也不把合併的手動設定當成獨立支出。
   const linked = new Set(Object.values(prefs).map((pref) => pref.manualId));
+  const paired = new Map(periods.map((p) => [p.transactionId, p.key]));
   const detected = items.map((item) => {
     const pref = prefs[item.key];
     // GET 補建快照只在本次回應合併，不提交追蹤設定。
@@ -546,6 +580,7 @@ export function recurringSummary(
       : manual.find(
           (p) =>
             p.source?.transactionId &&
+            !paired.has(p.source.transactionId) &&
             !linked.has(p.id) &&
             pref?.distinctId !== p.id &&
             includesRecurringTransaction(item, p.source.transactionId),
@@ -587,9 +622,14 @@ export function recurringSummary(
       duplicate: false,
       stopped: false,
     }));
-  for (const plan of plans) {
+  for (const plan of [...detected, ...plans]) {
     if (!plan.sourceTransactionId) continue;
-    if (claimed.has(plan.sourceTransactionId)) plan.sourceConflict = true;
+    const owner = paired.get(plan.sourceTransactionId);
+    if (
+      (!plan.mergedKey && claimed.has(plan.sourceTransactionId)) ||
+      (owner && owner !== plan.key && owner !== plan.mergedKey)
+    )
+      plan.sourceConflict = true;
     claimed.add(plan.sourceTransactionId);
   }
   const suggestions: { manualKey: string; autoKey: string }[] = [];

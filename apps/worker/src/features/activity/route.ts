@@ -135,6 +135,7 @@ function registerActivityRoutes(api: Hono<AppBindings>) {
         key: z.string().min(1).max(2048),
         due: z.iso.date(),
         transactionId: z.string().min(1),
+        decisionId: z.int().positive().optional(),
         undo: z.boolean().optional(),
       }),
       manualValidation,

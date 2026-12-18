@@ -159,6 +159,7 @@ export async function decideRecurringPeriod(
   if (input.undo) {
     if (
       item.lastDecision?.key !== input.key ||
+      item.lastDecision.decisionId !== input.decisionId ||
       item.lastDecision.due !== input.due ||
       item.lastDecision.transactionId !== input.transactionId
     )

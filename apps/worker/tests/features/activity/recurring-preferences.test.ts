@@ -8,6 +8,7 @@ import { taipeiDay } from "../../../src/features/bank/stale-authorization";
 import { shiftMonth } from "../../../src/features/activity/recurring";
 import {
   beginRecurringSnapshot,
+  writeRecurringPeriod,
   saveManualRecurring,
   finishRecurringSnapshot,
   readRecurringSnapshot,
@@ -511,19 +512,41 @@ it("手動配對跨帳戶交易只推進本期，重新分析保留配對並能�
     expect(
       (await request("/period", { ...pairing, due: before.next })).status,
     ).toBe(400);
+    const current = {
+      key: id,
+      due: month + "-01",
+      transactionId: charges[3].recordKey,
+    };
+    expect((await request("/period", current)).status).toBe(200);
+    const following = (await manualItem()).next;
     expect((await request("/period", pairing)).status).toBe(200);
     expect(await manualItem()).toMatchObject({
-      next: before.next,
+      next: following,
       lastDecision: pairing,
     });
-    expect((await request("/period", { ...pairing, undo: true })).status).toBe(
-      200,
-    );
+    const undo = { ...(await manualItem()).lastDecision, undo: true };
+    expect((await request("/period", undo)).status).toBe(200);
+    expect((await manualItem()).lastDecision).toMatchObject(current);
+    expect((await request("/period", pairing)).status).toBe(200);
+    expect((await request("/period", undo)).status).toBe(400);
+    const removeLatest = { ...(await manualItem()).lastDecision, undo: true };
+    expect((await request("/period", removeLatest)).status).toBe(200);
+    await read();
+    const stale = (await readRecurringSnapshot(db))!.token;
+    await db
+      .prepare(
+        "UPDATE manual_recurring_expenses SET interval_months=2 WHERE id=?",
+      )
+      .bind(id)
+      .run();
+    expect(await writeRecurringPeriod(db, pairing, stale)).toBe(false);
+    const beforeDelete = (await readRecurringSnapshot(db))!.token;
     await activityRoutes.request(
       "/activity/recurring-expenses/manual/" + id,
       { method: "DELETE" },
       { DB: db },
     );
+    expect(await writeRecurringPeriod(db, pairing, beforeDelete)).toBe(false);
     await read();
     const match = {
       key: item.key,
@@ -564,9 +587,14 @@ it("手動配對跨帳戶交易只推進本期，重新分析保留配對並能�
       ).status,
     ).toBe(400);
     expect((await read()).active[0].next).toBe(next);
-    expect((await request("/period", { ...match, undo: true })).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await request("/period", {
+          ...(await read()).active[0].lastDecision,
+          undo: true,
+        })
+      ).status,
+    ).toBe(200);
     expect((await read()).active[0].next).toBe(item.next);
     const pending = bankTransactionRecord(
       "sinopac",
@@ -592,20 +620,33 @@ it("手動配對跨帳戶交易只推進本期，重新分析保留配對並能�
       )
       .bind(match.transactionId, pending.recordKey)
       .run();
-    expect((await read()).active[0].lastDecision).toEqual(match);
+    expect((await read()).active[0].lastDecision).toMatchObject(match);
     // 分析區間內已不足三期，仍可從待確認解除原本的配對。
     await db
       .prepare("DELETE FROM bank_transactions WHERE id IN (?,?)")
       .bind(charges[0].recordKey, charges[1].recordKey)
+      .run();
+    await db
+      .prepare("DELETE FROM bank_transactions WHERE id=?")
+      .bind(charges[2].recordKey)
+      .run();
+    await db
+      .prepare("DELETE FROM bank_accounts WHERE id=?")
+      .bind(accounts[0].recordKey)
       .run();
     expect(await read("/analyze")).toMatchObject({
       monthly: 0,
       active: [],
       paused: [{ key: item.key, matchOnly: true, lastDecision: match }],
     });
-    expect((await request("/period", { ...match, undo: true })).status).toBe(
-      200,
-    );
+    expect(
+      (
+        await request("/period", {
+          ...(await read()).paused[0].lastDecision,
+          undo: true,
+        })
+      ).status,
+    ).toBe(200);
     expect((await read()).paused).toEqual([]);
   } finally {
     await mf.dispose();

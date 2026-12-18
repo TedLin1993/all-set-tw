@@ -421,6 +421,16 @@ export async function saveRecurringPreference(
   { key, changes, onlyIfMissing }: RecurringPreferenceUpdate,
 ) {
   const client = createDrizzle(db);
+  if (!onlyIfMissing) {
+    // 換卡後原鍵不變，外鍵則跟隨實際扣款帳戶。
+    const current = await db
+      .prepare(
+        "SELECT item.value ->> '$.accountId' AS id FROM recurring_expense_snapshot, json_each(items) item WHERE item.value ->> '$.key' = ?",
+      )
+      .bind(key)
+      .first<string>("id");
+    accountId = current ?? accountId;
+  }
   if (onlyIfMissing) {
     const account = await client
       .select({ id: bankAccounts.id })
@@ -437,7 +447,7 @@ export async function saveRecurringPreference(
   else
     await insert.onConflictDoUpdate({
       target: recurringExpensePreferences.key,
-      set: changes,
+      set: { ...changes, accountId },
     });
 }
 
@@ -488,7 +498,9 @@ export async function finishRecurringSnapshot(
         json_each(json_array(item.value -> '$.history', item.value -> '$.additionalCharges')) charges,
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
-      WHERE snapshot.token = ? AND plan.account_id = charge.value ->> '$.accountId'
+      WHERE snapshot.token = ?
+        AND NOT EXISTS (SELECT 1 FROM recurring_expense_periods p WHERE p.transaction_id = plan.transaction_id)
+        AND plan.account_id = charge.value ->> '$.accountId'
       ORDER BY plan.rowid
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
       WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id
@@ -544,9 +556,9 @@ export async function writeRecurringPeriod(
   const change = undo
     ? db
         .prepare(
-          `DELETE FROM recurring_expense_periods WHERE series_key=? AND due_date=? AND transaction_id = ? AND EXISTS(SELECT 1 FROM recurring_expense_snapshot WHERE token=?)`,
+          `DELETE FROM recurring_expense_periods WHERE series_key=? AND due_date=? AND transaction_id = ? AND decision_id = ? AND EXISTS(SELECT 1 FROM recurring_expense_snapshot WHERE token=?)`,
         )
-        .bind(key, due, transactionId, token)
+        .bind(key, due, transactionId, input.decisionId ?? null, token)
     : db
         .prepare(
           `INSERT OR IGNORE INTO recurring_expense_periods(series_key,due_date,transaction_id)

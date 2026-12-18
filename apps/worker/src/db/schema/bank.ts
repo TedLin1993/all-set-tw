@@ -351,11 +351,12 @@ export const recurringExpensePeriods = sqliteTable(
   "recurring_expense_periods",
   {
     key: text("series_key").notNull(),
+    decisionId: integer("decision_id").primaryKey({ autoIncrement: true }),
     due: text("due_date").notNull(),
     transactionId: text("transaction_id")
       .notNull()
       .unique()
       .references(() => bankTransactions.id, { onDelete: "cascade" }),
   },
-  (table) => [primaryKey({ columns: [table.key, table.due] })],
+  (table) => [unique().on(table.key, table.due)],
 );

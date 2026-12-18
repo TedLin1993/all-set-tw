@@ -376,6 +376,7 @@
       "description": "定期支出逐期手動配對紀錄。",
       "notes": "每期只能配對一筆交易，交易不可重複配對。",
       "columns": {
+        "decision_id": "依確認順序遞增且不重用的配對識別碼。",
         "series_key": "辨識鍵或手動定期支出識別碼。",
         "due_date": "本期原預計扣款日。",
         "transaction_id": "實際扣款交易。"

@@ -229,7 +229,7 @@ describe("legacy transaction merges on D1", () => {
     await fixture();
     await db
       .prepare(
-        "INSERT INTO recurring_expense_periods VALUES ('series','2026-01-01','old')",
+        "INSERT INTO recurring_expense_periods(series_key,due_date,transaction_id) VALUES ('series','2026-01-01','old')",
       )
       .run();
     await db.batch(reconcileSinopacLegacyTransactionStatements(db));
