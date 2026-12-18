@@ -298,6 +298,7 @@ function jsonEInvoiceSession(session: EInvoiceV2Session): EInvoiceV2Session {
 
 function getV2Invoices(payload: unknown) {
   const rows = invoiceRows(payload, "發票清單", [
+    "carrierQueryList",
     "invoices",
     "invoice",
     "invoiceList",
