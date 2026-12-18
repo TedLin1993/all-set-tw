@@ -29,6 +29,14 @@ function responses(...bodies: string[]) {
 
 const empty = JSON.stringify({ result: 0, payload: { data: [] } });
 it.each([
+  [
+    '{"carrierQueryList":{"code":"503","msg":"系統維護中","details":[]}}',
+    "代碼 503）（平台訊息：系統維護中",
+  ],
+  [
+    '{"carrierQueryList":{"code":"200"},"cloudPrizeInvList":[]}',
+    "找不到發票清單陣列",
+  ],
   ["   ", "HTTP 200）收到空白回應"],
   [
     "<html><title>系統維護公告</title><body>private</body></html>",
@@ -62,9 +70,11 @@ it.each([
 
 it("允許明確的空清單，明細格式錯誤時不回傳空品項", async () => {
   const header = JSON.stringify({
-    result: 0,
-    payload: {
-      data: [{ invNum: "AB12345678", invDate: "2026/01/01", amount: 10 }],
+    cloudPrizeInvList: [{}],
+    carrierQueryList: {
+      code: "200",
+      msg: "執行成功",
+      details: [{ invNum: "AB12345678", invDate: "2026/01/01", amount: 10 }],
     },
   });
   const { session, detailTasks } = await initializeEInvoiceSync(config, {
@@ -81,6 +91,9 @@ it("允許明確的空清單，明細格式錯誤時不回傳空品項", async (
   await expect(
     detail('{"payload":{"details":[]},"items":{"data":[{"amount":10}]}}'),
   ).rejects.toThrow("多個候選陣列");
+  await expect(
+    detail('{"code":500,"msg":"private","details":[]}'),
+  ).rejects.toThrow(/^發票明細查詢（HTTP 200）回應錯誤（代碼 500）。$/);
   await expect(detail('{"payload":{}}')).rejects.toThrow("找不到發票明細陣列");
   await expect(
     detail('{"payload":{"details":[]},"data":{"items":[{"amount":1}]}}'),

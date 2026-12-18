@@ -578,7 +578,10 @@ export class EInvoiceResponseError extends Error {
 function platformMessage(body: unknown) {
   const root = recordValue(body);
   const payload = recordValue(root?.payload);
+  const carrier = recordValue(root?.carrierQueryList);
   return (
+    carrier?.msg ??
+    carrier?.message ??
     root?.message ??
     root?.msg ??
     root?.description ??
@@ -658,6 +661,19 @@ async function readJsonResponse(response: Response, path: string) {
     throw responseError(
       `${prefix}回應錯誤${code ? `（代碼 ${code}）` : ""}${reason}。`,
     );
+  }
+  if (!path.endsWith("/login")) {
+    const carrier = recordValue(root?.carrierQueryList);
+    for (const data of [root, carrier]) {
+      const status = data?.code;
+      if (status == null || status === "200" || status === 200) continue;
+      const label =
+        (typeof status === "string" || typeof status === "number") &&
+        /^-?\d{1,6}$/.test(String(status))
+          ? `（代碼 ${status}）`
+          : "";
+      throw responseError(`${prefix}回應錯誤${label}${platformReason(data)}。`);
+    }
   }
   return body;
 }
