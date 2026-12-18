@@ -255,7 +255,41 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
     expect(await finishRecurringSnapshot(db, snapshot!.token, [], now)).toBe(
       false,
     );
+    const replacement = bankAccountRecord(
+      "sinopac",
+      { sourceId: "replacement", currency: "TWD", accountType: "credit" },
+      now,
+    );
+    await persistStagedSyncWrite(db, { records: [replacement] });
+    const latest = await readRecurringSnapshot(db);
+    expect(
+      await finishRecurringSnapshot(
+        db,
+        latest!.token,
+        [{ ...item, accountId: replacement.recordKey }],
+        now,
+      ),
+    ).toBe(true);
+    // 暫時未辨識出方案時，使用舊鍵編輯名稱也不能把偏好移回舊帳戶。
+    const moved = await readRecurringSnapshot(db);
+    await finishRecurringSnapshot(db, moved!.token, [], now);
+    await saveRecurringPreference(db, account.recordKey, {
+      key: item.key,
+      changes: { name: "新名稱" },
+    });
     await db.prepare("DELETE FROM bank_transactions").run();
+    await db
+      .prepare("DELETE FROM bank_accounts WHERE id=?")
+      .bind(account.recordKey)
+      .run();
+    expect(
+      await db
+        .prepare(
+          "SELECT excluded FROM recurring_expense_preferences WHERE series_key=?",
+        )
+        .bind(item.key)
+        .first("excluded"),
+    ).toBe(1);
     await db.prepare("DELETE FROM bank_accounts").run();
     expect((await readRecurringSnapshot(db))?.items).toEqual([]);
   } finally {
@@ -273,11 +307,16 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       { sourceId: "sample", currency: "TWD", accountType: "credit" },
       now,
     );
+    const replacement = bankAccountRecord(
+      "sinopac",
+      { sourceId: "replacement", currency: "TWD", accountType: "credit" },
+      now,
+    );
     const charge = (n: number, status: "pending" | "posted") =>
       bankTransactionRecord(
         "sinopac",
         {
-          accountId: "sample",
+          accountId: n === 0 ? "replacement" : "sample",
           sourceId: status + n,
           description: "虛構服務",
           amount: status === "posted" ? -10 : -300,
@@ -332,7 +371,9 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
     await persistStagedSyncWrite(db, { records: [account, stale] });
     const inFlight = (await beginRecurringSnapshot(db, true))!;
     expect(inFlight.items).toEqual([]);
-    await persistStagedSyncWrite(db, { records: [account, ...posted] });
+    await persistStagedSyncWrite(db, {
+      records: [account, replacement, ...posted],
+    });
     // 模擬資格讀取後，同帳戶出現新的入帳交易，寫入時須重驗基準日。
     expect(
       await saveManualRecurring(
@@ -405,6 +446,7 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
       active: [
         {
           mergedKey: id,
+          accountId: replacement.recordKey,
           currency: "USD",
           amount: 10,
           name: input.name,

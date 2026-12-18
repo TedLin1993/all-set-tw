@@ -33,11 +33,11 @@
 
   const days = 10;
 
-  function status(item: PaymentReminder) {
+  function status(item: PaymentReminder, includesRecurring: boolean) {
     if (item.state === "collection_failed") return "扣款未完成";
     if (item.stale) return "資料已過期，請確認";
     if (item.shortfall != null)
-      return `扣款帳戶${item.estimatedBalance ? "預估" : ""}差 ${formatCurrency(item.shortfall, item.paymentAccount?.currency)}`;
+      return `扣款帳戶${item.estimatedBalance || includesRecurring ? "預估" : ""}差 ${formatCurrency(item.shortfall, item.paymentAccount?.currency)}`;
     if (item.balanceCheck === "covered") return "扣款帳戶餘額足夠";
     if (item.balanceCheck === "stale") return "扣款帳戶餘額待更新";
     if (item.balanceCheck === "not_set") return "未設定扣款帳戶";
@@ -60,12 +60,21 @@
   const rows = $derived.by(() => {
     const start = Date.parse(today);
     const byId = new Map(accounts.map((account) => [account.id, account]));
-    const { reminders, covered } = collectPaymentReminders(
+    const upcoming = (recurring?.active ?? []).filter((item) => {
+      const offset = (Date.parse(item.next) - start) / 86400000;
+      return (
+        offset >= 0 &&
+        offset <= days &&
+        (!item.accountId || byId.get(item.accountId)?.accountType !== "credit")
+      );
+    });
+    const { reminders, covered, recurringShortfalls } = collectPaymentReminders(
       accounts,
       bills ?? [],
       new Date(),
       rates,
       days,
+      upcoming,
     );
     const payments = [...reminders, ...covered].map((item) => ({
       key: "bank:" + item.accountId,
@@ -80,7 +89,11 @@
       label: item.kind === "loan" ? "預計扣款" : "",
       icon: item.kind === "card" ? CreditCard : House,
       warning: item.state === "collection_failed" || item.shortfall != null,
-      status: status(item),
+      status: status(
+        item,
+        !!item.paymentAccount &&
+          !!recurringShortfalls?.has(item.paymentAccount.id),
+      ),
       detail: [
         item.kind === "card" && item.amount != null
           ? `剩餘應繳 ${formatCurrency(item.amount, item.currency)}`
@@ -98,16 +111,15 @@
           `已繳 ${formatCurrency(item.paidAmount, item.currency)}`,
         item.kind === "card" && item.state === "confirm" && "請確認繳款狀態",
         balanceNote(item),
-        item.shortfall != null && "差額含同帳戶卡費與貸款",
+        item.shortfall != null && "差額按同帳戶即將付款合計",
       ]
         .filter(Boolean)
         .join(" · "),
     }));
-    for (const item of recurring?.active ?? []) {
+    for (const item of upcoming) {
       const account = item.accountId ? byId.get(item.accountId) : undefined;
+      const shortfall = account && recurringShortfalls?.get(account.id);
       const offset = (Date.parse(item.next) - start) / 86400000;
-      if (account?.accountType === "credit" || offset < 0 || offset > days)
-        continue;
       payments.push({
         key: "recurring:" + item.key,
         action: "管理定期支出",
@@ -120,15 +132,25 @@
         variable: item.variable,
         label: "",
         icon: Repeat2,
-        warning: false,
-        status: `${item.kind} · 定期支出`,
+        warning: shortfall != null,
+        status:
+          shortfall != null
+            ? `扣款帳戶預估差 ${formatCurrency(shortfall, account?.currency)}`
+            : `${item.kind} · 定期支出`,
         detail: [
-          [account?.institutionName, account?.accountName]
+          [
+            account?.institutionName,
+            account?.accountName,
+            account?.accountLast4,
+          ]
             .filter(Boolean)
             .join(" ") || "未指定扣款帳戶",
+          shortfall != null && "差額按同帳戶即將付款合計",
           item.interval === 1 ? "每月" : `每 ${item.interval} 個月`,
           item.variable ? "日期與金額為預估" : "日期為預估",
-        ].join(" · "),
+        ]
+          .filter(Boolean)
+          .join(" · "),
       });
     }
     return payments.sort((a, b) => a.offset - b.offset);

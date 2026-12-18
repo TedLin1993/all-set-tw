@@ -46,7 +46,12 @@ function identity(t: BankTransactionRow) {
   return {
     name,
     transfer,
-    key: JSON.stringify([t.accountId, t.currency, merchant]),
+    merchant,
+    group: JSON.stringify([
+      t.currency,
+      merchant,
+      transfer && !recipient ? t.accountId : null,
+    ]),
   };
 }
 
@@ -108,15 +113,27 @@ function schedule(rows: Charge[]) {
       !history[0].pending &&
       amounts.slice(1, 4).every((n) => n === amounts[1]) &&
       amounts[0] !== amounts[1];
+    // 兩段固定價格先後出現，且沒有同月並存的方案時，沿用新價格。
+    const split = amounts.findIndex((n) => n !== amounts[0]);
+    const repriced =
+      split >= 2 &&
+      amounts.length - split >= 2 &&
+      amounts.slice(split).every((n) => n === amounts[split]) &&
+      history.length === days.length &&
+      history[1].date.slice(0, 7) ===
+        shiftMonth(history[0].date.slice(0, 7), -interval);
     if (
       !fixed &&
       !priceChanged &&
+      !repriced &&
       amounts.some((n) => Math.abs(n - typical) > typical * 0.4)
     )
       continue;
     // 最近已連續三期維持新價格時，以新價推算，不混入舊方案。
     const variable =
-      !priceChanged && !amounts.slice(0, 3).every((n) => n === amounts[0]);
+      !priceChanged &&
+      !repriced &&
+      !amounts.slice(0, 3).every((n) => n === amounts[0]);
     const sample = amounts.slice(0, 4);
     const amount = variable
       ? sample.reduce((a, b) => a + b, 0) / sample.length
@@ -161,20 +178,73 @@ function schedules(rows: Charge[]) {
     : [];
 }
 
+type RecordedCharge = Charge & { accountId: string };
+
+// 同月反覆從不同帳戶扣款時，優先辨認並存的不同金額方案。
+// 若無法用金額區分，就分帳戶偵測，避免把第二份訂閱當成重複扣款。
+function accountSchedules(rows: RecordedCharge[]) {
+  const combined = schedules(rows);
+  // 多個金額已各自成案，仍可能有多份同額訂閱。
+  if (combined.length > 1)
+    return combined.flatMap((plan) =>
+      splitConcurrentAccounts(
+        rows.filter((row) => row.amount === plan.amount),
+        [plan],
+      ),
+    );
+  return splitConcurrentAccounts(rows, combined);
+}
+
+function splitConcurrentAccounts(
+  rows: RecordedCharge[],
+  combined: ReturnType<typeof schedules>,
+) {
+  const accounts = new Map<string, RecordedCharge[]>();
+  const months = new Map<string, Set<string>>();
+  for (const row of rows) {
+    const list = accounts.get(row.accountId) ?? [];
+    list.push(row);
+    accounts.set(row.accountId, list);
+    const month = row.date.slice(0, 7);
+    const ids = months.get(month) ?? new Set<string>();
+    ids.add(row.accountId);
+    months.set(month, ids);
+  }
+  if (
+    accounts.size === 1 ||
+    (combined.length &&
+      [...months.values()].filter((ids) => ids.size > 1).length < 2)
+  )
+    return combined;
+  return [...accounts.values()].flatMap((bucket) => schedules(bucket));
+}
+
 export function detectRecurring(
   data: BankData,
   today: string,
   previous: RecurringExpense[] = [],
+  preferences: RecurringPreferences = {},
 ) {
   const previousByKey = new Map(previous.map((item) => [item.key, item]));
+  const previousKeys = new Map<string, { base: string; priority: number }>();
+  for (const item of previous) {
+    const base = item.key.slice(0, item.key.lastIndexOf("]") + 1);
+    if (!base) continue;
+    // 舊版分帳戶追蹤的項目合成一筆時，先保留手動關聯，再保留有設定的項目。
+    const pref = preferences[item.key];
+    const priority = pref?.manualId ? 2 : pref ? 1 : 0;
+    for (const charge of item.history) {
+      if (charge.transactionId)
+        previousKeys.set(charge.transactionId, { base, priority });
+    }
+  }
   const groups = new Map<
     string,
-    {
-      name: string;
-      transfer: boolean;
-      transaction: BankTransactionRow;
-      rows: Charge[];
-    }
+    { merchant: string; rows: RecordedCharge[] }
+  >();
+  const details = new Map<
+    Charge,
+    { transaction: BankTransactionRow; name: string; transfer: boolean }
   >();
   const observed = new Map(
     data.accounts.map((a) => [
@@ -186,7 +256,8 @@ export function detectRecurring(
       }),
     ]),
   );
-  for (const t of deduplicateBankTransactions(data.transactions)) {
+  const transactions = deduplicateBankTransactions(data.transactions);
+  for (const t of transactions) {
     const date = activityDateKey({
       source: "bank",
       date: t.authorizedAt || t.postedDate || "",
@@ -208,23 +279,87 @@ export function detectRecurring(
       continue;
     const id = identity(t);
     if (!id) continue;
-    const group = groups.get(id.key) ?? {
-      ...id,
-      transaction: t,
-      rows: [] as Charge[],
+    const group = groups.get(id.group) ?? {
+      merchant: id.merchant,
+      rows: [] as RecordedCharge[],
     };
-    group.rows.push({
+    const row = {
+      accountId: t.accountId,
       transactionId: t.id,
       date,
       amount: -t.amount,
       pending: t.status === "pending",
-    });
-    groups.set(id.key, group);
+    };
+    details.set(row, { transaction: t, name: id.name, transfer: id.transfer });
+    group.rows.push(row);
+    groups.set(id.group, group);
   }
   const result: RecurringExpense[] = [];
-  for (const [key, { rows, transaction: t, transfer, name }] of groups) {
-    rows.sort((a, b) => b.date.localeCompare(a.date));
-    const plans = schedules(rows);
+  const plansByKey = new Map<string, ReturnType<typeof schedules>>();
+  for (const { rows, merchant } of groups.values()) {
+    rows.sort(
+      (a, b) =>
+        b.date.localeCompare(a.date) || a.accountId.localeCompare(b.accountId),
+    );
+    const matches = accountSchedules(rows);
+    const candidates = matches.map((plan) => {
+      const { transaction: t } = details.get(plan.history.at(-1)!)!;
+      const fallback = JSON.stringify([t.accountId, t.currency, merchant]);
+      const overlap = plan.history
+        .map((row) => previousKeys.get(row.transactionId!))
+        .filter((entry) => entry != null)
+        .sort((a, b) => b.priority - a.priority);
+      const prior = overlap[0]?.base;
+      return {
+        plan,
+        fallback,
+        prior,
+        count: overlap.filter((entry) => entry.base === prior).length,
+      };
+    });
+    for (const candidate of candidates) {
+      const { fallback, prior } = candidate;
+      let { plan } = candidate;
+      let key = prior ?? fallback;
+      // 同額並存時，舊帳戶與換卡後的紀錄可能分成兩組。只有兩組都能
+      // 追溯到同一舊鍵且期別不重疊時，才接回同一個方案。
+      const peers = candidates.filter(
+        (other) =>
+          other.plan.amount === plan.amount &&
+          (other.prior ?? other.fallback) === key,
+      );
+      if (peers.length > 1) {
+        const history = peers
+          .flatMap((p) => p.plan.history)
+          .sort((a, b) => b.date.localeCompare(a.date));
+        const combined =
+          peers.every((p) => p.prior === key) && schedule(history);
+        if (combined && combined.history.length === history.length) {
+          if (candidate !== peers[0]) continue;
+          plan = {
+            ...combined,
+            additionalCharges: peers.flatMap((p) => p.plan.additionalCharges),
+            duplicate: peers.some((p) => p.plan.duplicate),
+          };
+        } else {
+          // 同期扣款分開計算。重疊交易最多者沿用舊鍵，同分時優先採上次扣款帳戶。
+          const lastAccount = previousByKey.get(key)?.accountId;
+          const score = (peer: typeof candidate) =>
+            peer.count * 2 +
+            Number(peer.plan.history[0].accountId === lastAccount);
+          const winner = peers.reduce((best, peer) =>
+            score(peer) > score(best) ? peer : best,
+          );
+          if (candidate !== winner)
+            key = fallback === key ? winner.fallback : fallback;
+        }
+      }
+      const plans = plansByKey.get(key) ?? [];
+      plans.push(plan);
+      plansByKey.set(key, plans);
+    }
+  }
+  for (const [key, plans] of plansByKey) {
     // 拆成並存方案時，原方案沿用基本鍵。若先前混入另一方案的扣款，
     // 以重疊的扣款紀錄辨認原方案，避免由輸入順序決定追蹤設定歸屬。
     const original = previousByKey.get(key);
@@ -248,15 +383,18 @@ export function detectRecurring(
         }
       }
     }
-    // 同時受分析日與帳戶實際資料範圍限制，避免同步延遲被當成漏扣。
-    const observedThrough = Math.min(
-      Date.parse(today),
-      Date.parse(observed.get(t.accountId) ?? ""),
-    );
     for (const match of plans) {
       const { interval, day, history } = match;
+      const { transaction: t, transfer, name } = details.get(history[0])!;
+      const observedThrough = Math.min(
+        Date.parse(today),
+        Date.parse(observed.get(t.accountId) ?? ""),
+      );
       const month = history[0].date.slice(0, 7);
       const next = due(shiftMonth(month, interval), day);
+      const amountKey = key + ":" + match.amount;
+      const seriesKey =
+        match === basePlan && !previousByKey.has(amountKey) ? key : amountKey;
       const missed = (periods: number) =>
         observedThrough >
         Date.parse(due(shiftMonth(month, interval * periods), day)) +
@@ -271,13 +409,11 @@ export function detectRecurring(
             )
           ? "生活帳單"
           : "訂閱服務";
-      const amountKey = key + ":" + match.amount;
       result.push({
         ...match,
         accountId: t.accountId,
         // 其他方案消失後，剩下的方案也要保留已使用的金額鍵。
-        key:
-          match === basePlan && !previousByKey.has(amountKey) ? key : amountKey,
+        key: seriesKey,
         name,
         currency: t.currency,
         next,
@@ -295,11 +431,7 @@ function similar(
   auto: RecurringExpense,
   pref: RecurringPreference | undefined,
 ) {
-  if (
-    manual.currency !== auto.currency ||
-    (manual.accountId && manual.accountId !== auto.accountId) ||
-    pref?.distinctId === manual.key
-  )
+  if (manual.currency !== auto.currency || pref?.distinctId === manual.key)
     return false;
   const normalize = (name: string) =>
     name.normalize("NFKC").toUpperCase().replace(/\s+/g, "");
@@ -343,7 +475,6 @@ export function recurringSummary(
       : manual.find(
           (p) =>
             p.source?.transactionId &&
-            p.accountId === item.accountId &&
             !linked.has(p.id) &&
             pref?.distinctId !== p.id &&
             includesRecurringTransaction(item, p.source.transactionId),

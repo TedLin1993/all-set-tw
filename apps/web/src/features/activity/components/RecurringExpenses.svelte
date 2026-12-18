@@ -111,8 +111,18 @@
   }
   const accounts = createQuery(() => ({
     ...bankAccountsQuery(() => api),
-    enabled: (creating && !picking) || !!selected?.manual,
+    enabled: (creating && !picking) || !!selected,
   }));
+  const accountNames = $derived(
+    new Map(
+      (accounts.data ?? []).map((account) => [
+        account.id,
+        [account.institutionName, account.accountName, account.accountLast4]
+          .filter(Boolean)
+          .join(" · "),
+      ]),
+    ),
+  );
   let deleting = $state(false);
 
   const kinds = [
@@ -392,7 +402,7 @@
 {:else if !summary.active.length && !summary.paused.length && !summary.excluded.length}
   <EmptyState
     title="尚未找到定期支出"
-    body="近 12 個月內，同一帳戶至少有三期規律扣款後，會在這裡顯示。"
+    body="近 12 個月內，至少有三期規律扣款後，會在這裡顯示。"
   />
 {:else}
   <section
@@ -865,13 +875,19 @@
                     </p>
                   {/if}
                   {#each charges as charge}
+                    {@const accountId = charge.accountId ?? selected.accountId}
                     <div
                       class="flex justify-between border-b border-ink/10 py-3"
                     >
-                      <span
-                        ><time datetime={charge.date}>{charge.date}</time
-                        >{charge.pending ? " · 待入帳" : ""}</span
-                      ><strong
+                      <span class="min-w-0 pr-2">
+                        <time datetime={charge.date}>{charge.date}</time
+                        >{charge.pending ? " · 待入帳" : ""}
+                        {#if accountId && accountNames.get(accountId)}
+                          <span class="block text-caption text-subtle"
+                            >{accountNames.get(accountId)}</span
+                          >
+                        {/if}
+                      </span><strong
                         >{formatMoney(
                           charge.amount,
                           charge.currency ?? selected.currency,

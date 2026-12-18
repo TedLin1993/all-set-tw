@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import type { BankTransactionResponse as BankTransactionRow } from "@taiwan-fin-hub/shared";
+import { type BankTransactionResponse as BankTransactionRow } from "@taiwan-fin-hub/shared";
 import {
   detectRecurring,
   recurringSummary,
@@ -257,4 +257,151 @@ it("手動年繳按月攤提，閏日短月調整不改變下一次閏年的日�
     count: 0,
     active: [{ next: "2028-02-29" }],
   });
+});
+
+it("跨帳戶輪流扣款延續原追蹤，換卡後保留排除設定", () => {
+  const transactions = charges(dates);
+  const today = "2026-06-01";
+  const data = { accounts: [], transactions };
+  const [original] = detectRecurring(data, today);
+  transactions.push(...charges(["2026-03-31"], { accountId: "other" }));
+  const items = detectRecurring(data, today, [original]);
+  expect(items).toHaveLength(1);
+  expect(items[0]).toMatchObject({
+    key: original.key,
+    accountId: "other",
+    next: "2026-04-30",
+  });
+  expect(items[0].history.map((r) => r.accountId)).toEqual([
+    "other",
+    "primary",
+    "primary",
+    "primary",
+  ]);
+  transactions.push(
+    ...charges(["2026-04-30", "2026-05-31"], { accountId: "other" }),
+  );
+  const [stable] = detectRecurring(data, today, items);
+  expect(stable.key).toBe(original.key);
+  expect(stable.accountId).toBe("other");
+  const parallel = charges(["2026-03-31", "2026-04-30", "2026-05-31"], {
+    accountId: "third",
+  }).map((t) => ({ ...t, id: "third" + t.id }));
+  const prefs = { [original.key]: { excluded: true } };
+  const split = detectRecurring(
+    { accounts: [], transactions: [...transactions, ...parallel] },
+    today,
+    [stable],
+    prefs,
+  );
+  expect(split.find((plan) => plan.accountId === "other")?.key).toBe(
+    original.key,
+  );
+  expect(
+    recurringSummary(split, prefs, {}, today).active.map(
+      (plan) => plan.accountId,
+    ),
+  ).toEqual(["third"]);
+  expect(
+    recurringSummary(
+      [stable],
+      { [original.key]: { excluded: true } },
+      {},
+      today,
+    ).monthly,
+  ).toBe(0);
+});
+it("三期使用不同帳戶可辨認；同商家同額持續並存則分開計算", () => {
+  const first = charges(dates);
+  const second = charges(dates, { accountId: "second" }).map((t) => ({
+    ...t,
+    id: "second" + t.id,
+  }));
+  const today = "2026-03-01";
+  const alternating = detectRecurring(
+    {
+      accounts: [],
+      transactions: [first[0], second[1], { ...first[2], accountId: "third" }],
+    },
+    today,
+  );
+  expect(alternating).toHaveLength(1);
+  const both = detectRecurring(
+    { accounts: [], transactions: [...first, ...second] },
+    today,
+    alternating,
+  );
+  expect(new Set(both.map((item) => item.key)).size).toBe(2);
+  expect(recurringSummary(both, {}, {}, today).monthly).toBe(360);
+
+  const third = charges(dates, { accountId: "third", amount: -250 }).map(
+    (t) => ({ ...t, id: "third" + t.id }),
+  );
+  const mixed = detectRecurring(
+    { accounts: [], transactions: [...first, ...second, ...third] },
+    today,
+  );
+  expect(new Set(mixed.map((item) => item.key)).size).toBe(3);
+  expect(recurringSummary(mixed, {}, {}, today).monthly).toBe(610);
+  // 另一個金額的方案並存時，換卡前後的同額扣款仍只算一份。
+  const switched = detectRecurring(
+    { accounts: [], transactions: [first[0], second[1], second[2], ...third] },
+    today,
+  );
+  expect(recurringSummary(switched, {}, {}, today).monthly).toBe(430);
+
+  // 舊鍵來自已停用帳戶，兩個並存方案都曾被歸入該鍵。
+  const oldKey = JSON.stringify(["old", "TWD", "測試月刊"]);
+  const prior = [{ ...alternating[0], key: oldKey }];
+  const prefs = { [oldKey]: { excluded: true } };
+  const data = { accounts: [], transactions: [...second, ...first] };
+  const split = detectRecurring(data, today, prior, prefs);
+  expect(recurringSummary(split, prefs, {}, today)).toMatchObject({
+    monthly: 180,
+    excluded: [{ key: oldKey, accountId: "primary" }],
+    active: [{ accountId: "second" }],
+  });
+  expect(detectRecurring(data, today, split, prefs)).toEqual(split);
+});
+
+it("舊快照兩個帳戶先後扣款時保留有設定的追蹤鍵", () => {
+  const today = "2026-06-01";
+  const first = charges(dates);
+  const second = charges(["2026-03-31", "2026-04-30", "2026-05-31"], {
+    accountId: "replacement",
+  });
+  const old = [first, second].flatMap((transactions) =>
+    detectRecurring({ accounts: [], transactions }, today),
+  );
+  const prefs = { [old[0].key]: { name: "自訂月刊" } };
+  const merged = detectRecurring(
+    { accounts: [], transactions: [...first, ...second] },
+    today,
+    old,
+    prefs,
+  );
+  expect(merged).toHaveLength(1);
+  expect(merged[0].key).toBe(old[0].key);
+  expect(merged[0].history).toHaveLength(6);
+});
+
+it("換卡調價後連續扣新價格仍沿用同一項，保留舊紀錄", () => {
+  const transactions = charges(dates, { amount: -100 });
+  const data = { accounts: [], transactions };
+  let items = detectRecurring(data, "2026-03-01");
+  const key = items[0].key;
+  for (const [date, next] of [
+    ["2026-03-31", "2026-04-30"],
+    ["2026-04-30", "2026-05-31"],
+    ["2026-05-31", "2026-06-30"],
+  ]) {
+    transactions.push(
+      ...charges([date], { amount: -500, accountId: "replacement" }),
+    );
+    items = detectRecurring(data, date, items);
+    expect(items).toMatchObject([
+      { key, amount: 500, variable: false, accountId: "replacement", next },
+    ]);
+    expect(items[0].history).toHaveLength(transactions.length);
+  }
 });

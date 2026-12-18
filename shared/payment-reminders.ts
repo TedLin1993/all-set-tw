@@ -83,7 +83,15 @@ export interface MissingDueDateCard {
   stale: boolean;
 }
 
+type UpcomingDebit = {
+  accountId: string | null;
+  amount: number;
+  currency: string;
+};
+
 export interface PaymentReminderSummary {
+  /** 總覽期間內含定期支出的存款帳戶預估差額，以扣款帳戶幣別表示。 */
+  recurringShortfalls?: Map<string, number>;
   /** 需要顯示的提醒，依緊急程度排序。 */
   reminders: PaymentReminder[];
   /** 扣款帳戶可用餘額足夠而隱藏的提醒。 */
@@ -248,7 +256,10 @@ function paymentAccountOf(account: BankAccountRow) {
  * （以匯率表換算並加上換匯緩衝）；金額或匯率未知時回傳 undefined。
  */
 function amountInPayerCurrency(
-  reminder: PaymentReminder,
+  reminder: Pick<
+    PaymentReminder,
+    "amount" | "estimatedBalance" | "statementAmount" | "currency"
+  >,
   payerCurrency: string,
   ratesToTwd: Readonly<Record<string, number>>,
 ) {
@@ -275,6 +286,7 @@ function applyPaymentAccounts(
   accounts: BankAccountRow[],
   now: Date,
   ratesToTwd: Readonly<Record<string, number>>,
+  upcomingDebits: UpcomingDebit[],
 ) {
   const byId = new Map(accounts.map((item) => [item.id, item]));
   const groups = new Map<string, PaymentReminder[]>();
@@ -283,6 +295,22 @@ function applyPaymentAccounts(
     if (!payerId) continue;
     groups.set(payerId, [...(groups.get(payerId) ?? []), reminder]);
   }
+  const debits = new Map<string, UpcomingDebit[]>();
+  for (const debit of upcomingDebits) {
+    const id = debit.accountId;
+    if (
+      !id ||
+      !["deposit", "checking", "savings"].includes(
+        byId.get(id)?.accountType ?? "",
+      )
+    )
+      continue;
+    if (!groups.has(id)) groups.set(id, []);
+    const list = debits.get(id) ?? [];
+    list.push(debit);
+    debits.set(id, list);
+  }
+  const recurringShortfalls = new Map<string, number>();
   const covered = new Set<PaymentReminder>();
   for (const [payerId, group] of groups) {
     const payer = byId.get(payerId);
@@ -300,7 +328,7 @@ function applyPaymentAccounts(
     }
     const available = payer.availableBalance ?? payer.balance;
     const estimated = group.some((item) => item.estimatedBalance);
-    const amounts = group.map((item) =>
+    const amounts = [...group, ...(debits.get(payerId) ?? [])].map((item) =>
       amountInPayerCurrency(item, payer.currency, ratesToTwd),
     );
     if (available == null || amounts.some((amount) => amount === undefined)) {
@@ -320,12 +348,15 @@ function applyPaymentAccounts(
       continue;
     }
     mark("insufficient");
+    const shortfall = roundCurrency(required - available);
+    if (debits.has(payerId)) recurringShortfalls.set(payerId, shortfall);
     for (const item of adjustable) {
       item.state = "insufficient_funds";
-      item.shortfall = roundCurrency(required - available);
+      item.shortfall = shortfall;
     }
   }
   return {
+    recurringShortfalls,
     reminders: reminders.filter((item) => !covered.has(item)),
     covered: reminders.filter((item) => covered.has(item)),
   };
@@ -335,6 +366,7 @@ function applyPaymentAccounts(
  * 依帳戶快照與帳單整理近期應繳款。缺少繳款狀態時不視為已繳，
  * 也不直接判定為待繳或逾期。設定扣款帳戶時再依可用餘額隱藏或升級提醒。
  * 指定 upcomingDays 時，只列今天至指定天數內的款項，未確認的卡費只提供帳單金額。
+ * upcomingDebits 由總覽傳入已篩選至相同期間的定期支出。
  * 找不到繳款期限的信用卡另外列在 `missingDueDate`，不產生提醒。
  * `ratesToTwd` 為各幣別對台幣匯率，用於外幣款項由台幣帳戶扣繳時的換算。
  */
@@ -344,6 +376,7 @@ export function collectPaymentReminders(
   now = new Date(),
   ratesToTwd: Readonly<Record<string, number>> = {},
   upcomingDays?: number,
+  upcomingDebits: UpcomingDebit[] = [],
 ): PaymentReminderSummary {
   const days = upcomingDays ?? PAYMENT_REMINDER_DAYS;
   const today = taipeiDateKey(now);
@@ -384,11 +417,20 @@ export function collectPaymentReminders(
       reminders.push(reminder);
     }
   }
-  const summary = applyPaymentAccounts(reminders, accounts, now, ratesToTwd);
+  const summary = applyPaymentAccounts(
+    reminders,
+    accounts,
+    now,
+    ratesToTwd,
+    upcomingDebits,
+  );
   const byPriority = (a: PaymentReminder, b: PaymentReminder) =>
     STATE_PRIORITY[a.state] - STATE_PRIORITY[b.state] ||
     (a.daysUntilDue ?? -Infinity) - (b.daysUntilDue ?? -Infinity);
   return {
+    ...(upcomingDebits.length && {
+      recurringShortfalls: summary.recurringShortfalls,
+    }),
     reminders: summary.reminders.sort(byPriority),
     covered: summary.covered.sort(byPriority),
     missingDueDate,

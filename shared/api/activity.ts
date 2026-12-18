@@ -31,6 +31,7 @@ export interface RecurringPreferenceUpdate {
 }
 
 type RecurringCharge = {
+  accountId?: string;
   currency?: string;
   transactionId?: string;
   date: string;

@@ -418,6 +418,12 @@ export async function saveRecurringPreference(
   { key, changes, onlyIfMissing }: RecurringPreferenceUpdate,
 ) {
   const client = createDrizzle(db);
+  // 新增時在同一條 SQL 取最新扣款帳戶。既有偏好的帳戶只由快照發布時移轉。
+  const currentAccount = sql<string>`COALESCE((
+    SELECT item.value ->> '$.accountId'
+    FROM recurring_expense_snapshot, json_each(items) item
+    WHERE item.value ->> '$.key' = ${key}
+  ), ${accountId})`;
   if (onlyIfMissing) {
     const account = await client
       .select({ id: bankAccounts.id })
@@ -428,7 +434,7 @@ export async function saveRecurringPreference(
   }
   const insert = client
     .insert(recurringExpensePreferences)
-    .values({ key, accountId, ...changes });
+    .values({ key, accountId: currentAccount, ...changes });
   // 匯入舊版設定時只補空缺。正常修改只更新本次指定欄位，保留另一台裝置的其他設定。
   if (onlyIfMissing) await insert.onConflictDoNothing();
   else
@@ -474,18 +480,30 @@ export async function finishRecurringSnapshot(
       "UPDATE recurring_expense_snapshot SET items = ?, analyzed_at = ?, token = ? WHERE token = ?",
     )
     .bind(JSON.stringify(items), analyzedAt, nextToken, token);
-  if (!persistLinks) return (await update.run()).meta.changes > 0;
+  // 鍵沿用原方案，外鍵跟隨最新扣款，避免解除舊帳戶連結時刪除偏好。
+  const syncAccount = db
+    .prepare(
+      `UPDATE recurring_expense_preferences SET account_id = item.value ->> '$.accountId'
+      FROM recurring_expense_snapshot snapshot, json_each(snapshot.items) item
+      WHERE snapshot.token = ? AND series_key = item.value ->> '$.key'
+        AND account_id <> (item.value ->> '$.accountId')`,
+    )
+    .bind(nextToken);
+  if (!persistLinks)
+    return (await db.batch([update, syncAccount]))[0].meta.changes > 0;
   const [result] = await db.batch([
     update,
+    syncAccount,
     db
       .prepare(
         `INSERT OR IGNORE INTO recurring_expense_preferences (series_key, account_id, manual_id)
-      SELECT item.value ->> '$.key', plan.account_id, plan.id
+      SELECT item.value ->> '$.key', item.value ->> '$.accountId', plan.id
       FROM recurring_expense_snapshot snapshot, json_each(snapshot.items) item,
         json_each(json_array(item.value -> '$.history', item.value -> '$.additionalCharges')) charges,
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
-      WHERE snapshot.token = ? AND plan.account_id = item.value ->> '$.accountId'
+      WHERE snapshot.token = ?
+        AND plan.account_id = charge.value ->> '$.accountId'
       ORDER BY plan.rowid
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
       WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id

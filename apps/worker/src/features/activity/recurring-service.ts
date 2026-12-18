@@ -25,8 +25,13 @@ async function recurringSnapshot(
   const persistLinks = refresh;
   if (!refresh) {
     const saved = await readRecurringSnapshot(db);
-    // 舊快照沒有交易識別碼，首次讀取時補建一次。
-    if (saved?.items?.some((item) => !item.history[0]?.transactionId))
+    // 舊快照沒有逐筆交易或帳戶識別碼，首次讀取時補建一次。
+    if (
+      saved?.items?.some(
+        (item) =>
+          !item.history[0]?.transactionId || !item.history[0]?.accountId,
+      )
+    )
       refresh = true;
     else if (saved?.items && saved.analyzedAt)
       return { items: saved.items, analyzedAt: saved.analyzedAt };
@@ -40,7 +45,13 @@ async function recurringSnapshot(
     from: shiftMonth(month, -11) + "-01",
     to: shiftMonth(month, 1) + "-01",
   });
-  const items = detectRecurring(data, today, snapshot.items ?? []);
+  const previous = snapshot.items ?? [];
+  const items = detectRecurring(
+    data,
+    today,
+    previous,
+    previous.length > 1 ? await listRecurringPreferences(db) : {},
+  );
   const analyzedAt = new Date().toISOString();
   if (
     await finishRecurringSnapshot(
