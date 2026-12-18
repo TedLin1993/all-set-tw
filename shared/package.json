@@ -7,7 +7,7 @@
     ".": "./index.ts"
   },
   "scripts": {
-    "build": "node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json",
-    "typecheck": "node ../node_modules/@typescript/native/bin/tsc -p tsconfig.json"
+    "build": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json"
   }
 }

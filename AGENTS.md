@@ -2,7 +2,7 @@
 
 ## 專案概況
 
-- 本專案是使用 TypeScript ESM 與 npm workspaces 管理的 monorepo。前後端與共用套件皆使用 TS7 型別檢查；前端透過 `svelte-check --tsgo` 執行，並保留其所需的 TS6 相依。
+- 本專案是使用 TypeScript ESM 與 npm workspaces 管理的 monorepo。前後端與共用套件皆使用 TypeScript 7.1 型別檢查，前端使用 `svelte-check --tsgo`，後端與共用套件使用 `tsc`。
 - 前端位於 `apps/web`，使用 Svelte 5、Vite、Tailwind CSS 4 與 TanStack Svelte Query。
 - 後端位於 `apps/worker`，執行於 Cloudflare Workers，使用 Hono 提供 API、Zod 4 驗證外部輸入。
 - npm workspaces 僅包含 Web、Worker 與根目錄的 `shared/`；資料庫與連接器由 Worker 管理。
