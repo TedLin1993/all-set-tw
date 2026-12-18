@@ -512,7 +512,7 @@
       ? connectorList.find((source) => source.id === headerConnector)?.title
       : undefined}
   <header
-    class="sticky top-0 z-20 border-b border-ink/10 bg-paper/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm xl:static xl:bg-transparent xl:pt-0 xl:backdrop-blur-0"
+    class="sticky top-0 z-20 border-b border-ink/10 bg-paper pt-[env(safe-area-inset-top)] max-md:bg-paper/95 max-md:backdrop-blur-sm xl:static xl:bg-transparent xl:pt-0"
   >
     <div
       class="mx-auto flex max-w-[1440px] flex-col gap-3 px-4 py-4 sm:px-6 xl:px-8 xl:py-6"
@@ -741,8 +741,9 @@
         ? `translateX(${pageSwipe.offset}px)`
         : undefined}
     >
+      <!-- 讓 WebKit 在頂端辨識到不透明的吸頂列，捲動時由頁首蓋過導覽列。 -->
       <div
-        class="no-scrollbar hidden border-b border-ink/10 bg-paper px-4 py-2 md:flex md:items-center md:gap-1 md:overflow-x-auto xl:hidden"
+        class="no-scrollbar hidden border-b border-ink/10 bg-paper px-4 py-2 [html.is-standalone_&]:sticky [html.is-standalone_&]:top-0 md:flex md:items-center md:gap-1 md:overflow-x-auto xl:hidden"
       >
         {#each navItems as item (item.view)}
           {@const NavIcon = item.icon}
