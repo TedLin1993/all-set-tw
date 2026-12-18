@@ -84,6 +84,8 @@ const ENDPOINT_NOTES: Record<string, string> = {
     "手動指定單筆交易分類。路徑為 /classification/overrides/bank_transaction/<交易 ID>，body：categoryId。",
   "DELETE /classification/overrides/:targetType/*":
     "移除單筆交易的手動分類，路徑同上。",
+  "POST /activity/recurring-expenses/period":
+    "手動配對同幣別的未關聯支出。body 包含 key、due（預計扣款日 YYYY-MM-DD）、transactionId。自動項目使用 next，手動項目依交易日選擇最接近的期別。解除最近一次配對時沿用 lastDecision 並加上 undo: true。",
   "POST /activity/recurring-expenses/manual":
     "新增定期支出預估，預設台幣。可指定 transactionId 沿用來源交易幣別與帳戶，accountId 須相符。body 包含 name、kind（固定轉帳、生活帳單或訂閱服務）、amount、interval（1、2、3、6、12 個月）、next（YYYY-MM-DD）、accountId（可為 null）。",
   "PUT /activity/recurring-expenses/manual/:id":

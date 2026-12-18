@@ -372,6 +372,15 @@
         "next_date": "推算未來各期的基準扣款日。"
       }
     },
+    "recurring_expense_periods": {
+      "description": "定期支出逐期手動配對紀錄。",
+      "notes": "每期只能配對一筆交易，交易不可重複配對。",
+      "columns": {
+        "series_key": "辨識鍵或手動定期支出識別碼。",
+        "due_date": "本期原預計扣款日。",
+        "transaction_id": "實際扣款交易。"
+      }
+    },
     "recurring_expense_preferences": {
       "description": "定期支出的自訂名稱及追蹤決定。",
       "notes": "按帳戶、幣別、正規化摘要及必要的方案金額識別。刪除帳戶時連帶刪除設定。",

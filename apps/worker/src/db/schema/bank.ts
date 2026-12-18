@@ -346,3 +346,16 @@ export const recurringExpenseSnapshot = sqliteTable(
     check("recurring_expense_snapshot_check_1", sql`${table.id} = 1`),
   ],
 );
+
+export const recurringExpensePeriods = sqliteTable(
+  "recurring_expense_periods",
+  {
+    key: text("series_key").notNull(),
+    due: text("due_date").notNull(),
+    transactionId: text("transaction_id")
+      .notNull()
+      .unique()
+      .references(() => bankTransactions.id, { onDelete: "cascade" }),
+  },
+  (table) => [primaryKey({ columns: [table.key, table.due] })],
+);

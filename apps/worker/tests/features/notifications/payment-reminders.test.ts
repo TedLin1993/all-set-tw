@@ -62,6 +62,40 @@ function bill(
 }
 
 describe("collectPaymentReminders", () => {
+  it("總覽合計同期卡費和定期支出，僅對餘額不足且資料有效的存款帳戶估算差額", () => {
+    const accounts = [
+      card({ id: "card", paymentAccountId: "payer" }),
+      card({
+        id: "payer",
+        accountType: "savings",
+        balance: 3000,
+        availableBalance: 2000,
+      }),
+      card({ id: "direct", accountType: "checking", balance: 100 }),
+      card({ id: "enough", accountType: "savings", balance: 500 }),
+      card({ id: "stale", accountType: "savings", balance: 0, asOfAt: null }),
+    ];
+    const result = collectPaymentReminders(
+      accounts,
+      [bill({ accountId: "card", statementAmount: 1500 })],
+      now,
+      {},
+      10,
+      ["payer", "payer", "direct", "enough", "stale", "card", null].map(
+        (accountId) => ({ accountId, amount: 400, currency: "TWD" }),
+      ),
+    );
+    expect(result.recurringShortfalls).toEqual(
+      new Map([
+        ["payer", 300],
+        ["direct", 300],
+      ]),
+    );
+    expect(result.reminders).toMatchObject([
+      { accountId: "card", shortfall: 300 },
+    ]);
+  });
+
   it("即將付款按未知已繳金額的帳單全額比對，同帳戶差額均為預估", () => {
     const { reminders } = collectPaymentReminders(
       [

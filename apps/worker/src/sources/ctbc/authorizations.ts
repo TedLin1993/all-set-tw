@@ -404,6 +404,12 @@ export async function prepareCtbcAuthorizationWrite(
         FROM json_each(?) link WHERE transaction_id = link.value ->> '$.posted'`,
         )
         .bind(linksJson),
+      db
+        .prepare(
+          `UPDATE OR IGNORE recurring_expense_periods SET transaction_id = link.value ->> '$.id'
+        FROM json_each(?) link WHERE transaction_id = link.value ->> '$.posted'`,
+        )
+        .bind(linksJson),
       ...cardTransactionPreferenceStatements(
         db,
         links.map((link) => ({ id: link.posted, posted: link.id })),

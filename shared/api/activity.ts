@@ -31,13 +31,23 @@ export interface RecurringPreferenceUpdate {
 }
 
 type RecurringCharge = {
+  accountId?: string;
   currency?: string;
   transactionId?: string;
   date: string;
   amount: number;
   pending: boolean;
 };
+export type RecurringPeriodInput = {
+  key: string;
+  due: string;
+  transactionId: string;
+  undo?: boolean;
+};
 export type RecurringExpense = {
+  day?: number;
+  lastDecision?: RecurringPeriodInput;
+  matchOnly?: boolean;
   accountId: string | null;
   manual?: boolean;
   anchor?: string;

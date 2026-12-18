@@ -1,5 +1,6 @@
 import {
   createManualRecurring,
+  decideRecurringPeriod,
   getRecurringExpenses,
 } from "./recurring-service";
 import type { Hono } from "hono";
@@ -126,6 +127,27 @@ registerActivityRoutes(activityRoutes);
 activityRoutes.onError((error) => mappingError(error));
 
 function registerActivityRoutes(api: Hono<AppBindings>) {
+  api.post(
+    "/activity/recurring-expenses/period",
+    zValidator(
+      "json",
+      z.strictObject({
+        key: z.string().min(1).max(2048),
+        due: z.iso.date(),
+        transactionId: z.string().min(1),
+        undo: z.boolean().optional(),
+      }),
+      manualValidation,
+    ),
+    async (c) =>
+      (await decideRecurringPeriod(c.env.DB, c.req.valid("json")))
+        ? c.json({ ok: true })
+        : jsonError(
+            "INVALID_REQUEST",
+            "Invalid recurring period or transaction.",
+            400,
+          ),
+  );
   api.post("/activity/recurring-expenses/manual", createBody, async (c) => {
     const id = await createManualRecurring(c.env.DB, c.req.valid("json"));
     return id

@@ -1,8 +1,11 @@
 import {
   canUseRecurringSource,
+  activityDateKey,
+  recurringMatchDates,
   includesRecurringTransaction,
   type ManualRecurringInput,
   type RecurringExpensesResponse,
+  type RecurringPeriodInput,
 } from "@taiwan-fin-hub/shared";
 import { getBankTransactionsByIds, getBankRange } from "../bank/service";
 import { taipeiDay } from "../bank/stale-authorization";
@@ -10,6 +13,8 @@ import { getExchangeRates } from "../exchange-rates/service";
 import { detectRecurring, recurringSummary, shiftMonth } from "./recurring";
 import {
   beginRecurringSnapshot,
+  listRecurringPeriods,
+  writeRecurringPeriod,
   saveManualRecurring,
   finishRecurringSnapshot,
   listRecurringPreferences,
@@ -25,8 +30,13 @@ async function recurringSnapshot(
   const persistLinks = refresh;
   if (!refresh) {
     const saved = await readRecurringSnapshot(db);
-    // 舊快照沒有交易識別碼，首次讀取時補建一次。
-    if (saved?.items?.some((item) => !item.history[0]?.transactionId))
+    // 舊快照沒有逐筆交易或帳戶識別碼，首次讀取時補建一次。
+    if (
+      saved?.items?.some(
+        (item) =>
+          !item.history[0]?.transactionId || !item.history[0]?.accountId,
+      )
+    )
       refresh = true;
     else if (saved?.items && saved.analyzedAt)
       return { items: saved.items, analyzedAt: saved.analyzedAt };
@@ -40,7 +50,14 @@ async function recurringSnapshot(
     from: shiftMonth(month, -11) + "-01",
     to: shiftMonth(month, 1) + "-01",
   });
-  const items = detectRecurring(data, today, snapshot.items ?? []);
+  const previous = snapshot.items ?? [];
+  const items = detectRecurring(
+    data,
+    today,
+    previous,
+    previous.length > 1 ? await listRecurringPreferences(db) : {},
+    await listRecurringPeriods(db),
+  );
   const analyzedAt = new Date().toISOString();
   if (
     await finishRecurringSnapshot(
@@ -82,17 +99,18 @@ export async function getRecurringExpenses(
 ): Promise<RecurringExpensesResponse> {
   const today = taipeiDay(new Date().toISOString())!;
   const { items, analyzedAt } = await recurringSnapshot(db, today, refresh);
-  const [preferences, rates, manual] = await Promise.all([
+  const [preferences, rates, manual, periods] = await Promise.all([
     listRecurringPreferences(db),
     getExchangeRates(db),
     listManualRecurring(db),
+    listRecurringPeriods(db),
   ]);
   const values = Object.fromEntries(rates.map((r) => [r.currency, r.rateTwd]));
   return {
     today,
     analyzedAt,
     preferences,
-    ...recurringSummary(items, preferences, values, today, manual),
+    ...recurringSummary(items, preferences, values, today, manual, periods),
   };
 }
 
@@ -125,4 +143,47 @@ export async function createManualRecurring(
     status: tx.status,
     token: snapshot.token,
   });
+}
+
+export async function decideRecurringPeriod(
+  db: D1Database,
+  input: RecurringPeriodInput,
+) {
+  const before = await readRecurringSnapshot(db);
+  if (!before?.analyzedAt) return false;
+  const summary = await getRecurringExpenses(db);
+  const item = [...summary.active, ...summary.paused].find(
+    (i) => i.key === input.key || (input.undo && i.mergedKey === input.key),
+  );
+  if (!item || item.sourceConflict) return false;
+  if (input.undo) {
+    if (
+      item.lastDecision?.key !== input.key ||
+      item.lastDecision.due !== input.due ||
+      item.lastDecision.transactionId !== input.transactionId
+    )
+      return false;
+  } else {
+    if (item.matchOnly) return false;
+    const [tx] = await getBankTransactionsByIds(db, [input.transactionId]);
+    if (
+      !tx ||
+      !canUseRecurringSource(tx) ||
+      tx.currency !== item.currency ||
+      !(tx.authorizedAt || tx.postedDate) ||
+      recurringMatchDates(
+        item,
+        activityDateKey({
+          source: "bank",
+          date: tx.authorizedAt || tx.postedDate || "",
+          dateHasTime: true,
+        }),
+      ).due !== input.due ||
+      [...summary.active, ...summary.paused, ...summary.excluded].some((i) =>
+        includesRecurringTransaction(i, tx.id),
+      )
+    )
+      return false;
+  }
+  return writeRecurringPeriod(db, input, before.token);
 }

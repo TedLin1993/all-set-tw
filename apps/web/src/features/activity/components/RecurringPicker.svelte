@@ -18,10 +18,12 @@
     summary,
     searchText = $bindable(),
     onChoose,
+    matchCurrency,
   }: {
     api: ApiClient;
     summary: RecurringExpensesResponse;
     searchText: string;
+    matchCurrency?: string;
     onChoose: (value?: RecurringSource) => void;
   } = $props();
 
@@ -56,7 +58,11 @@
       return page.items.flatMap((item) => {
         const transaction =
           item.transactionId && transactions.get(item.transactionId);
-        if (!transaction) return [];
+        if (
+          !transaction ||
+          (matchCurrency && transaction.currency !== matchCurrency)
+        )
+          return [];
         const linked = plans.some((plan) =>
           includesRecurringTransaction(plan, transaction.id),
         );
@@ -186,11 +192,13 @@
     {/if}
   </div>
 {/key}
-<div
-  class="shrink-0 border-t border-ink/10 px-5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-center text-subtle"
->
-  找不到交易？<button
-    class="min-h-11 px-2 font-semibold text-steel"
-    onclick={() => onChoose()}>自行輸入</button
+{#if !matchCurrency}
+  <div
+    class="shrink-0 border-t border-ink/10 px-5 pt-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] text-center text-subtle"
   >
-</div>
+    找不到交易？<button
+      class="min-h-11 px-2 font-semibold text-steel"
+      onclick={() => onChoose()}>自行輸入</button
+    >
+  </div>
+{/if}

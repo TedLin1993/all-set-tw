@@ -3,6 +3,7 @@ import {
   isNotSupersededInvestmentTransaction,
   bankAccounts,
   manualRecurringExpenses,
+  recurringExpensePeriods,
   recurringExpensePreferences,
   recurringExpenseSnapshot,
   bankTransactions,
@@ -34,6 +35,7 @@ import {
   type RecurringPreferenceUpdate,
   type ManualRecurringInput,
   type RecurringExpense,
+  type RecurringPeriodInput,
 } from "@taiwan-fin-hub/shared";
 import {
   bankTransactionDay,
@@ -344,6 +346,7 @@ export async function saveManualRecurring(
               coalesce((SELECT max(${bankTransactionDaySql}) FROM bank_transactions txn
                 WHERE txn.account_id = account.id AND txn.status = 'posted'), '')
             ))
+          AND NOT EXISTS (SELECT 1 FROM recurring_expense_periods WHERE transaction_id=txn.id)
           AND EXISTS (SELECT 1 FROM recurring_expense_snapshot WHERE token = ? AND analyzed_at IS NOT NULL)`,
         )
         .bind(
@@ -485,13 +488,80 @@ export async function finishRecurringSnapshot(
         json_each(json_array(item.value -> '$.history', item.value -> '$.additionalCharges')) charges,
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
-      WHERE snapshot.token = ? AND plan.account_id = item.value ->> '$.accountId'
+      WHERE snapshot.token = ? AND plan.account_id = charge.value ->> '$.accountId'
       ORDER BY plan.rowid
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
       WHERE manual_id IS NULL AND distinct_id IS NOT excluded.manual_id
         AND NOT EXISTS (SELECT 1 FROM recurring_expense_preferences existing WHERE existing.manual_id = excluded.manual_id)`,
       )
       .bind(nextToken),
+  ]);
+  return result.meta.changes > 0;
+}
+
+export async function listRecurringPeriods(db: D1Database) {
+  const p = recurringExpensePeriods,
+    t = bankTransactions;
+  const rows = await createDrizzle(db)
+    .select({
+      period: p,
+      tx: {
+        id: t.id,
+        accountId: t.accountId,
+        amount: t.amount,
+        currency: t.currency,
+        authorizedAt: t.authorizedAt,
+        postedDate: t.postedDate,
+        status: t.status,
+      },
+    })
+    .from(p)
+    .innerJoin(t, eq(t.id, p.transactionId))
+    .orderBy(p.due);
+  return rows.map(({ period, tx }) => ({
+    ...period,
+    charge: {
+      transactionId: tx.id,
+      accountId: tx.accountId,
+      date: activityDateKey({
+        source: "bank",
+        date: tx.authorizedAt || tx.postedDate || "",
+        dateHasTime: true,
+      }),
+      amount: -tx.amount,
+      currency: tx.currency,
+      pending: tx.status === "pending",
+    },
+  }));
+}
+
+export async function writeRecurringPeriod(
+  db: D1Database,
+  input: RecurringPeriodInput,
+  token: string,
+) {
+  const { key, due, transactionId, undo } = input;
+  const change = undo
+    ? db
+        .prepare(
+          `DELETE FROM recurring_expense_periods WHERE series_key=? AND due_date=? AND transaction_id = ? AND EXISTS(SELECT 1 FROM recurring_expense_snapshot WHERE token=?)`,
+        )
+        .bind(key, due, transactionId, token)
+    : db
+        .prepare(
+          `INSERT OR IGNORE INTO recurring_expense_periods(series_key,due_date,transaction_id)
+ SELECT ?,?,? FROM recurring_expense_snapshot WHERE token=? AND analyzed_at IS NOT NULL
+ AND NOT EXISTS(SELECT 1 FROM manual_recurring_expenses WHERE transaction_id=?)
+ AND EXISTS(SELECT 1 FROM bank_transactions WHERE id=? AND amount<0 AND transfer_peer_id IS NULL AND matched_transaction_id IS NULL)`,
+        )
+        .bind(key, due, transactionId, token, transactionId, transactionId);
+  const [result] = await db.batch([
+    change,
+    db
+      .prepare(
+        "UPDATE recurring_expense_snapshot SET token=?, analyzed_at=CASE WHEN ? THEN NULL ELSE analyzed_at END WHERE token=? AND changes()>0",
+      )
+      .bind(crypto.randomUUID(), undo ? 1 : 0, token),
   ]);
   return result.meta.changes > 0;
 }

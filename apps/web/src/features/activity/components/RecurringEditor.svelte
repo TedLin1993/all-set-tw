@@ -44,7 +44,11 @@
   const formId = $props.id();
   const initial = untrack(() => item);
   const draft = untrack(() => source);
-  const chargeDate = draft?.date ?? initial?.history[0]?.date;
+  const chargeDate =
+    draft?.date ??
+    initial?.history.find(
+      (row) => row.transactionId === initial.sourceTransactionId,
+    )?.date;
   const currency = draft?.transaction.currency ?? initial?.currency ?? "TWD";
   const manual = !initial || initial.manual;
   let name = $state(initial?.name ?? draft?.name.slice(0, 80) ?? "");
@@ -54,7 +58,8 @@
   let interval = $state(initial?.interval ?? 1);
   let kind = $state<ManualRecurringInput["kind"]>(initial?.kind ?? "訂閱服務");
   let next = $derived(
-    chargeDate && (draft || initial?.anchor === chargeDate)
+    chargeDate &&
+      (draft || (initial?.anchor === chargeDate && !initial.lastDecision))
       ? nextRecurringDue(chargeDate, interval, today, true)
       : (initial?.next ?? today),
   );

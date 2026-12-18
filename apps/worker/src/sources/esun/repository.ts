@@ -1,5 +1,6 @@
 import {
   MOVE_RECURRING_SOURCE,
+  MOVE_RECURRING_PERIOD,
   mergeLegacyTransactionStatements,
 } from "../../features/sync/transaction-merge";
 
@@ -165,6 +166,7 @@ export function reconcileEsunCreditAccountStatements(db: D1Database) {
     FROM merges m
     JOIN ai_classifications c ON c.transaction_id = m.old_id`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE} ${MOVE_RECURRING_SOURCE}`,
+    `${ESUN_DUPLICATE_TRANSACTIONS_CTE} ${MOVE_RECURRING_PERIOD}`,
     `${ESUN_DUPLICATE_TRANSACTIONS_CTE}
     UPDATE invoice_transaction_preferences
     SET transaction_id = (
