@@ -14,7 +14,7 @@
     "db:migrate:remote": "XDG_CONFIG_HOME=../../.wrangler-config node ../../scripts/deploy-with-vapid.mjs --migrate-only"
   },
   "dependencies": {
-    "@cloudflare/puppeteer": "^2.0.1",
+    "@cloudflare/puppeteer": "^3.0.0",
     "@hono/zod-validator": "^0.9.1",
     "@modelcontextprotocol/server": "^2.6.0",
     "@taiwan-fin-hub/shared": "0.1.0",
