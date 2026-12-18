@@ -11,7 +11,7 @@
 - Tables：43
 - Explicit indexes：57
 - Other objects：36
-- Migrations：90
+- Migrations：89
 
 ## Tables
 
@@ -2328,7 +2328,6 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0089_recurring_source_reconciliation.sql`](../apps/worker/migrations/0089_recurring_source_reconciliation.sql)
 - [`0090_bank_transaction_results.sql`](../apps/worker/migrations/0090_bank_transaction_results.sql)
 - [`0091_recurring_periods.sql`](../apps/worker/migrations/0091_recurring_periods.sql)
-- [`0092_recurring_decisions.sql`](../apps/worker/migrations/0092_recurring_decisions.sql)
 
 ## 程式碼導覽
 
