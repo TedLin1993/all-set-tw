@@ -37,7 +37,7 @@ import {
   type PushNotificationPayload,
   type SyncNotificationEvent,
 } from "./payload";
-import webpush, { WebPushError } from "web-push";
+import { sendNotification, setVapidDetails, WebPushError } from "web-push";
 
 export class PushNotificationConfigurationError extends Error {}
 
@@ -298,7 +298,7 @@ export async function safelyLoadMaturityReminders(
 
 async function deliverPushPayload(env: Env, payload: PushNotificationPayload) {
   const { publicKey, privateKey, subject } = requirePushConfiguration(env);
-  webpush.setVapidDetails(subject, publicKey, privateKey);
+  setVapidDetails(subject, publicKey, privateKey);
   const subscriptions = await listPushSubscriptions(env.DB);
   const encryptionKey = configEncryptionKey(env);
   let delivered = 0;
@@ -313,7 +313,7 @@ async function deliverPushPayload(env: Env, payload: PushNotificationPayload) {
           row.encrypted_subscription,
           encryptionKey,
         );
-        await webpush.sendNotification(subscription, JSON.stringify(payload), {
+        await sendNotification(subscription, JSON.stringify(payload), {
           TTL: 60 * 60,
           urgency: payload.tag.includes("needs-action") ? "high" : "normal",
           // Keep the semantic tag in the encrypted payload; Apple rejects it as a raw Web Push Topic.

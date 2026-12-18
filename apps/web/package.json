@@ -7,7 +7,7 @@
     "build": "npm run typecheck && vite build",
     "format": "prettier --write . --ignore-path ../../.prettierignore",
     "format:check": "prettier --check . --ignore-path ../../.prettierignore",
-    "typecheck": "svelte-check --tsconfig ./tsconfig.json --tsgo",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.svelte.json --tsgo",
     "dev": "vite",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
@@ -20,16 +20,17 @@
     "bits-ui": "^2.18.1",
     "clsx": "^2.1.1",
     "layerchart": "^2.0.1",
-    "svelte": "^5.57.1",
-    "tailwind-merge": "^3.6.0"
+    "svelte": "^5.61.1",
+    "tailwind-merge": "^3.7.3"
   },
   "devDependencies": {
     "@playwright/test": "^1.61.1",
-    "@sveltejs/vite-plugin-svelte": "^7.2.0",
-    "@tailwindcss/vite": "^4.3.2",
-    "svelte-check": "^4.7.6",
-    "tailwindcss": "^4.3.2",
-    "vite": "^8.4.2",
-    "vitest": "^4.1.12"
+    "@sveltejs/ts-content-mapper": "^0.2.1",
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "svelte-check": "^4.8.1",
+    "tailwindcss": "^4.3.5",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
   }
 }

@@ -4,7 +4,6 @@
     nextRecurringDue,
     RECURRING_KINDS,
     RECURRING_INTERVALS,
-    type BankAccountResponse,
     type RecurringExpense,
     type ManualRecurringInput,
     type RecurringPreference,
@@ -14,7 +13,6 @@
   let {
     item,
     source,
-    accounts,
     today,
     busy,
     submitManual,
@@ -27,7 +25,6 @@
   }: {
     item?: RecurringExpense;
     source?: RecurringSource;
-    accounts: BankAccountResponse[];
     today: string;
     busy: boolean;
     submitManual: (value: ManualRecurringInput) => void;
@@ -58,9 +55,6 @@
       ? nextRecurringDue(chargeDate, interval, today, true)
       : (initial?.next ?? today),
   );
-  let accountId = $state(
-    initial?.accountId ?? draft?.transaction.accountId ?? "",
-  );
   const labels: Record<number, string> = {
     1: "每月",
     2: "每兩個月",
@@ -75,8 +69,7 @@
       (initial.manual &&
         (amount !== initial.amount ||
           interval !== initial.interval ||
-          next !== initial.next ||
-          accountId !== (initial.accountId ?? ""))),
+          next !== initial.next)),
   );
   function save(event: SubmitEvent) {
     event.preventDefault();
@@ -102,7 +95,7 @@
           : next === initial?.next && interval === initial.interval
             ? (initial.anchor ?? next)
             : next,
-      accountId: accountId || null,
+      accountId: initial?.accountId ?? draft?.transaction.accountId ?? null,
     });
   }
 </script>
@@ -168,25 +161,6 @@
             class="mt-1 min-w-0 text-base"
             bind:value={next}
           /></label
-        >
-        <label class="col-span-2"
-          >扣款帳戶{chargeDate ? "" : "（選填）"}<select
-            disabled={!!chargeDate}
-            bind:value={accountId}
-            ><option value="">未指定</option>
-            {#if accountId && !accounts.some((a) => a.id === accountId)}<option
-                value={accountId}>原扣款帳戶</option
-              >{/if}
-            {#each accounts as account}<option value={account.id}
-                >{[
-                  account.institutionName,
-                  account.accountName,
-                  account.accountLast4,
-                ]
-                  .filter(Boolean)
-                  .join(" · ") || account.sourceId}</option
-              >{/each}</select
-          ></label
         >
       {/if}
     </fieldset>

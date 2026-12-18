@@ -1169,7 +1169,9 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
   await expect(summary).toBeVisible();
   await expect(page.getByText("尚無淨資產歷史資料。")).toBeVisible();
   await expect(page.getByText("讀取最近同步結果中")).toBeHidden();
-  await summary.scrollIntoViewIfNeeded();
+  await summary.evaluate((button) =>
+    button.scrollIntoView({ block: "center" }),
+  );
   const scroll = await page.evaluate(() => window.scrollY);
   expect(scroll).toBeGreaterThan(0);
   await summary.click();
@@ -1247,6 +1249,7 @@ test("從活動明細建立定期支出，月底依週期調整且可回看原�
   await page.getByRole("button", { name: "查看 虛構月刊 活動詳情" }).click();
   await page.getByRole("button", { name: "設為定期支出" }).click();
   const dialog = page.getByRole("dialog", { name: "新增定期支出" });
+  await expect(dialog.getByLabel(/扣款帳戶/)).toHaveCount(0);
   await expect(dialog.getByLabel("下次扣款日")).toHaveValue("2026-02-28");
   const name = dialog.getByLabel("定期支出名稱");
   await expect(name).toHaveValue("虛構月刊");
@@ -1266,6 +1269,7 @@ test("從活動明細建立定期支出，月底依週期調整且可回看原�
     next: today,
   });
   await expect(page.getByText("扣款紀錄 · 1 期")).toBeVisible();
+  await expect(page.getByLabel(/扣款帳戶/)).toHaveCount(0);
 });
 
 test("定期支出新增可跨月選擇交易、返回重選或自行輸入", async ({ page }) => {
@@ -1354,6 +1358,7 @@ test("定期支出新增可跨月選擇交易、返回重選或自行輸入", as
   await expect(search).toHaveValue("月刊");
   await dialog.getByRole("button", { name: "自行輸入" }).click();
   await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("");
+  await expect(dialog.getByLabel(/扣款帳戶/)).toHaveCount(0);
   await dialog.getByRole("button", { name: "返回選擇支出" }).click();
   await search.fill("1,200");
   await row.click();

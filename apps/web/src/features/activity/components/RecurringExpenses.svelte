@@ -111,7 +111,7 @@
   }
   const accounts = createQuery(() => ({
     ...bankAccountsQuery(() => api),
-    enabled: (creating && !picking) || !!selected,
+    enabled: !!selected?.history.length,
   }));
   const accountNames = $derived(
     new Map(
@@ -763,7 +763,6 @@
           <RecurringEditor
             item={initial}
             source={creating ? (source ?? picked) : undefined}
-            accounts={accounts.data ?? []}
             today={summary.today}
             {busy}
             {deleting}
