@@ -183,6 +183,22 @@ type RecordedCharge = Charge & { accountId: string };
 // 同月反覆從不同帳戶扣款時，優先辨認並存的不同金額方案。
 // 若無法用金額區分，就分帳戶偵測，避免把第二份訂閱當成重複扣款。
 function accountSchedules(rows: RecordedCharge[]) {
+  const combined = schedules(rows);
+  // 多個金額已各自成案，仍可能有多份同額訂閱。
+  if (combined.length > 1)
+    return combined.flatMap((plan) =>
+      splitConcurrentAccounts(
+        rows.filter((row) => row.amount === plan.amount),
+        [plan],
+      ),
+    );
+  return splitConcurrentAccounts(rows, combined);
+}
+
+function splitConcurrentAccounts(
+  rows: RecordedCharge[],
+  combined: ReturnType<typeof schedules>,
+) {
   const accounts = new Map<string, RecordedCharge[]>();
   const months = new Map<string, Set<string>>();
   for (const row of rows) {
@@ -194,10 +210,8 @@ function accountSchedules(rows: RecordedCharge[]) {
     ids.add(row.accountId);
     months.set(month, ids);
   }
-  const combined = schedules(rows);
   if (
     accounts.size === 1 ||
-    combined.length > 1 ||
     (combined.length &&
       [...months.values()].filter((ids) => ids.size > 1).length < 2)
   )

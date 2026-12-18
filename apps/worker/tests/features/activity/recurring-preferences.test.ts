@@ -270,6 +270,13 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
         now,
       ),
     ).toBe(true);
+    // 暫時未辨識出方案時，使用舊鍵編輯名稱也不能把偏好移回舊帳戶。
+    const moved = await readRecurringSnapshot(db);
+    await finishRecurringSnapshot(db, moved!.token, [], now);
+    await saveRecurringPreference(db, account.recordKey, {
+      key: item.key,
+      changes: { name: "新名稱" },
+    });
     await db.prepare("DELETE FROM bank_transactions").run();
     await db
       .prepare("DELETE FROM bank_accounts WHERE id=?")

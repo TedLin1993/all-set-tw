@@ -418,16 +418,12 @@ export async function saveRecurringPreference(
   { key, changes, onlyIfMissing }: RecurringPreferenceUpdate,
 ) {
   const client = createDrizzle(db);
-  if (!onlyIfMissing) {
-    // 換卡後原鍵不變，外鍵則跟隨實際扣款帳戶。
-    const current = await db
-      .prepare(
-        "SELECT item.value ->> '$.accountId' AS id FROM recurring_expense_snapshot, json_each(items) item WHERE item.value ->> '$.key' = ?",
-      )
-      .bind(key)
-      .first<string>("id");
-    accountId = current ?? accountId;
-  }
+  // 新增時在同一條 SQL 取最新扣款帳戶。既有偏好的帳戶只由快照發布時移轉。
+  const currentAccount = sql<string>`COALESCE((
+    SELECT item.value ->> '$.accountId'
+    FROM recurring_expense_snapshot, json_each(items) item
+    WHERE item.value ->> '$.key' = ${key}
+  ), ${accountId})`;
   if (onlyIfMissing) {
     const account = await client
       .select({ id: bankAccounts.id })
@@ -438,13 +434,13 @@ export async function saveRecurringPreference(
   }
   const insert = client
     .insert(recurringExpensePreferences)
-    .values({ key, accountId, ...changes });
+    .values({ key, accountId: currentAccount, ...changes });
   // 匯入舊版設定時只補空缺。正常修改只更新本次指定欄位，保留另一台裝置的其他設定。
   if (onlyIfMissing) await insert.onConflictDoNothing();
   else
     await insert.onConflictDoUpdate({
       target: recurringExpensePreferences.key,
-      set: { ...changes, accountId },
+      set: changes,
     });
 }
 

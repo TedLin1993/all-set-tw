@@ -334,6 +334,22 @@ it("三期使用不同帳戶可辨認；同商家同額持續並存則分開計�
   expect(new Set(both.map((item) => item.key)).size).toBe(2);
   expect(recurringSummary(both, {}, {}, today).monthly).toBe(360);
 
+  const third = charges(dates, { accountId: "third", amount: -250 }).map(
+    (t) => ({ ...t, id: "third" + t.id }),
+  );
+  const mixed = detectRecurring(
+    { accounts: [], transactions: [...first, ...second, ...third] },
+    today,
+  );
+  expect(new Set(mixed.map((item) => item.key)).size).toBe(3);
+  expect(recurringSummary(mixed, {}, {}, today).monthly).toBe(610);
+  // 另一個金額的方案並存時，換卡前後的同額扣款仍只算一份。
+  const switched = detectRecurring(
+    { accounts: [], transactions: [first[0], second[1], second[2], ...third] },
+    today,
+  );
+  expect(recurringSummary(switched, {}, {}, today).monthly).toBe(430);
+
   // 舊鍵來自已停用帳戶，兩個並存方案都曾被歸入該鍵。
   const oldKey = JSON.stringify(["old", "TWD", "測試月刊"]);
   const prior = [{ ...alternating[0], key: oldKey }];
