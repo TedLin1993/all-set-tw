@@ -8,7 +8,6 @@ import { taipeiDay } from "../../../src/features/bank/stale-authorization";
 import { shiftMonth } from "../../../src/features/activity/recurring";
 import {
   beginRecurringSnapshot,
-  writeRecurringPeriod,
   saveManualRecurring,
   finishRecurringSnapshot,
   readRecurringSnapshot,
@@ -256,7 +255,34 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
     expect(await finishRecurringSnapshot(db, snapshot!.token, [], now)).toBe(
       false,
     );
+    const replacement = bankAccountRecord(
+      "sinopac",
+      { sourceId: "replacement", currency: "TWD", accountType: "credit" },
+      now,
+    );
+    await persistStagedSyncWrite(db, { records: [replacement] });
+    const latest = await readRecurringSnapshot(db);
+    expect(
+      await finishRecurringSnapshot(
+        db,
+        latest!.token,
+        [{ ...item, accountId: replacement.recordKey }],
+        now,
+      ),
+    ).toBe(true);
     await db.prepare("DELETE FROM bank_transactions").run();
+    await db
+      .prepare("DELETE FROM bank_accounts WHERE id=?")
+      .bind(account.recordKey)
+      .run();
+    expect(
+      await db
+        .prepare(
+          "SELECT excluded FROM recurring_expense_preferences WHERE series_key=?",
+        )
+        .bind(item.key)
+        .first("excluded"),
+    ).toBe(1);
     await db.prepare("DELETE FROM bank_accounts").run();
     expect((await readRecurringSnapshot(db))?.items).toEqual([]);
   } finally {
@@ -433,221 +459,6 @@ it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動�
         })
       ).status,
     ).toBe(400);
-  } finally {
-    await mf.dispose();
-  }
-}, 60000);
-
-it("手動配對跨帳戶交易只推進本期，重新分析保留配對並能解除", async () => {
-  const { binding: db, mf } = await createTestD1();
-  try {
-    const now = new Date().toISOString();
-    const month = taipeiDay(now)!.slice(0, 7);
-    const accounts = ["first", "second"].map((sourceId) =>
-      bankAccountRecord(
-        "sinopac",
-        { sourceId, currency: "TWD", accountType: "credit" },
-        now,
-      ),
-    );
-    const charges = [3, 2, 1, 0].map((n) =>
-      bankTransactionRecord(
-        "sinopac",
-        {
-          accountId: n ? "first" : "second",
-          sourceId: "charge" + n,
-          description: n ? "虛構服務" : "新版虛構服務",
-          amount: n === 0 ? -250 : n === 2 ? -110 : -100,
-          currency: "TWD",
-          status: "posted",
-          postedDate: shiftMonth(month, -n) + "-01",
-        },
-        now,
-      ),
-    );
-    await persistStagedSyncWrite(db, { records: [...accounts, ...charges] });
-    const request = (path = "", body?: object) =>
-      activityRoutes.request(
-        "/activity/recurring-expenses" + path,
-        {
-          method: path ? "POST" : "GET",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
-        },
-        { DB: db },
-      );
-    const read = async (path = "") =>
-      (await (
-        await request(path)
-      ).json()) as import("@taiwan-fin-hub/shared").RecurringExpensesResponse;
-    const [item] = (await read()).active;
-    const pastDue = shiftMonth(month, -1) + "-01";
-    const manualResponse = await request("/manual", {
-      name: "手動月費",
-      kind: "訂閱服務",
-      amount: 250,
-      interval: 1,
-      next: pastDue,
-      accountId: null,
-    });
-    const { id } = (await manualResponse.json()) as { id: string };
-    const late = bankTransactionRecord(
-      "sinopac",
-      {
-        accountId: "second",
-        sourceId: "late",
-        description: "手動月費",
-        amount: -250,
-        currency: "TWD",
-        status: "posted",
-        postedDate: pastDue,
-      },
-      now,
-    );
-    await persistStagedSyncWrite(db, { records: [accounts[1], late] });
-    const manualItem = async () =>
-      (await read()).active.find((row) => row.key === id)!;
-    const before = await manualItem();
-    const pairing = { key: id, due: pastDue, transactionId: late.recordKey };
-    expect(
-      (await request("/period", { ...pairing, due: before.next })).status,
-    ).toBe(400);
-    const current = {
-      key: id,
-      due: month + "-01",
-      transactionId: charges[3].recordKey,
-    };
-    expect((await request("/period", current)).status).toBe(200);
-    const following = (await manualItem()).next;
-    expect((await request("/period", pairing)).status).toBe(200);
-    expect(await manualItem()).toMatchObject({
-      next: following,
-      lastDecision: pairing,
-    });
-    const undo = { ...(await manualItem()).lastDecision, undo: true };
-    expect((await request("/period", undo)).status).toBe(200);
-    expect((await manualItem()).lastDecision).toMatchObject(current);
-    expect((await request("/period", pairing)).status).toBe(200);
-    expect((await request("/period", undo)).status).toBe(400);
-    const removeLatest = { ...(await manualItem()).lastDecision, undo: true };
-    expect((await request("/period", removeLatest)).status).toBe(200);
-    await read();
-    const stale = (await readRecurringSnapshot(db))!.token;
-    await db
-      .prepare(
-        "UPDATE manual_recurring_expenses SET interval_months=2 WHERE id=?",
-      )
-      .bind(id)
-      .run();
-    expect(await writeRecurringPeriod(db, pairing, stale)).toBe(false);
-    const beforeDelete = (await readRecurringSnapshot(db))!.token;
-    await activityRoutes.request(
-      "/activity/recurring-expenses/manual/" + id,
-      { method: "DELETE" },
-      { DB: db },
-    );
-    expect(await writeRecurringPeriod(db, pairing, beforeDelete)).toBe(false);
-    await read();
-    const match = {
-      key: item.key,
-      due: item.next,
-      transactionId: charges[3].recordKey,
-    };
-    expect(
-      (
-        await request("/period", {
-          ...match,
-          transactionId: charges[0].recordKey,
-        })
-      ).status,
-    ).toBe(400);
-    expect((await request("/period", match)).status).toBe(200);
-    expect((await request("/period", match)).status).toBe(400);
-    const next = shiftMonth(month, 1) + "-01";
-    for (const path of ["", "/analyze"]) {
-      const result = await read(path);
-      expect(result.active).toMatchObject([
-        {
-          key: item.key,
-          next,
-          accountId: accounts[1].recordKey,
-          lastDecision: match,
-        },
-      ]);
-      expect(result.active[0].history).toHaveLength(4);
-      expect(result.remaining).toBe(0);
-    }
-    expect(
-      (
-        await request("/period", {
-          key: item.key,
-          due: next,
-          transactionId: null,
-        })
-      ).status,
-    ).toBe(400);
-    expect((await read()).active[0].next).toBe(next);
-    expect(
-      (
-        await request("/period", {
-          ...(await read()).active[0].lastDecision,
-          undo: true,
-        })
-      ).status,
-    ).toBe(200);
-    expect((await read()).active[0].next).toBe(item.next);
-    const pending = bankTransactionRecord(
-      "sinopac",
-      {
-        accountId: "second",
-        sourceId: "authorization",
-        description: "預授權",
-        amount: -200,
-        currency: "TWD",
-        status: "pending",
-        postedDate: taipeiDay(now)!,
-      },
-      now,
-    );
-    await persistStagedSyncWrite(db, { records: [accounts[1], pending] });
-    expect(
-      (await request("/period", { ...match, transactionId: pending.recordKey }))
-        .status,
-    ).toBe(200);
-    await db
-      .prepare(
-        "UPDATE bank_transactions SET matched_transaction_id=? WHERE id=?",
-      )
-      .bind(match.transactionId, pending.recordKey)
-      .run();
-    expect((await read()).active[0].lastDecision).toMatchObject(match);
-    // 分析區間內已不足三期，仍可從待確認解除原本的配對。
-    await db
-      .prepare("DELETE FROM bank_transactions WHERE id IN (?,?)")
-      .bind(charges[0].recordKey, charges[1].recordKey)
-      .run();
-    await db
-      .prepare("DELETE FROM bank_transactions WHERE id=?")
-      .bind(charges[2].recordKey)
-      .run();
-    await db
-      .prepare("DELETE FROM bank_accounts WHERE id=?")
-      .bind(accounts[0].recordKey)
-      .run();
-    expect(await read("/analyze")).toMatchObject({
-      monthly: 0,
-      active: [],
-      paused: [{ key: item.key, matchOnly: true, lastDecision: match }],
-    });
-    expect(
-      (
-        await request("/period", {
-          ...(await read()).paused[0].lastDecision,
-          undo: true,
-        })
-      ).status,
-    ).toBe(200);
-    expect((await read()).paused).toEqual([]);
   } finally {
     await mf.dispose();
   }

@@ -8,10 +8,10 @@
 
 ## 目錄
 
-- Tables：43
+- Tables：42
 - Explicit indexes：57
-- Other objects：36
-- Migrations：89
+- Other objects：33
+- Migrations：88
 
 ## Tables
 
@@ -47,7 +47,6 @@
 | [`net_worth_history`](#net_worth_history) | 按日期保存的淨資產或資產類別歷史數值，用於圖表與歷史查詢。 | 6 | 0 | 2 |
 | [`notification_preferences`](#notification_preferences) | 此單一部署的同步推播偏好設定。 | 6 | 0 | 0 |
 | [`push_subscriptions`](#push_subscriptions) | 瀏覽器 Web Push 裝置訂閱資料。 | 6 | 0 | 0 |
-| [`recurring_expense_periods`](#recurring_expense_periods) | 定期支出逐期手動配對紀錄。 | 4 | 1 | 0 |
 | [`recurring_expense_preferences`](#recurring_expense_preferences) | 定期支出的自訂名稱及追蹤決定。 | 8 | 3 | 1 |
 | [`recurring_expense_snapshot`](#recurring_expense_snapshot) | 全站近十二個月的定期支出辨識結果。 | 4 | 0 | 0 |
 | [`scheduled_sync_batch_results`](#scheduled_sync_batch_results) | 預設排程同步批次中各工作的完成結果。 | 9 | 1 | 0 |
@@ -1569,42 +1568,6 @@ CREATE TABLE "push_subscriptions" (
 )
 ```
 
-### `recurring_expense_periods`
-
-> 用途：定期支出逐期手動配對紀錄。
-> 注意：每期只能配對一筆交易，交易不可重複配對。
-
-#### Columns
-
-| 順序 | 欄位 | 意義 | SQLite type | 可為 NULL | 預設值 | PK 順序 | Generated |
-| ---: | --- | --- | --- | :---: | --- | ---: | --- |
-| 1 | `decision_id` | 依確認順序遞增且不重用的配對識別碼。 | INTEGER | YES | — | 1 | — |
-| 2 | `series_key` | 辨識鍵或手動定期支出識別碼。 | TEXT | NO | — | — | — |
-| 3 | `due_date` | 本期原預計扣款日。 | TEXT | NO | — | — | — |
-| 4 | `transaction_id` | 實際扣款交易。 | TEXT | NO | — | — | — |
-
-#### Foreign keys
-
-| 欄位 | 參照表 | 參照欄位 | ON UPDATE | ON DELETE |
-| --- | --- | --- | --- | --- |
-| `transaction_id` | `bank_transactions` | `id` | NO ACTION | CASCADE |
-
-#### Indexes
-
-—
-
-#### DDL
-
-```sql
-CREATE TABLE recurring_expense_periods (
-  decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  series_key TEXT NOT NULL,
-  due_date TEXT NOT NULL,
-  transaction_id TEXT NOT NULL UNIQUE REFERENCES bank_transactions(id) ON DELETE CASCADE,
-  UNIQUE (series_key, due_date)
-)
-```
-
 ### `recurring_expense_preferences`
 
 > 用途：定期支出的自訂名稱及追蹤決定。
@@ -2230,10 +2193,7 @@ CREATE TABLE "tdcc_sync_runs" (
 | trigger | `protect_recurring_source` | CREATE TRIGGER protect_recurring_source<br>BEFORE DELETE ON bank_transactions<br>WHEN OLD.connector_id <> 'manual'<br>  AND EXISTS (SELECT 1 FROM manual_recurring_expenses WHERE transaction_id = OLD.id)<br>BEGIN<br>  SELECT RAISE(ABORT, 'Recurring source must be transferred before deletion');<br>END |
 | trigger | `recurring_account_moved` | CREATE TRIGGER recurring_account_moved<br>AFTER UPDATE OF account_id ON bank_transactions<br>WHEN NEW.account_id <> OLD.account_id<br>BEGIN<br>  UPDATE manual_recurring_expenses SET account_id = NEW.account_id WHERE transaction_id = NEW.id;<br>END |
 | trigger | `recurring_authorization_posted` | CREATE TRIGGER recurring_authorization_posted<br>AFTER UPDATE OF matched_transaction_id ON bank_transactions<br>WHEN NEW.status = 'pending' AND NEW.matched_transaction_id IS NOT NULL<br>  AND NEW.matched_transaction_id IS NOT OLD.matched_transaction_id<br>BEGIN<br>  UPDATE manual_recurring_expenses<br>  SET transaction_id = NEW.matched_transaction_id,<br>      account_id = (SELECT account_id FROM bank_transactions WHERE id = NEW.matched_transaction_id)<br>  WHERE transaction_id = NEW.id;<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      analyzed_at = CASE WHEN instr(items, json_quote(OLD.id)) > 0 THEN NULL ELSE analyzed_at END;<br>END |
-| trigger | `recurring_period_manual_deleted` | CREATE TRIGGER recurring_period_manual_deleted<br>AFTER DELETE ON manual_recurring_expenses<br>BEGIN<br>  DELETE FROM recurring_expense_periods WHERE series_key = OLD.id;<br>  UPDATE recurring_expense_snapshot SET token = lower(hex(randomblob(16)));<br>END |
-| trigger | `recurring_period_manual_updated` | CREATE TRIGGER recurring_period_manual_updated<br>AFTER UPDATE ON manual_recurring_expenses<br>BEGIN<br>  UPDATE recurring_expense_snapshot SET token = lower(hex(randomblob(16)));<br>END |
-| trigger | `recurring_period_posted` | CREATE TRIGGER recurring_period_posted<br>AFTER UPDATE OF matched_transaction_id ON bank_transactions<br>WHEN NEW.status = 'pending' AND NEW.matched_transaction_id IS NOT NULL<br>BEGIN<br>  UPDATE OR IGNORE recurring_expense_periods<br>  SET transaction_id = NEW.matched_transaction_id WHERE transaction_id = OLD.id;<br>END |
-| trigger | `remove_recurring_bank_account` | CREATE TRIGGER remove_recurring_bank_account<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      analyzed_at = NULL,<br>      items = CASE WHEN items IS NOT NULL THEN (<br>        SELECT json_group_array(json(value)) FROM json_each(items)<br>        WHERE json_extract(value, '$.accountId') <> OLD.id OR EXISTS (<br>          SELECT 1 FROM recurring_expense_periods WHERE series_key = json_extract(value, '$.key')<br>        )<br>      ) END;<br>END |
+| trigger | `remove_recurring_bank_account` | CREATE TRIGGER remove_recurring_bank_account<br>AFTER DELETE ON bank_accounts<br>BEGIN<br>  UPDATE recurring_expense_snapshot<br>  SET token = lower(hex(randomblob(16))),<br>      items = CASE WHEN items IS NOT NULL THEN (<br>        SELECT json_group_array(json(value)) FROM json_each(items)<br>        WHERE json_extract(value, '$.accountId') <> OLD.id<br>      ) END;<br>END |
 
 ## Migration history
 
@@ -2327,7 +2287,6 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0088_recurring_source_handoff.sql`](../apps/worker/migrations/0088_recurring_source_handoff.sql)
 - [`0089_recurring_source_reconciliation.sql`](../apps/worker/migrations/0089_recurring_source_reconciliation.sql)
 - [`0090_bank_transaction_results.sql`](../apps/worker/migrations/0090_bank_transaction_results.sql)
-- [`0091_recurring_periods.sql`](../apps/worker/migrations/0091_recurring_periods.sql)
 
 ## 程式碼導覽
 

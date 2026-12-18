@@ -2,7 +2,6 @@ import type {
   ManualRecurringInput,
   RecurringExpensesResponse,
   RecurringPreferenceUpdate,
-  RecurringPeriodInput,
   ActivityBoundsResponse,
   ActivityItem,
   CashFlowInclusion,
@@ -125,14 +124,4 @@ export function writeManualRecurring(
   return change.id
     ? api.put<{ id: string }>(manualPath + "/" + change.id, change.input)
     : api.post<{ id: string }>(manualPath, change.input);
-}
-
-export function writeRecurringPeriod(
-  api: ApiClient,
-  input: RecurringPeriodInput,
-) {
-  return api.post<{ ok: true }>(
-    "/api/activity/recurring-expenses/period",
-    input,
-  );
 }

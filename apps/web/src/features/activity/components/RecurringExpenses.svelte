@@ -21,15 +21,12 @@
   import {
     analyzeRecurringExpenses,
     writeManualRecurring,
-    writeRecurringPeriod,
     recurringExpensesQuery,
     updateRecurringPreference,
   } from "@/data/activity/queries";
   import {
     includesRecurringTransaction,
-    recurringMatchDates,
     type RecurringExpense,
-    type RecurringPeriodInput,
     type RecurringPreferences,
     type RecurringPreferenceUpdate,
     type RecurringPreference,
@@ -106,9 +103,6 @@
   let creating = $state(false);
   let picking = $state(false);
   let picked = $state<RecurringSource>();
-  const matchDates = $derived(
-    selected && picked ? recurringMatchDates(selected, picked.date) : undefined,
-  );
   let searchText = $state("");
   function chooseSource(value?: RecurringSource) {
     picked = value;
@@ -220,19 +214,8 @@
       closeDetail();
     },
   }));
-  const decision = createMutation(() => ({
-    mutationFn: (input: RecurringPeriodInput) =>
-      writeRecurringPeriod(api, input),
-    onSuccess: async () => {
-      await client.invalidateQueries({ queryKey: query.queryKey });
-      closeDetail();
-    },
-  }));
   const busy = $derived(
-    decision.isPending ||
-      mutation.isPending ||
-      analysis.isPending ||
-      manualMutation.isPending,
+    mutation.isPending || analysis.isPending || manualMutation.isPending,
   );
   const showing = $derived(creating || !!selected);
   function closeDetail() {
@@ -281,7 +264,6 @@
   function open(button: HTMLElement, item?: RecurringExpense) {
     trigger = button;
     manualMutation.reset();
-    decision.reset();
     mutation.reset();
     opened = item?.key ?? "";
     creating = !item;
@@ -570,9 +552,7 @@
               <p class="text-caption">
                 {item.sourceConflict
                   ? "同一筆扣款已有其他設定，這項暫不計入預估。"
-                  : item.matchOnly
-                    ? "扣款規律已無法確認，暫不計入預估。"
-                    : "連續兩期未見扣款，暫不計入預估。"}
+                  : "連續兩期未見扣款，暫不計入預估。"}
               </p>
             </div>
             <button
@@ -737,18 +717,7 @@
       <div
         class="flex shrink-0 items-center gap-3 border-b border-ink/10 py-2 pl-5 pr-3"
       >
-        {#if selected && (picking || picked)}
-          <button
-            class="grid size-10 place-items-center rounded-full hover:bg-ink/5"
-            aria-label="返回"
-            disabled={busy}
-            onclick={() => {
-              picking = !!picked;
-              picked = undefined;
-              decision.reset();
-            }}><ArrowLeft class="size-5" /></button
-          >
-        {:else if creating && !source && !picking}
+        {#if creating && !source && !picking}
           <button
             class="grid size-10 place-items-center rounded-full hover:bg-ink/5"
             aria-label="返回選擇支出"
@@ -762,19 +731,15 @@
             >{selected ? name(selected) : "新增定期支出"}</Dialog.Title
           >
           <Dialog.Description class="text-caption text-steel"
-            >{selected && (picking || picked)
-              ? matchDates
-                ? "配對期別 · " + matchDates.due
-                : "手動配對"
-              : picking
-                ? "選擇一筆支出"
-                : creating && (source || picked)
-                  ? "從活動建立"
-                  : !selected || selected.manual
-                    ? "手動新增"
-                    : selected.mergedKey
-                      ? "自動偵測 · 已合併"
-                      : "自動偵測"}</Dialog.Description
+            >{picking
+              ? "選擇一筆支出"
+              : creating && (source || picked)
+                ? "從活動建立"
+                : !selected || selected.manual
+                  ? "手動新增"
+                  : selected.mergedKey
+                    ? "自動偵測 · 已合併"
+                    : "自動偵測"}</Dialog.Description
           >
         </div>
         <Dialog.Close
@@ -787,36 +752,9 @@
         <RecurringPicker
           {api}
           {summary}
-          matchCurrency={selected?.currency}
           bind:searchText
           onChoose={chooseSource}
         />
-      {:else if selected && picked && matchDates}
-        <div class="space-y-3 px-5 py-5">
-          <p class="font-semibold break-words">{picked.name}</p>
-          <p>
-            {picked.date} · {formatMoney(
-              -picked.transaction.amount,
-              picked.transaction.currency,
-            )}
-          </p>
-          <p class="text-caption text-subtle">
-            {accountNames.get(picked.transaction.accountId)}
-          </p>
-          <p class="font-medium">配對後下次扣款日 {matchDates.next}</p>
-          {#if decision.isError}<p role="alert" class="text-coral">
-              無法配對，請重新確認交易及扣款期別。
-            </p>{/if}
-          <Button
-            disabled={busy}
-            onclick={() =>
-              decision.mutate({
-                key: selected.key,
-                due: matchDates!.due,
-                transactionId: picked!.transaction.id,
-              })}>確認配對</Button
-          >
-        </div>
       {:else if summary && showing}
         {@const initial = selected
           ? { ...selected, name: name(selected) }
@@ -870,34 +808,6 @@
             {#snippet children()}
               {#if selected}
                 <div class="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2">
-                  {#if !summary.excluded.includes(selected) && !selected.sourceConflict && !deleting}
-                    <div
-                      class="flex w-full flex-wrap items-center gap-x-4 border-b border-ink/10 pb-1"
-                    >
-                      {#if !selected.matchOnly}<button
-                          class="min-h-11 font-semibold text-steel"
-                          disabled={busy}
-                          onclick={() => {
-                            decision.reset();
-                            picking = true;
-                          }}>手動配對</button
-                        >
-                      {/if}
-                      {#if selected.lastDecision}
-                        {@const last = selected.lastDecision}
-                        <button
-                          class="min-h-11 text-caption text-subtle"
-                          disabled={busy}
-                          onclick={() =>
-                            decision.mutate({ ...last, undo: true })}
-                          >解除 {last.due.slice(5)} 配對</button
-                        >
-                      {/if}
-                    </div>
-                    {#if decision.isError}<p role="alert" class="text-coral">
-                        無法更新本期，請重新整理後再試。
-                      </p>{/if}
-                  {/if}
                   {#if summary.excluded.includes(selected)}
                     <button
                       class="min-h-11 font-semibold text-steel"

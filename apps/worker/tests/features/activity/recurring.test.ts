@@ -333,6 +333,19 @@ it("三期使用不同帳戶可辨認；同商家同額持續並存則分開計�
   );
   expect(new Set(both.map((item) => item.key)).size).toBe(2);
   expect(recurringSummary(both, {}, {}, today).monthly).toBe(360);
+
+  // 舊鍵來自已停用帳戶，兩個並存方案都曾被歸入該鍵。
+  const oldKey = JSON.stringify(["old", "TWD", "測試月刊"]);
+  const prior = [{ ...alternating[0], key: oldKey }];
+  const prefs = { [oldKey]: { excluded: true } };
+  const data = { accounts: [], transactions: [...second, ...first] };
+  const split = detectRecurring(data, today, prior, prefs);
+  expect(recurringSummary(split, prefs, {}, today)).toMatchObject({
+    monthly: 180,
+    excluded: [{ key: oldKey, accountId: "primary" }],
+    active: [{ accountId: "second" }],
+  });
+  expect(detectRecurring(data, today, split, prefs)).toEqual(split);
 });
 
 it("舊快照兩個帳戶先後扣款時保留有設定的追蹤鍵", () => {
@@ -354,66 +367,6 @@ it("舊快照兩個帳戶先後扣款時保留有設定的追蹤鍵", () => {
   expect(merged).toHaveLength(1);
   expect(merged[0].key).toBe(old[0].key);
   expect(merged[0].history).toHaveLength(6);
-});
-
-it("配對過的新摘要可接續下期扣款，不重複計算", () => {
-  const transactions = charges(dates);
-  const [original] = detectRecurring(
-    { accounts: [], transactions },
-    "2026-03-01",
-  );
-  const [matched, later] = charges(["2026-03-30", "2026-04-30"], {
-    description: "新版月刊",
-  });
-  const period = {
-    decisionId: 1,
-    key: original.key,
-    due: "2026-03-31",
-    transactionId: matched.id,
-    charge: {
-      date: "2026-03-30",
-      accountId: matched.accountId,
-      transactionId: matched.id,
-      amount: 180,
-      pending: false,
-    },
-  };
-  const result = detectRecurring(
-    { accounts: [], transactions: [...transactions, matched, later] },
-    "2026-05-01",
-    [original],
-    {},
-    [period],
-  );
-  expect(result).toMatchObject([{ key: original.key, next: "2026-05-31" }]);
-  const summary = recurringSummary(
-    result,
-    {},
-    {},
-    "2026-05-01",
-    [
-      {
-        id: "manual",
-        name: "手動項目",
-        kind: "訂閱服務",
-        amount: 180,
-        interval: 1,
-        next: "2026-05-31",
-        accountId: "primary",
-        source: period.charge,
-      },
-    ],
-    [period],
-  );
-  expect(summary.monthly).toBe(180);
-  expect(summary.paused).toMatchObject([
-    { key: "manual", sourceConflict: true },
-  ]);
-  expect(result[0].history.map((row) => row.date)).toEqual([
-    "2026-04-30",
-    "2026-03-30",
-    ...dates.slice().reverse(),
-  ]);
 });
 
 it("換卡調價後連續扣新價格仍沿用同一項，保留舊紀錄", () => {

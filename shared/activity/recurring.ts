@@ -60,32 +60,3 @@ export function nextRecurringDue(
       )
     : date;
 }
-
-// 手動項目會隨今天自動往後推，下次預估未必就是所選交易的期別。
-export function recurringMatchDates(item: RecurringExpense, date: string) {
-  const day = item.day ?? recurringDay(item.anchor ?? item.next);
-  let due = item.next;
-  if (item.manual && item.anchor && date < item.next) {
-    const following = nextRecurringDue(item.anchor, item.interval, date);
-    const prior = recurringDue(
-      shiftRecurringMonth(following.slice(0, 7), -item.interval),
-      day,
-    );
-    due =
-      prior >= item.anchor &&
-      Date.parse(date) - Date.parse(prior) <
-        Date.parse(following) - Date.parse(date)
-        ? prior
-        : following;
-  }
-  return {
-    due,
-    next:
-      due < item.next
-        ? item.next
-        : recurringDue(
-            shiftRecurringMonth(due.slice(0, 7), item.interval),
-            day,
-          ),
-  };
-}

@@ -225,20 +225,6 @@ describe("legacy transaction merges on D1", () => {
       expect(await snapshot()).toEqual(before);
     },
   );
-  it("手動配對的扣款在交易換號後仍連到保留列", async () => {
-    await fixture();
-    await db
-      .prepare(
-        "INSERT INTO recurring_expense_periods(series_key,due_date,transaction_id) VALUES ('series','2026-01-01','old')",
-      )
-      .run();
-    await db.batch(reconcileSinopacLegacyTransactionStatements(db));
-    expect(
-      await db
-        .prepare("SELECT transaction_id FROM recurring_expense_periods")
-        .first("transaction_id"),
-    ).toBe("new");
-  });
   it("兩份定期設定保留同一來源，不阻擋銀行交易去重", async () => {
     await fixture();
     await db

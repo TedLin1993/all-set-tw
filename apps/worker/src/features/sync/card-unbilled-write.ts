@@ -7,7 +7,6 @@ import {
 import type { SyncWriteRecord } from "./persistence";
 import {
   MOVE_RECURRING_SOURCE,
-  MOVE_RECURRING_PERIOD,
   PREFERENCE_COPY_ON_CONFLICT,
 } from "./transaction-merge";
 
@@ -119,7 +118,6 @@ function mergeUnbilledCardStatements(
         ON p.target_type = 'bank_transaction' AND p.target_id = m.old_id
       WHERE true ON CONFLICT(target_type, target_id) DO NOTHING`),
     bind(`${cte} ${MOVE_RECURRING_SOURCE}`),
-    bind(`${cte} ${MOVE_RECURRING_PERIOD}`),
     bind(`${cte}
       UPDATE invoice_transaction_preferences
       SET transaction_id = (SELECT m.new_id FROM merges m WHERE m.old_id = invoice_transaction_preferences.transaction_id)

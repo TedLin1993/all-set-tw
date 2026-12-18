@@ -3,7 +3,6 @@ import {
   isNotSupersededInvestmentTransaction,
   bankAccounts,
   manualRecurringExpenses,
-  recurringExpensePeriods,
   recurringExpensePreferences,
   recurringExpenseSnapshot,
   bankTransactions,
@@ -35,7 +34,6 @@ import {
   type RecurringPreferenceUpdate,
   type ManualRecurringInput,
   type RecurringExpense,
-  type RecurringPeriodInput,
 } from "@taiwan-fin-hub/shared";
 import {
   bankTransactionDay,
@@ -346,7 +344,6 @@ export async function saveManualRecurring(
               coalesce((SELECT max(${bankTransactionDaySql}) FROM bank_transactions txn
                 WHERE txn.account_id = account.id AND txn.status = 'posted'), '')
             ))
-          AND NOT EXISTS (SELECT 1 FROM recurring_expense_periods WHERE transaction_id=txn.id)
           AND EXISTS (SELECT 1 FROM recurring_expense_snapshot WHERE token = ? AND analyzed_at IS NOT NULL)`,
         )
         .bind(
@@ -487,19 +484,29 @@ export async function finishRecurringSnapshot(
       "UPDATE recurring_expense_snapshot SET items = ?, analyzed_at = ?, token = ? WHERE token = ?",
     )
     .bind(JSON.stringify(items), analyzedAt, nextToken, token);
-  if (!persistLinks) return (await update.run()).meta.changes > 0;
+  // 鍵沿用原方案，外鍵跟隨最新扣款，避免解除舊帳戶連結時刪除偏好。
+  const syncAccount = db
+    .prepare(
+      `UPDATE recurring_expense_preferences SET account_id = item.value ->> '$.accountId'
+      FROM recurring_expense_snapshot snapshot, json_each(snapshot.items) item
+      WHERE snapshot.token = ? AND series_key = item.value ->> '$.key'
+        AND account_id <> (item.value ->> '$.accountId')`,
+    )
+    .bind(nextToken);
+  if (!persistLinks)
+    return (await db.batch([update, syncAccount]))[0].meta.changes > 0;
   const [result] = await db.batch([
     update,
+    syncAccount,
     db
       .prepare(
         `INSERT OR IGNORE INTO recurring_expense_preferences (series_key, account_id, manual_id)
-      SELECT item.value ->> '$.key', plan.account_id, plan.id
+      SELECT item.value ->> '$.key', item.value ->> '$.accountId', plan.id
       FROM recurring_expense_snapshot snapshot, json_each(snapshot.items) item,
         json_each(json_array(item.value -> '$.history', item.value -> '$.additionalCharges')) charges,
         json_each(charges.value) charge
       JOIN manual_recurring_expenses plan ON plan.transaction_id = charge.value ->> '$.transactionId'
       WHERE snapshot.token = ?
-        AND NOT EXISTS (SELECT 1 FROM recurring_expense_periods p WHERE p.transaction_id = plan.transaction_id)
         AND plan.account_id = charge.value ->> '$.accountId'
       ORDER BY plan.rowid
       ON CONFLICT(series_key) DO UPDATE SET manual_id = excluded.manual_id
@@ -507,73 +514,6 @@ export async function finishRecurringSnapshot(
         AND NOT EXISTS (SELECT 1 FROM recurring_expense_preferences existing WHERE existing.manual_id = excluded.manual_id)`,
       )
       .bind(nextToken),
-  ]);
-  return result.meta.changes > 0;
-}
-
-export async function listRecurringPeriods(db: D1Database) {
-  const p = recurringExpensePeriods,
-    t = bankTransactions;
-  const rows = await createDrizzle(db)
-    .select({
-      period: p,
-      tx: {
-        id: t.id,
-        accountId: t.accountId,
-        amount: t.amount,
-        currency: t.currency,
-        authorizedAt: t.authorizedAt,
-        postedDate: t.postedDate,
-        status: t.status,
-      },
-    })
-    .from(p)
-    .innerJoin(t, eq(t.id, p.transactionId))
-    .orderBy(p.due);
-  return rows.map(({ period, tx }) => ({
-    ...period,
-    charge: {
-      transactionId: tx.id,
-      accountId: tx.accountId,
-      date: activityDateKey({
-        source: "bank",
-        date: tx.authorizedAt || tx.postedDate || "",
-        dateHasTime: true,
-      }),
-      amount: -tx.amount,
-      currency: tx.currency,
-      pending: tx.status === "pending",
-    },
-  }));
-}
-
-export async function writeRecurringPeriod(
-  db: D1Database,
-  input: RecurringPeriodInput,
-  token: string,
-) {
-  const { key, due, transactionId, undo } = input;
-  const change = undo
-    ? db
-        .prepare(
-          `DELETE FROM recurring_expense_periods WHERE series_key=? AND due_date=? AND transaction_id = ? AND decision_id = ? AND EXISTS(SELECT 1 FROM recurring_expense_snapshot WHERE token=?)`,
-        )
-        .bind(key, due, transactionId, input.decisionId ?? null, token)
-    : db
-        .prepare(
-          `INSERT OR IGNORE INTO recurring_expense_periods(series_key,due_date,transaction_id)
- SELECT ?,?,? FROM recurring_expense_snapshot WHERE token=? AND analyzed_at IS NOT NULL
- AND NOT EXISTS(SELECT 1 FROM manual_recurring_expenses WHERE transaction_id=?)
- AND EXISTS(SELECT 1 FROM bank_transactions WHERE id=? AND amount<0 AND transfer_peer_id IS NULL AND matched_transaction_id IS NULL)`,
-        )
-        .bind(key, due, transactionId, token, transactionId, transactionId);
-  const [result] = await db.batch([
-    change,
-    db
-      .prepare(
-        "UPDATE recurring_expense_snapshot SET token=?, analyzed_at=CASE WHEN ? THEN NULL ELSE analyzed_at END WHERE token=? AND changes()>0",
-      )
-      .bind(crypto.randomUUID(), undo ? 1 : 0, token),
   ]);
   return result.meta.changes > 0;
 }
