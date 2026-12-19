@@ -33,7 +33,9 @@
       changes: Pick<RecurringPreference, "name" | "kind">,
     ) => void;
     cancel: () => void;
-    overview: Snippet;
+    overview: Snippet<
+      [string, ManualRecurringInput["interval"], number | undefined]
+    >;
     children: Snippet;
     deleting: boolean;
     failed: boolean;
@@ -41,7 +43,8 @@
   const formId = $props.id();
   const initial = untrack(() => item);
   const draft = untrack(() => source);
-  const chargeDate = draft?.date ?? initial?.history[0]?.date;
+  const chargeDate =
+    draft?.date ?? (initial?.manual ? initial.history[0]?.date : undefined);
   const currency = draft?.transaction.currency ?? initial?.currency ?? "TWD";
   const manual = !initial || initial.manual;
   let name = $state(initial?.name ?? draft?.name.slice(0, 80) ?? "");
@@ -50,9 +53,10 @@
   );
   let interval = $state(initial?.interval ?? 1);
   let kind = $state<ManualRecurringInput["kind"]>(initial?.kind ?? "訂閱服務");
+  const anchor = chargeDate ? (initial?.anchor ?? chargeDate) : undefined;
   let next = $derived(
-    chargeDate && (draft || initial?.anchor === chargeDate)
-      ? nextRecurringDue(chargeDate, interval, today, true)
+    anchor
+      ? nextRecurringDue(anchor, interval, today, anchor === chargeDate)
       : (initial?.next ?? today),
   );
   const labels: Record<number, string> = {
@@ -89,19 +93,17 @@
       interval,
       ...(draft && { transactionId: draft.transaction.id }),
       next:
-        chargeDate &&
-        next === nextRecurringDue(chargeDate, interval, today, true)
-          ? chargeDate
-          : next === initial?.next && interval === initial.interval
-            ? (initial.anchor ?? next)
-            : next,
+        anchor ??
+        (next === initial?.next && interval === initial.interval
+          ? (initial.anchor ?? next)
+          : next),
       accountId: initial?.accountId ?? draft?.transaction.accountId ?? null,
     });
   }
 </script>
 
 <div class="min-h-0 overflow-y-auto overscroll-contain px-5 py-4">
-  {@render overview()}
+  {@render overview(next, interval, amount)}
   <form
     id={formId}
     aria-label={!manual
@@ -154,14 +156,16 @@
               >{/each}</select
           ></label
         >
-        <label class="col-span-2"
-          >下次扣款日<Input
-            required
-            type="date"
-            class="mt-1 min-w-0 text-base"
-            bind:value={next}
-          /></label
-        >
+        {#if !chargeDate}
+          <label class="col-span-2"
+            >下次扣款日<Input
+              required
+              type="date"
+              class="mt-1 min-w-0 text-base"
+              bind:value={next}
+            /></label
+          >
+        {/if}
       {/if}
     </fieldset>
   </form>
