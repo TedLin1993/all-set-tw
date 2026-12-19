@@ -772,11 +772,19 @@
             submitManual={(input) =>
               manualMutation.mutate({ input, id: selected?.key })}
           >
-            {#snippet overview()}
+            {#snippet overview(next, interval, draftAmount)}
               {#if selected}
+                {@const preview = selected.manual
+                  ? {
+                      ...selected,
+                      interval,
+                      amount: draftAmount ?? selected.amount,
+                      next,
+                    }
+                  : selected}
                 <p class="mb-3 rounded-xl bg-steel/10 p-3 font-medium text-ink">
                   <span class="text-base font-semibold">
-                    平均每月 {monthlyAmount(selected)}
+                    平均每月 {monthlyAmount(preview)}
                   </span>
                   <span class="mt-1 block text-caption text-subtle">
                     {#if selected.sourceConflict}
@@ -787,10 +795,10 @@
                         selected.currency,
                       )}
                     {:else}
-                      {#if selected.interval > 1}
-                        {cycle(selected)} {amount(selected)} ·
+                      {#if preview.interval > 1}
+                        {cycle(preview)} {amount(preview)} ·
                       {/if}
-                      預計扣款 {selected.next}
+                      預計扣款 {preview.next}
                     {/if}
                   </span>
                 </p>
@@ -802,6 +810,12 @@
                     )}。
                   </p>
                 {/if}
+              {:else if source || picked}
+                <p
+                  class="mb-3 rounded-xl bg-steel/10 p-3 text-caption text-subtle"
+                >
+                  預計扣款 {next}
+                </p>
               {/if}
             {/snippet}
             {#snippet children()}
