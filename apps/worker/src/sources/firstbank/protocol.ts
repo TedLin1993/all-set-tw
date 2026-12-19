@@ -1107,30 +1107,25 @@ function parseRecentPayments(payload: unknown): CardPayment[] {
 }
 
 function assignPaymentsToBills(bills: CardBill[], payments: CardPayment[]) {
-  const assigned = new Set<number>();
-  const sortedBills = [...bills].sort((left, right) =>
-    right.billingPeriod.localeCompare(left.billingPeriod),
-  );
   for (const payment of payments) {
     const paymentPeriod = payment.date.slice(0, 7);
-    const candidate =
-      sortedBills.find(
-        (bill) =>
-          !assigned.has(bills.indexOf(bill)) &&
-          bill.currency === payment.currency &&
-          bill.cardKey === payment.cardKey &&
-          (bill.billingPeriod === paymentPeriod ||
-            bill.paymentDueDate?.slice(0, 7) === paymentPeriod),
-      ) ||
-      sortedBills.find(
-        (bill) =>
-          !assigned.has(bills.indexOf(bill)) &&
-          bill.currency === payment.currency &&
-          bill.cardKey === payment.cardKey,
-      );
+    const cardBills = bills.filter(
+      (bill) =>
+        bill.currency === payment.currency && bill.cardKey === payment.cardKey,
+    );
+    const dueDateMatches = cardBills.filter(
+      (bill) => bill.paymentDueDate?.slice(0, 7) === paymentPeriod,
+    );
+    // A payment in a bill's due month is stronger evidence than a newer bill
+    // whose statement period happens to match. Never guess another bill when
+    // there is no unique month match.
+    const candidates =
+      dueDateMatches.length > 0
+        ? dueDateMatches
+        : cardBills.filter((bill) => bill.billingPeriod === paymentPeriod);
+    if (candidates.length !== 1) continue;
+    const candidate = candidates[0];
     if (!candidate) continue;
-    const index = bills.indexOf(candidate);
-    assigned.add(index);
     candidate.paidAmount = (candidate.paidAmount ?? 0) + payment.amount;
   }
   for (const bill of bills) {
