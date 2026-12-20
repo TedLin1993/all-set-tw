@@ -427,13 +427,25 @@ describe("Cathay manual captcha fallback", () => {
       captchaDigitCount: 5,
     });
 
-    // 排程同步不得沿用人工驗證碼工作階段。
-    const scheduledSync = vi.fn().mockResolvedValue(connectorResult(false));
+    // 排程同步不得沿用人工驗證碼工作階段，寫回設定時也保留尚未到期的工作階段。
+    const scheduledSync = vi.fn().mockResolvedValue({
+      ...connectorResult(false),
+      cursor: JSON.stringify({
+        sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+        syncedAt: "2026-12-20T00:00:00.000Z",
+      }),
+    });
     mocks.createCathaybkConnector.mockReturnValue({ sync: scheduledSync });
     await syncCathaybk(env, "scheduled");
     expect(scheduledSync.mock.calls[0]?.[0]).not.toHaveProperty(
       "captchaBrowserSessionId",
     );
+    expect(await storedConfig()).toMatchObject({
+      captchaBrowserSessionId: "captcha-session-1",
+      captchaBrowserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      captchaDigitCount: 5,
+    });
 
     // 人工驗證碼被拒絕時清除暫時工作階段，但不清除信任裝置 cookie。
     mocks.createCathaybkConnector.mockReturnValue({

@@ -99,6 +99,28 @@ function stripFields<T extends Record<string, unknown>>(
   return cleaned;
 }
 
+/** 尚未到期的人工驗證碼工作階段；排程同步寫回設定時保留，避免使用者送出前失效。 */
+function activeCaptchaChallengeFields(stored: Record<string, unknown>) {
+  const sessionId =
+    typeof stored.captchaBrowserSessionId === "string"
+      ? stored.captchaBrowserSessionId
+      : "";
+  const expiresAt =
+    typeof stored.captchaBrowserSessionExpiresAt === "string"
+      ? stored.captchaBrowserSessionExpiresAt
+      : "";
+  if (!sessionId || !(Date.parse(expiresAt) > Date.now())) {
+    return {};
+  }
+  return {
+    captchaBrowserSessionId: sessionId,
+    captchaBrowserSessionExpiresAt: expiresAt,
+    ...(typeof stored.captchaDigitCount === "number"
+      ? { captchaDigitCount: stored.captchaDigitCount }
+      : {}),
+  };
+}
+
 /** 人工驗證碼：開啟國泰登入頁擷取圖形驗證碼，保留 Browser session 等待使用者輸入。 */
 export async function prepareCathayCaptchaSession(env: SyncEnv) {
   const connectorId = "cathaybk";
@@ -220,7 +242,12 @@ export async function syncCathaybk(
       },
     ).sync(config, settings.sync_cursor ?? undefined);
   } catch (error) {
-    const cleaned = stripFields(stored, CAPTCHA_CHALLENGE_FIELDS);
+    const preservedCaptcha =
+      trigger !== "manual" ? activeCaptchaChallengeFields(stored) : {};
+    const cleaned: Record<string, unknown> = {
+      ...stripFields(stored, CAPTCHA_CHALLENGE_FIELDS),
+      ...preservedCaptcha,
+    };
 
     if (error instanceof CathayOtpChannelRequiredError) {
       delete cleaned.sessionCookies;
@@ -343,6 +370,8 @@ export async function syncCathaybk(
       captcha: _captcha,
       ...reusableConfig
     } = config;
+    const preservedCaptcha =
+      trigger !== "manual" ? activeCaptchaChallengeFields(stored) : {};
     finalizeStatements.push(
       connectorStateStatement(
         env.DB,
@@ -350,6 +379,7 @@ export async function syncCathaybk(
         await encryptConnectorConfig(env, connectorId, {
           ...reusableConfig,
           ...cursorState.secretState,
+          ...preservedCaptcha,
         }),
         serializePublicConfig(connectorId, config),
         persistedCursor,
