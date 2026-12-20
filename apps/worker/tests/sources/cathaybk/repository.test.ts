@@ -1,12 +1,14 @@
+import { appendCathayDepositTransactions } from "../../../src/sources/cathaybk/connector";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import {
   bankAccountRecord,
+  bankTransactionRecord,
   creditCardBillRecord,
 } from "../../../src/features/sync/record-mapper";
 import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import {
-  reconcileCathayDepositTransactionStatements,
+  prepareCathayDeposits,
   reconcileCathayUnpaidCurrentBillStatements,
 } from "../../../src/sources/cathaybk/repository";
 
@@ -210,14 +212,25 @@ it("合併跨批次的存款補位差異，保留備註、不同時間與同日�
         day,
         day,
       );
-  const repair = (incoming: string[] = []) =>
-    reconcileCathayDepositTransactionStatements(db, incoming);
+  const repair = async (incoming: string[] = []) =>
+    (
+      await prepareCathayDeposits(
+        db,
+        incoming.map((sourceId) => ({
+          sourceId,
+          accountId: "bank:cathaybk:test",
+          amount: 100,
+          currency: "TWD",
+        })),
+      )
+    ).statements;
   const incoming = "2026-01-01T09:00:00Z:bank:cathaybk:test:100:轉帳 配息:1";
   await add("long", 9, "2026-01-02").run();
   expect(await repair()).toEqual([]);
   expect((await repair([incoming])).length).toBeGreaterThan(0);
   await db.batch([
     add("short", 3, "2026-02-02"),
+    add("middle", 5, "2026-01-15"),
     add("other-time", 3, "2026-02-02", 2, "12:00:00"),
     add("second", 9, "2026-01-02", 2),
     add("same-a", 9, "2026-01-02", 3),
@@ -251,4 +264,81 @@ it("合併跨批次的存款補位差異，保留備註、不同時間與同日�
     { id: "same-b", note: null },
     { id: "second", note: null },
   ]);
+});
+
+it("寫入前保留同批長短摘要各自的交易與備註，回溯外僅有日期不合併", async () => {
+  const db = harness.binding;
+  const accountId = "bank:cathaybk:test";
+  const descriptions = ["轉帳     配息", "轉帳 配息"];
+  const rows: Parameters<typeof appendCathayDepositTransactions>[0] = [];
+  appendCathayDepositTransactions(
+    rows,
+    descriptions.map((description) => ({
+      accountDate: "2026-01-01",
+      incomeAmt: 100,
+      description,
+    })),
+    accountId,
+    "TWD",
+  );
+  const now = "2026-01-02";
+  const account = bankAccountRecord(
+    "cathaybk",
+    { sourceId: accountId, currency: "TWD", accountType: "savings" },
+    now,
+  );
+  const legacy = rows.map((row) =>
+    bankTransactionRecord(
+      "cathaybk",
+      {
+        ...row,
+        sourceId: [
+          row.postedDate,
+          accountId,
+          row.amount,
+          row.description,
+          1,
+        ].join(":"),
+      },
+      now,
+    ),
+  );
+  await persistStagedSyncWrite(db, { records: [account, ...legacy] });
+  await db
+    .prepare(
+      "INSERT INTO bank_transaction_preferences (transaction_id,note,created_at,updated_at) VALUES (?, 'B', ?, ?)",
+    )
+    .bind(legacy[1].recordKey, now, now)
+    .run();
+  const check = async () =>
+    expect(
+      (
+        await db
+          .prepare(
+            "SELECT t.id,description,note FROM bank_transactions t LEFT JOIN bank_transaction_preferences p ON t.id=p.transaction_id ORDER BY description",
+          )
+          .all()
+      ).results,
+    ).toEqual(
+      descriptions.map((description, i) => ({
+        id: legacy[i].recordKey,
+        description,
+        note: i ? "B" : null,
+      })),
+    );
+  const { transactions, statements } = await prepareCathayDeposits(db, rows);
+  await persistStagedSyncWrite(db, {
+    records: transactions.map((t) =>
+      bankTransactionRecord("cathaybk", t, "2026-02-01"),
+    ),
+    afterPromoteStatements: statements,
+  });
+  await check();
+  await db
+    .prepare("UPDATE bank_transactions SET created_at='2026-01-03' WHERE id=?")
+    .bind(legacy[1].recordKey)
+    .run();
+  const history = await prepareCathayDeposits(db, []);
+  if (history.statements.length) await db.batch(history.statements);
+  await check();
 });
