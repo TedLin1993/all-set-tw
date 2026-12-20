@@ -17,6 +17,7 @@ import puppeteer, {
   type Page,
 } from "@cloudflare/puppeteer";
 import {
+  mergeFirstbankRecentPaymentResponses,
   parseFirstbankData,
   type FirstbankConfig,
   type FirstbankPayloads,
@@ -1850,34 +1851,8 @@ function storeCardResponse(
   const previous = captured[key];
   captured[key] =
     key === "recentPayments" && previous !== undefined
-      ? mergeRecentPaymentResponses(previous, payload)
+      ? mergeFirstbankRecentPaymentResponses(previous, payload)
       : payload;
-}
-
-function mergeRecentPaymentResponses(previous: unknown, next: unknown) {
-  if (!isRecord(previous) || !isRecord(next)) return next;
-  const previousContent = isRecord(previous.CONTENT)
-    ? previous.CONTENT
-    : isRecord(previous.content)
-      ? previous.content
-      : undefined;
-  const nextContent = isRecord(next.CONTENT)
-    ? next.CONTENT
-    : isRecord(next.content)
-      ? next.content
-      : undefined;
-  const previousRecords = previousContent?.Records ?? previousContent?.records;
-  const nextRecords = nextContent?.Records ?? nextContent?.records;
-  if (!Array.isArray(previousRecords) || !Array.isArray(nextRecords)) {
-    return next;
-  }
-  return {
-    ...next,
-    CONTENT: {
-      ...nextContent,
-      Records: [...previousRecords, ...nextRecords],
-    },
-  };
 }
 
 function cardResponseKey(url: string): CardPayloadKey | undefined {
