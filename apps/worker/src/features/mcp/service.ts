@@ -1,5 +1,7 @@
 import {
   EMPTY_INVESTMENT_SOURCE_ID,
+  isSnapshotStale,
+  MANUAL_CONNECTOR_ID,
   activityAmountTwd,
   activityCategoryTotalsTwd,
   activityDateKey,
@@ -22,6 +24,7 @@ import { getInvestmentPage } from "../investments/service";
 import { getManualAssets } from "../manual-assets/service";
 import { loadPaymentReminders } from "../notifications/service";
 import { calculateCurrentFinancialSnapshot } from "../sync/reports/repository";
+import { listSyncJobs } from "../sync/scheduling/repository";
 import { getSyncJobs } from "../sync/scheduling/service";
 import { parseKeysetPagination } from "../../platform/http";
 import { resolveMonthDateRange } from "../../platform/month-range";
@@ -36,7 +39,27 @@ const HOLDINGS_LIMIT = 500;
 export class McpToolInputError extends Error {}
 
 export async function getFinancialOverview(db: D1Database) {
-  const snapshot = await calculateCurrentFinancialSnapshot(db);
+  const [snapshot, jobs] = await Promise.all([
+    calculateCurrentFinancialSnapshot(db),
+    listSyncJobs(db),
+  ]);
+  const now = new Date();
+  const sources = jobs
+    .filter(
+      ({ configured, scope, connectorId }) =>
+        configured &&
+        scope === "all" &&
+        connectorCatalog[connectorId]?.capabilities.some(
+          (capability) =>
+            capability === "bank_balance_snapshot" ||
+            capability === "investment_position",
+        ),
+    )
+    .map(({ connectorId, lastSuccessAt }) => ({
+      connectorId,
+      lastSuccessAt,
+      stale: isSnapshotStale(lastSuccessAt, now),
+    }));
   return {
     currency: "TWD",
     assets: snapshot.assetsTwd,
@@ -45,6 +68,14 @@ export async function getFinancialOverview(db: D1Database) {
     netWorth:
       snapshot.assetsTwd - snapshot.creditCardDebtTwd - snapshot.loanDebtTwd,
     missingExchangeRateCurrencies: snapshot.missingCurrencies,
+    dataQuality: {
+      sources,
+      debtBalancesComplete: snapshot.debtBalancesComplete,
+      incomplete:
+        !snapshot.debtBalancesComplete ||
+        snapshot.missingCurrencies.length > 0 ||
+        sources.some((source) => source.stale),
+    },
   };
 }
 
@@ -253,7 +284,12 @@ export async function searchActivities(
       ...(item.stalePending ? { stalePending: true } : {}),
       status: item.status,
       ...(item.manual
-        ? { manualTransactionId: item.transactionId }
+        ? {
+            manualTransactionId: item.transactionId,
+            externalId: item.transactionId?.slice(
+              MANUAL_CONNECTOR_ID.length + 1,
+            ),
+          }
         : item.transactionId
           ? {
               transactionId: item.transactionId,

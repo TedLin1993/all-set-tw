@@ -29,6 +29,19 @@ describe("MCP list_api_endpoints", () => {
         if (!endpoint.note) missing.push(`${endpoint.method} ${endpoint.path}`);
     }
 
+    expect(
+      listApiEndpoints(api, undefined, { query: "交易分類", method: "PUT" }),
+    ).toMatchObject({
+      endpoints: [
+        { method: "PUT", path: "/classification/overrides/:targetType/*" },
+      ],
+    });
+    expect(
+      listApiEndpoints(api, "classification", {
+        query: "OVERRIDES",
+        method: "GET",
+      }),
+    ).toMatchObject({ endpoints: [] });
     expect(total).toBeGreaterThan(0);
     // 新增 API 時在 features/mcp/api.ts 的 ENDPOINT_NOTES 補上說明。
     expect(missing).toEqual([]);

@@ -202,7 +202,11 @@ const API_USAGE =
  * 不帶 resource 時只回各類別的端點清單；帶 resource（路徑第一段，例如 bank）時
  * 才回該類端點的用途與 body 格式，資料來源 ID 與帳密欄位在 connectors。
  */
-export function listApiEndpoints(api: ApiApp, resource?: string) {
+export function listApiEndpoints(
+  api: ApiApp,
+  resource?: string,
+  filters: { query?: string; method?: ApiMethod } = {},
+) {
   const seen = new Set<string>();
   const byResource = new Map<string, { method: string; path: string }[]>();
   for (const { method, path } of api.routes) {
@@ -213,8 +217,13 @@ export function listApiEndpoints(api: ApiApp, resource?: string) {
     const name = path.split("/")[1] ?? "";
     byResource.set(name, [...(byResource.get(name) ?? []), { method, path }]);
   }
+  const keyword = filters.query?.toLowerCase();
   const selected =
-    resource === undefined ? undefined : byResource.get(resource);
+    resource !== undefined
+      ? byResource.get(resource)
+      : filters.query || filters.method
+        ? [...byResource.values()].flat()
+        : undefined;
   if (!selected)
     return {
       usage: `${API_USAGE}以 resource 指定下列其中一類，取得端點的用途、query 與 body 格式。`,
@@ -230,13 +239,22 @@ export function listApiEndpoints(api: ApiApp, resource?: string) {
   return {
     usage: API_USAGE,
     sync: SYNC_USAGE,
-    endpoints: selected.map(({ method, path }) => ({
-      method,
-      path,
-      ...(connectorRouteNote(path) ?? {
-        note: ENDPOINT_NOTES[`${method} ${path}`],
-      }),
-    })),
+    endpoints: selected
+      .filter(
+        (endpoint) => !filters.method || endpoint.method === filters.method,
+      )
+      .map(({ method, path }) => ({
+        method,
+        path,
+        ...(connectorRouteNote(path) ?? {
+          note: ENDPOINT_NOTES[`${method} ${path}`],
+        }),
+      }))
+      .filter(
+        ({ path, note }) =>
+          !keyword ||
+          [path, note].some((value) => value?.toLowerCase().includes(keyword)),
+      ),
     ...(resource === "connectors"
       ? {
           connectors: Object.values(connectorCatalog).map((entry) => ({
