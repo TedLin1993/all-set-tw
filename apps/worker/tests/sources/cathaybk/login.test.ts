@@ -1,6 +1,9 @@
 import { TimeoutError } from "@cloudflare/puppeteer";
 import { describe, expect, it, vi } from "vitest";
-import { dismissCathaySystemMessageIfPresent } from "../../../src/sources/cathaybk/connector";
+import {
+  dismissCathaySystemMessageIfPresent,
+  isCathayCaptchaRejected,
+} from "../../../src/sources/cathaybk/connector";
 
 type DismissPage = Parameters<typeof dismissCathaySystemMessageIfPresent>[0];
 
@@ -41,12 +44,38 @@ describe("國泰登入公告", () => {
       ).resolves.toBe(buttons.length > 0);
       for (const button of buttons) expect(button.click).toHaveBeenCalledOnce();
       expect(page.waitForSelector).toHaveBeenCalledTimes(
-        buttons.length ? 1 : 0,
+        buttons.length ? 2 : 0,
       );
       // 關掉後記下旗標，同一頁的下一次檢查不再等公告出現。
       expect(page.evaluate).toHaveBeenCalledTimes(buttons.length ? 1 : 0);
     },
   );
+
+  it("遮罩暫時擋住公告時可再點，等遮罩消失才完成", async () => {
+    const { page, buttons } = noticePage(["我知道了"]);
+    const click = buttons[0]!.click;
+    click.mockRejectedValueOnce(
+      new Error("Node is covered by <div> at the click point"),
+    );
+    await expect(
+      dismissCathaySystemMessageIfPresent(page as unknown as DismissPage),
+    ).resolves.toBe(true);
+    expect(click).toHaveBeenCalledTimes(2);
+    expect(page.waitForSelector).toHaveBeenCalledWith(
+      ".modal-backdrop",
+      expect.objectContaining({ hidden: true }),
+    );
+  });
+
+  it("無法確認點擊結果時不重試", async () => {
+    const { page, buttons } = noticePage(["我知道了"]);
+    const click = buttons[0]!.click;
+    click.mockRejectedValueOnce(new TimeoutError("逾時"));
+    await expect(
+      dismissCathaySystemMessageIfPresent(page as unknown as DismissPage),
+    ).rejects.toThrow("逾時");
+    expect(click).toHaveBeenCalledOnce();
+  });
 
   it("公告動畫結束前不點擊", async () => {
     const { page, buttons } = noticePage(["下一則", "我知道了"], "fading");
@@ -82,5 +111,17 @@ describe("國泰登入公告", () => {
       expect(page.waitForSelector).not.toHaveBeenCalled();
       expect(page.evaluate).not.toHaveBeenCalled();
     }
+  });
+});
+
+describe("國泰圖形驗證碼", () => {
+  // 只有銀行明確回覆驗證碼錯誤（尚未送出帳密）才換圖重試；其他原因重試可能累積帳密錯誤。
+  it.each([
+    [[{ field: "ImageCheckCode", text: "圖形驗證碼輸入錯誤" }], true],
+    [[{ field: "ImageCheckCode", text: "請輸入圖形驗證碼" }], false],
+    [[{ field: "PasswordKeyin", text: "請輸入6至16位密碼英數混合" }], false],
+    [[], false],
+  ])("未送出登入時只有驗證碼錯誤可重試：%j", (messages, retryable) => {
+    expect(isCathayCaptchaRejected(messages)).toBe(retryable);
   });
 });

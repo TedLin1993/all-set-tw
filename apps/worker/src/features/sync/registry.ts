@@ -62,6 +62,7 @@ import {
   type ChbSyncOverrides,
 } from "../../sources/chb/sync";
 import {
+  prepareCathayCaptchaSession,
   syncCathaybk,
   type CathaySyncOverrides,
 } from "../../sources/cathaybk/sync";
@@ -130,10 +131,16 @@ const firstbankSyncBodySchema = z.object({
     .optional(),
 });
 
-const cathaySyncBodySchema = z.object({
-  otp: z.string().min(1).optional(),
-  otpChannel: z.enum(["email", "sms"]).optional(),
-});
+const cathaySyncBodySchema = z
+  .object({
+    captcha: z
+      .string()
+      .regex(/^\d{5}$/)
+      .optional(),
+    otp: z.string().min(1).optional(),
+    otpChannel: z.enum(["email", "sms"]).optional(),
+  })
+  .refine((value) => !(value.captcha && (value.otp || value.otpChannel)));
 
 const ctbcSyncBodySchema = z
   .object({
@@ -245,6 +252,10 @@ export const connectorRuntimeRegistry: Record<
     syncBody: {
       schema: cathaySyncBodySchema,
       invalidMessage: "Cathay sync options are invalid.",
+    },
+    challenge: {
+      prepare: prepareCathayCaptchaSession,
+      failureCode: "CATHAY_CAPTCHA_FAILED",
     },
   },
   ctbc: {

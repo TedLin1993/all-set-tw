@@ -1,14 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
-import { encryptJson } from "../../../src/platform/crypto";
+import { decryptJson, encryptJson } from "../../../src/platform/crypto";
 import type { Env } from "../../../src/platform/env";
+import type { SyncEnv } from "../../../src/features/sync/execution";
+import {
+  ManualCaptchaRequiredError,
+  NeedsUserActionError,
+} from "../../../src/features/sync/errors";
 import {
   bankAccountRecord,
   creditCardBillRecord,
 } from "../../../src/features/sync/record-mapper";
 import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 
-const mocks = vi.hoisted(() => ({ createCathaybkConnector: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  createCathaybkConnector: vi.fn(),
+  prepareCathayCaptcha: vi.fn(),
+}));
 
 vi.mock("../../../src/sources/cathaybk/connector", async () => {
   const actual = await vi.importActual<
@@ -17,10 +25,18 @@ vi.mock("../../../src/sources/cathaybk/connector", async () => {
   return {
     ...actual,
     createCathaybkConnector: mocks.createCathaybkConnector,
+    prepareCathayCaptcha: mocks.prepareCathayCaptcha,
   };
 });
 
-import { syncCathaybk } from "../../../src/sources/cathaybk/sync";
+import {
+  CathayAutoCaptchaFailedError,
+  CathayManualCaptchaRejectedError,
+} from "../../../src/sources/cathaybk/connector";
+import {
+  prepareCathayCaptchaSession,
+  syncCathaybk,
+} from "../../../src/sources/cathaybk/sync";
 
 let harness: Awaited<ReturnType<typeof createTestD1>>;
 let env: Env;
@@ -324,5 +340,119 @@ describe("Cathay current unpaid bill reconciliation", () => {
       paid_amount: 0,
       is_paid: 0,
     });
+  });
+});
+
+describe("Cathay manual captcha fallback", () => {
+  async function storedConfig() {
+    const row = await env.DB.prepare(
+      "SELECT encrypted_config FROM connector_settings WHERE connector_id = 'cathaybk'",
+    ).first<{ encrypted_config: string }>();
+    return decryptJson<Record<string, unknown>>(row!.encrypted_config, key);
+  }
+
+  it("自動辨識耗盡時轉為 ManualCaptchaRequiredError 並保留信任裝置 cookie", async () => {
+    const encrypted = await encryptJson(
+      {
+        userId: "A123456789",
+        account: "syntheticacct",
+        password: "synthetic",
+        sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+      },
+      key,
+    );
+    await env.DB.prepare(
+      "UPDATE connector_settings SET encrypted_config = ? WHERE connector_id = 'cathaybk'",
+    )
+      .bind(encrypted)
+      .run();
+
+    mocks.createCathaybkConnector.mockReturnValue({
+      sync: vi
+        .fn()
+        .mockRejectedValue(
+          new CathayAutoCaptchaFailedError(
+            "國泰世華自動登入已送出 3 次，驗證碼仍遭拒絕，請改用人工驗證。",
+          ),
+        ),
+    });
+
+    await expect(syncCathaybk(env, "manual")).rejects.toBeInstanceOf(
+      ManualCaptchaRequiredError,
+    );
+    expect(await storedConfig()).toMatchObject({
+      sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+      sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+    });
+  });
+
+  it("準備人工驗證碼保存暫時工作階段，排程同步不沿用，錯誤時清除工作階段但保留信任裝置", async () => {
+    const encrypted = await encryptJson(
+      {
+        userId: "A123456789",
+        account: "syntheticacct",
+        password: "synthetic",
+        sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+      },
+      key,
+    );
+    await env.DB.prepare(
+      "UPDATE connector_settings SET encrypted_config = ? WHERE connector_id = 'cathaybk'",
+    )
+      .bind(encrypted)
+      .run();
+
+    mocks.prepareCathayCaptcha.mockResolvedValue({
+      browserSessionId: "captcha-session-1",
+      browserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      captchaDigitCount: 5,
+      captchaImage: "data:image/png;base64,AAAA",
+    });
+
+    const prepared = await prepareCathayCaptchaSession(
+      env as unknown as SyncEnv,
+    );
+    expect(prepared).toEqual({
+      captchaImage: "data:image/png;base64,AAAA",
+      expiresAt: "2027-01-01T00:02:00.000Z",
+      digitCount: 5,
+      captchaKind: "numeric",
+    });
+    expect(await storedConfig()).toMatchObject({
+      sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+      captchaBrowserSessionId: "captcha-session-1",
+      captchaBrowserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      captchaDigitCount: 5,
+    });
+
+    // 排程同步不得沿用人工驗證碼工作階段。
+    const scheduledSync = vi.fn().mockResolvedValue(connectorResult(false));
+    mocks.createCathaybkConnector.mockReturnValue({ sync: scheduledSync });
+    await syncCathaybk(env, "scheduled");
+    expect(scheduledSync.mock.calls[0]?.[0]).not.toHaveProperty(
+      "captchaBrowserSessionId",
+    );
+
+    // 人工驗證碼被拒絕時清除暫時工作階段，但不清除信任裝置 cookie。
+    mocks.createCathaybkConnector.mockReturnValue({
+      sync: vi
+        .fn()
+        .mockRejectedValue(
+          new CathayManualCaptchaRejectedError(
+            "國泰世華圖形驗證碼輸入錯誤，請重新取得驗證碼。",
+          ),
+        ),
+    });
+    await expect(
+      syncCathaybk(env, "manual", { captcha: "12345" }),
+    ).rejects.toBeInstanceOf(NeedsUserActionError);
+    const afterFailure = await storedConfig();
+    expect(afterFailure).toMatchObject({
+      sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+    });
+    expect(afterFailure).not.toHaveProperty("captchaBrowserSessionId");
+    expect(afterFailure).not.toHaveProperty("captcha");
   });
 });

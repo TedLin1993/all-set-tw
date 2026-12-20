@@ -14,6 +14,7 @@
     verifying,
     syncing = false,
     expiresIn,
+    showGuide = true,
     onVerify,
     onRefresh,
   }: {
@@ -26,6 +27,7 @@
     verifying: boolean;
     syncing?: boolean;
     expiresIn?: number;
+    showGuide?: boolean;
     onVerify: () => void;
     onRefresh: () => void;
   } = $props();
@@ -141,17 +143,20 @@
   {@render captchaPanel()}
 {/if}
 
-<details
-  class="mt-3 rounded-md border border-ink/10 bg-paper text-sm text-ink/70"
->
-  <summary class="cursor-pointer select-none px-3 py-2 font-medium text-ink/80"
-    >使用說明</summary
+{#if showGuide}
+  <details
+    class="mt-3 rounded-md border border-ink/10 bg-paper text-sm text-ink/70"
   >
-  <ol class="list-decimal space-y-1.5 px-3 pb-3 pt-1 pl-8">
-    <li>先儲存登入憑證；機密欄位只會加密保存，不會重新顯示。</li>
-    {#each guide as item (item)}<li>{item}</li>{/each}
-  </ol>
-</details>
+    <summary
+      class="cursor-pointer select-none px-3 py-2 font-medium text-ink/80"
+      >使用說明</summary
+    >
+    <ol class="list-decimal space-y-1.5 px-3 pb-3 pt-1 pl-8">
+      <li>先儲存登入憑證；機密欄位只會加密保存，不會重新顯示。</li>
+      {#each guide as item (item)}<li>{item}</li>{/each}
+    </ol>
+  </details>
+{/if}
 
 {#if connectorId !== "nextbank"}
   {@render captchaPanel()}

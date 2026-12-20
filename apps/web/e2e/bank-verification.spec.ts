@@ -581,6 +581,180 @@ test("國泰選擇簡訊驗證，驗證碼錯誤可重輸並完成首次同步",
   ]);
 });
 
+test("國泰自動驗證碼失敗轉人工輸入，送出後可接續額外驗證完成同步", async ({
+  page,
+}) => {
+  const expiresAt = new Date(Date.now() + 120_000).toISOString();
+  const settings = {
+    configured: true,
+    credentialsComplete: true,
+    sessionAvailable: false,
+    verificationPending: false,
+    verificationChannel: null as "email" | "sms" | null,
+    verificationExpiresAt: null as string | null,
+  };
+  const job = {
+    id: "cathaybk:all",
+    connectorId: "cathaybk",
+    scope: "all",
+    configured: true,
+    enabled: true,
+    running: false,
+    scheduleMode: "inherit",
+    intervalMinutes: 60,
+    preferredTime: "06:00",
+    preferredWeekdays: [1],
+    lastStatus: null as string | null,
+    lastError: null as string | null,
+    lastErrorCode: null as string | null,
+    lastRunAt: null as string | null,
+    lastSuccessAt: null as string | null,
+    manualRun: null as Record<string, unknown> | null,
+  };
+  const requests: unknown[] = [];
+  let captchaCalls = 0;
+  await page.route("**/api/**", async (route) => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname;
+    if (!path.startsWith("/api/")) return route.continue();
+    if (path === "/api/connectors/cathaybk/captcha") {
+      captchaCalls += 1;
+      return route.fulfill({
+        json: {
+          captchaImage:
+            "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
+          expiresAt,
+          digitCount: 5,
+          captchaKind: "numeric",
+        },
+      });
+    }
+    if (path === "/api/connectors/cathaybk/sync") {
+      const body = request.postDataJSON() ?? {};
+      requests.push(body);
+      if (Object.keys(body).length === 0) {
+        job.lastStatus = "needs_user_action";
+        job.lastError =
+          "國泰世華自動登入已送出 3 次，驗證碼仍遭拒絕，請改用人工驗證。";
+        job.lastErrorCode = "MANUAL_CAPTCHA_REQUIRED";
+        job.lastRunAt = new Date().toISOString();
+        job.manualRun = {
+          id: "manual-run-captcha",
+          status: "needs_user_action",
+          errorCode: job.lastErrorCode,
+          lastError: job.lastError,
+          createdAt: job.lastRunAt,
+          completedAt: job.lastRunAt,
+        };
+        return route.fulfill({
+          status: 202,
+          json: {
+            success: true,
+            connectorId: "cathaybk",
+            scope: "all",
+            status: "queued",
+            runId: "manual-run-captcha",
+          },
+        });
+      }
+      if (body.captcha) {
+        settings.verificationExpiresAt = expiresAt;
+        return route.fulfill({
+          status: 400,
+          json: {
+            success: false,
+            error: {
+              code: "CATHAY_OTP_CHANNEL_REQUIRED",
+              message: "國泰世華要求額外驗證，請選擇 Email 或簡訊接收驗證碼。",
+            },
+          },
+        });
+      }
+      if (body.otpChannel && !body.otp) {
+        settings.verificationPending = true;
+        settings.verificationChannel = body.otpChannel;
+        return route.fulfill({
+          status: 400,
+          json: {
+            success: false,
+            error: {
+              code: "CATHAY_EMAIL_OTP_REQUIRED",
+              message: "請輸入 Email 驗證碼。",
+            },
+          },
+        });
+      }
+      Object.assign(settings, {
+        sessionAvailable: true,
+        verificationPending: false,
+        verificationChannel: null,
+        verificationExpiresAt: null,
+      });
+      job.lastStatus = "success";
+      job.lastError = null;
+      job.lastErrorCode = null;
+      job.lastSuccessAt = new Date().toISOString();
+      job.lastRunAt = job.lastSuccessAt;
+      return route.fulfill({
+        json: { success: true, records: 1, cursorUpdated: true },
+      });
+    }
+    const data =
+      path === "/api/runtime"
+        ? { demoMode: false }
+        : path === "/api/sync-jobs"
+          ? [job]
+          : path.endsWith("/settings")
+            ? settings
+            : path === "/api/sync-schedule"
+              ? {
+                  intervalMinutes: 60,
+                  preferredTime: "06:00",
+                  preferredWeekday: 1,
+                  preferredWeekdays: [1],
+                }
+              : path === "/api/notifications/config"
+                ? { enabled: false }
+                : path === "/api/bank"
+                  ? { accounts: [], transactions: [] }
+                  : [];
+    return route.fulfill({ json: data });
+  });
+
+  await page.goto("/#/data-sources");
+  await page
+    .getByRole("button", { name: "管理國泰世華銀行", exact: true })
+    .click();
+  const details = page.getByRole("region", { name: "連接器詳情" });
+  await details.getByRole("button", { name: "同步", exact: true }).click();
+  const captchaInput = details.getByPlaceholder("5 位數字驗證碼");
+  await expect(captchaInput).toBeVisible();
+  expect(captchaCalls).toBe(1);
+  await captchaInput.fill("12345");
+  await details
+    .getByRole("button", { name: "驗證並同步", exact: true })
+    .click();
+  await expect(
+    details.getByText("需要額外驗證", { exact: true }),
+  ).toBeVisible();
+  await details
+    .getByRole("button", { name: "使用 Email", exact: true })
+    .click();
+  await details
+    .getByRole("textbox", { name: "驗證碼後 6 位數字" })
+    .fill("654321");
+  await details
+    .getByRole("button", { name: "驗證並完成首次同步", exact: true })
+    .click();
+  await expect(details.getByText("狀態：正常", { exact: true })).toBeVisible();
+  expect(requests).toEqual([
+    {},
+    { captcha: "12345" },
+    { otpChannel: "email" },
+    { otp: "654321", otpChannel: "email" },
+  ]);
+});
+
 test("兆豐簡訊 OTP 錯誤可原地重輸，驗證後完成同步", async ({ page }) => {
   const job = {
     id: "megabank:all",
