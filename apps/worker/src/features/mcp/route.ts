@@ -4,12 +4,12 @@ import {
   originValidationResponse,
 } from "@modelcontextprotocol/server";
 import {
-  CASH_FLOW_INCLUSIONS,
   connectorCatalog,
   PAYMENT_REMINDER_DAYS,
   type ConnectorId,
 } from "@taiwan-fin-hub/shared";
 import { z } from "zod";
+import { activityFilters, analyzeActivities, analysisSchema } from "./analysis";
 import { sanitizeDatabaseError } from "../../db";
 import type { Env } from "../../platform/env";
 import { honoFactory } from "../../platform/hono";
@@ -39,7 +39,6 @@ import {
   searchActivities,
 } from "./service";
 
-const isoDate = z.iso.date();
 const CONNECTOR_IDS = Object.keys(connectorCatalog) as [
   ConnectorId,
   ...ConnectorId[],
@@ -93,7 +92,7 @@ function createServer(
     { name: "all-set-tw", version: "0.1.0" },
     {
       instructions:
-        "日期以台灣時間為準。月收支優先用 get_monthly_cash_flow，明細用 search_activity。資料過舊或不完整時說明限制。經使用者同意才同步或變更資料，背景同步完成後再查詢。",
+        "日期以台灣時間為準。月收支用 get_monthly_cash_flow，分組統計用 analyze_activity，明細用 search_activity。資料過舊或不完整時說明限制。經使用者同意才同步或變更資料，背景同步完成後再查詢。",
     },
   );
 
@@ -159,51 +158,25 @@ function createServer(
   );
 
   server.registerTool(
+    "analyze_activity",
+    {
+      description:
+        "統計指定起訖日內的收入或支出（含頭尾，最多 12 個月份，資料多時按季分查）。預設只計入收支，支出為正、退款為負，台幣金額按目前匯率換算，缺匯率略過並列出。關鍵字命中品項時統計整筆活動。商家取發票賣方或交易對象，未合併別名。查逐筆明細用 search_activity。",
+      inputSchema: analysisSchema,
+      annotations: READ_ONLY,
+    },
+    (input) =>
+      jsonResult("analyze_activity", () => analyzeActivities(db, input)),
+  );
+
+  server.registerTool(
     "search_activity",
     {
       description:
         "依日期或關鍵字查活動，無 query 須帶 from。由新到舊每頁 30 筆，truncated 時以 nextCursor 續查。amount 原幣負數為支出，金額篩選按目前匯率換算台幣，缺匯率略過。交易附 transactionId、hasMatchedInvoice，手動記錄附 externalId 供修改、manualTransactionId 供刪除。",
       inputSchema: z
         .object({
-          query: z
-            .string()
-            .trim()
-            .min(1)
-            .max(200)
-            .optional()
-            .describe("關鍵字，例如商家、品項、帳戶名稱或備註內容。"),
-          category: z
-            .string()
-            .trim()
-            .min(1)
-            .max(100)
-            .optional()
-            .describe("分類名稱，須與結果的 category 完全相同，例如餐飲。"),
-          from: isoDate.optional().describe("起始日期 YYYY-MM-DD（含）。"),
-          to: isoDate.optional().describe("結束日期 YYYY-MM-DD（含）。"),
-          source: z
-            .enum(["all", "bank", "card", "invoice", "manual"])
-            .optional()
-            .describe(
-              "bank 為存款帳戶、card 為信用卡、invoice 為電子發票、manual 為手動記錄的現金收支。",
-            ),
-          flow: z.enum(["all", "income", "expense"]).optional(),
-          minAmount: z
-            .number()
-            .nonnegative()
-            .optional()
-            .describe("活動總額絕對值下限（新台幣，含）。"),
-          maxAmount: z
-            .number()
-            .nonnegative()
-            .optional()
-            .describe("活動總額絕對值上限（新台幣，含）。"),
-          cashFlowInclusion: z
-            .enum(CASH_FLOW_INCLUSIONS)
-            .optional()
-            .describe(
-              "all 查全部活動（預設），included 只查計入收支，excluded 只查不計入收支。",
-            ),
+          ...activityFilters,
           cursor: z
             .string()
             .max(500)

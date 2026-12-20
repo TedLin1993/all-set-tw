@@ -1,6 +1,10 @@
 import { activityDateKey } from "@taiwan-fin-hub/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
+import {
+  analyzeActivities,
+  analysisSchema,
+} from "../../../src/features/mcp/analysis";
 import { activityRoutes } from "../../../src/features/activity/route";
 import {
   linkInvoiceToTransaction,
@@ -199,6 +203,41 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     expect(range.months[2]).toEqual(october);
   });
 
+  it("分析跨月配對只計扣款一次，搜尋品項時仍採用實付金額", async () => {
+    const input = analysisSchema.parse({
+      from: "2026-08-01",
+      to: "2026-10-31",
+      flow: "expense",
+      groupBy: ["month"],
+    });
+    expect((await analyzeActivities(db, input)).groups).toEqual([
+      {
+        group: { month: "2026-10" },
+        count: 2,
+        sum: 980,
+        min: 480,
+        max: 500,
+        average: 490,
+      },
+    ]);
+    expect(
+      (
+        await analyzeActivities(db, {
+          ...input,
+          from: "2026-10-01",
+          query: "範例補充包",
+          groupBy: ["merchant", "source"],
+          metrics: ["sum", "count"],
+        })
+      ).groups,
+    ).toEqual([
+      { group: { merchant: "範例商店", source: "bank" }, count: 1, sum: 500 },
+    ]);
+    expect(
+      analysisSchema.safeParse({ ...input, from: "2025-10-01" }).success,
+    ).toBe(false);
+  });
+
   it("MCP 省略關鍵字時列出日期範圍內的活動，並可依分類名稱篩選", async () => {
     const dates = { from: "2026-10-01", to: "2026-10-31" };
     const all = await searchActivities(db, {
@@ -348,6 +387,20 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
         "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, created_at, updated_at) VALUES ('page-0', 1, '2025-12-31', '2025-12-31')",
       )
       .run();
+    const analysis = await analyzeActivities(db, {
+      from: "2025-11-01",
+      to: "2025-12-31",
+      flow: "expense",
+      groupBy: ["month"],
+      orderBy: "count",
+      limit: 1,
+      metrics: ["count", "sum"],
+    });
+    expect(analysis).toMatchObject({
+      totalGroups: 2,
+      truncated: true,
+      groups: [{ group: { month: "2025-12" }, count: 123, sum: 7749 }],
+    });
     const search = async (filter: string) => {
       const response = await activityRoutes.request(
         "/activity/search?maxAmount=2&to=2025-12-31" + filter,

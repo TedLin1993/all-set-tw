@@ -142,34 +142,8 @@ export async function searchActivity(
       accountMap,
       invoiceMatches,
     );
-    if (input.q && batchInvoices.length) {
-      const lines = await listInvoiceItems(
-        db,
-        batchInvoices.map(({ id }) => id),
-        input.q,
-      );
-      const byInvoice = new Map(
-        items
-          .filter((item) => item.invoiceId)
-          .map((item) => [item.invoiceId, item]),
-      );
-      for (const {
-        invoiceId,
-        description,
-        quantity,
-        unitPrice,
-        amount,
-      } of lines) {
-        const item = byInvoice.get(invoiceId);
-        if (item)
-          (item.matchedInvoiceLines ??= []).push({
-            description,
-            quantity,
-            unitPrice,
-            amount,
-          });
-      }
-    }
+    if (input.q && batchInvoices.length)
+      await attachMatchingInvoiceLines(db, items, input.q);
     const eligible = input.recurringOnly
       ? new Set(transactions.filter(canUseRecurringSource).map((t) => t.id))
       : undefined;
@@ -250,4 +224,28 @@ export async function searchActivity(
           })
         : null,
   };
+}
+
+export async function attachMatchingInvoiceLines(
+  db: D1Database,
+  items: ActivityItem[],
+  query: string,
+) {
+  const byInvoice = new Map(
+    items.flatMap((item) =>
+      item.invoiceId ? [[item.invoiceId, item] as const] : [],
+    ),
+  );
+
+  const lines = await listInvoiceItems(db, [...byInvoice.keys()], query);
+  for (const { invoiceId, description, quantity, unitPrice, amount } of lines) {
+    const item = byInvoice.get(invoiceId);
+    if (item)
+      (item.matchedInvoiceLines ??= []).push({
+        description,
+        quantity,
+        unitPrice,
+        amount,
+      });
+  }
 }

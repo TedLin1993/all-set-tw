@@ -318,15 +318,16 @@ Request (/mcp)
 
 查詢工具在 `features/mcp/service.ts` 沿用既有 service 與 `shared/` 計算，不另寫查詢或金額邏輯：
 
-| 工具                       | 沿用的計算                                                                                                                                                              |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `get_financial_overview`   | `sync/reports` 的 `calculateCurrentFinancialSnapshot`，淨資產公式與總覽頁相同，另以 `listSyncJobs` 的最後成功時間和待繳款項共用的 48 小時判準標示來源新鮮度             |
-| `list_accounts`            | `bank` 的 `getBankAccounts` 與 `manual-assets`                                                                                                                          |
-| `list_investment_holdings` | `investments` 的最新持倉，排除來源沒有持倉時寫入的零值佔位列                                                                                                            |
-| `get_monthly_cash_flow`    | `activity` 的 `getActivityItemsInRange` 與 `shared/activity/flow.ts` 的收支加總；帶 `from`、`to` 時一次讀取整段區間再逐月加總                                           |
-| `search_activity`          | `activity` 的 `searchActivity`，分頁 cursor 與 `GET /activity/search` 相同；關鍵字可省略（須帶 `from`），分類以顯示名稱篩選，配對後依台幣金額與收支統計設定篩選，再分頁 |
-| `get_upcoming_payments`    | `notifications` 的 `loadPaymentReminders`                                                                                                                               |
-| `get_sync_status`          | `sync/scheduling` 的 `getSyncJobs`，只列已設定的來源                                                                                                                    |
+| 工具                       | 沿用的計算                                                                                                                                                                         |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `get_financial_overview`   | `sync/reports` 的 `calculateCurrentFinancialSnapshot`，淨資產公式與總覽頁相同，另以 `listSyncJobs` 的最後成功時間和待繳款項共用的 48 小時判準標示來源新鮮度                        |
+| `list_accounts`            | `bank` 的 `getBankAccounts` 與 `manual-assets`                                                                                                                                     |
+| `list_investment_holdings` | `investments` 的最新持倉，排除來源沒有持倉時寫入的零值佔位列                                                                                                                       |
+| `get_monthly_cash_flow`    | `activity` 的 `getActivityItemsInRange` 與 `shared/activity/flow.ts` 的收支加總；帶 `from`、`to` 時一次讀取整段區間再逐月加總                                                      |
+| `analyze_activity`         | `mcp/analysis.ts` 沿用 `getActivityItemsInRange` 的配對與去重、搜尋的發票品項比對和 `shared/activity` 的篩選與匯率換算，按指定維度彙總後才排序、限制組數，帳戶 ID 僅供區分同名帳戶 |
+| `search_activity`          | `activity` 的 `searchActivity`，分頁 cursor 與 `GET /activity/search` 相同；關鍵字可省略（須帶 `from`），分類以顯示名稱篩選，配對後依台幣金額與收支統計設定篩選，再分頁            |
+| `get_upcoming_payments`    | `notifications` 的 `loadPaymentReminders`                                                                                                                                          |
+| `get_sync_status`          | `sync/scheduling` 的 `getSyncJobs`，只列已設定的來源                                                                                                                               |
 
 - 查詢工具的帳號只留末四碼，不回傳內部 ID、`raw_payload` 與來源設定；`search_activity` 例外附上銀行與信用卡交易的 `transactionId` 或手動記錄的 `externalId`、`manualTransactionId`，供 AI 助理修改或刪除。`query_api` 與 `call_api` 回傳與網頁版相同的完整回應。
 - 活動標題與 App 畫面相同，銀行沒有提供摘要時可能是交易附言；帳號遮蔽由各來源在正規化時負責。

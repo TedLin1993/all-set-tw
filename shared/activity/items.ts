@@ -162,6 +162,12 @@ export function buildActivityItems(
           .join(" · "),
         institutionName,
         accountName,
+        accountId: t.accountId,
+        accountLast4: accountLast4 ?? undefined,
+        merchant:
+          matchedInvoice?.sellerName?.trim() ||
+          t.counterparty?.trim() ||
+          undefined,
         amount: t.amount,
         currency: t.currency,
         category: t.classification?.label ?? "未分類",
@@ -188,6 +194,7 @@ export function buildActivityItems(
         source: "invoice" as const,
         date: i.invoiceDate,
         dateHasTime: isActivityDateTime(i.invoiceDate),
+        merchant: i.sellerName?.trim() || undefined,
         title: i.sellerName ?? "電子發票",
         subtitle: i.invoiceNumber ?? "",
         institutionName: "電子發票",
