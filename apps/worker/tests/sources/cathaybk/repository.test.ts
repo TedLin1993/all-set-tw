@@ -190,155 +190,153 @@ describe("Cathay unpaid current bill reconciliation", () => {
   });
 });
 
-it("合併跨批次的存款補位差異，保留備註、不同時間與同日多筆交易", async () => {
-  const db = harness.binding;
-  const add = (
-    id: string,
-    spaces: number,
-    day: string,
-    occurrence = 1,
-    time = "09:00:00",
-  ) =>
-    db
-      .prepare(
-        `INSERT INTO bank_transactions
-      (id,connector_id,account_id,source_id,posted_date,authorized_at,amount,currency,created_at,updated_at)
-      VALUES (?, 'cathaybk','account-1',?,'2026-01-01',?,100,'TWD',?,?)`,
-      )
-      .bind(
-        id,
-        `2026-01-01T09:00:00Z:bank:cathaybk:test:100:轉帳${" ".repeat(spaces)}配息:${occurrence}`,
-        `2026-01-01T${time}Z`,
-        day,
-        day,
-      );
-  const repair = async (incoming: string[] = []) =>
-    (
-      await prepareCathayDeposits(
-        db,
-        incoming.map((sourceId) => ({
-          sourceId,
-          accountId: "bank:cathaybk:test",
-          amount: 100,
-          currency: "TWD",
-        })),
-      )
-    ).statements;
-  const incoming = "2026-01-01T09:00:00Z:bank:cathaybk:test:100:轉帳 配息:1";
-  await add("long", 9, "2026-01-02").run();
-  expect(await repair()).toEqual([]);
-  expect((await repair([incoming])).length).toBeGreaterThan(0);
-  await db.batch([
-    add("short", 3, "2026-02-02"),
-    add("middle", 5, "2026-01-15"),
-    add("other-time", 3, "2026-02-02", 2, "12:00:00"),
-    add("second", 9, "2026-01-02", 2),
-    add("same-a", 9, "2026-01-02", 3),
-    add("same-b", 3, "2026-01-02", 3),
-    db.prepare(`INSERT INTO bank_transaction_preferences (transaction_id,note,created_at,updated_at)
-      VALUES ('short','保留備註','2026-02-03','2026-02-03')`),
-  ]);
-  await db.batch(await repair());
-  expect(
-    await db
-      .prepare("SELECT transaction_id FROM bank_transaction_preferences")
-      .first("transaction_id"),
-  ).toBe("long");
-  await db.batch([
-    add("canonical", 1, "2026-03-02"),
-    ...(await repair([incoming])),
-  ]);
-  expect(
-    (
-      await db
+describe("國泰存款補位變動", () => {
+  const accountId = "bank:cathaybk:test";
+  function deposits(widths: number[], timed = false) {
+    const rows: Parameters<typeof appendCathayDepositTransactions>[0] = [];
+    appendCathayDepositTransactions(
+      rows,
+      widths.map((width) => ({
+        txnDateTime: timed ? "2026-01-01T09:00:00Z" : "2026-01-01",
+        incomeAmt: 100,
+        description: "轉帳" + " ".repeat(width) + "配息",
+      })),
+      accountId,
+      "TWD",
+    );
+    return rows;
+  }
+
+  async function write(
+    rows: ReturnType<typeof deposits>,
+    day: number,
+    legacy = false,
+  ) {
+    const db = harness.binding;
+    const now = new Date(Date.UTC(2026, 0, day)).toISOString();
+    const { transactions, statements } = legacy
+      ? {
+          transactions: rows.map((row) => ({
+            ...row,
+            sourceId: [
+              row.postedDate,
+              accountId,
+              row.amount,
+              row.description,
+              1,
+            ].join(":"),
+          })),
+          statements: [],
+        }
+      : await prepareCathayDeposits(db, rows);
+    const records = transactions.map((tx) =>
+      bankTransactionRecord("cathaybk", tx, now),
+    );
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "cathaybk",
+          { sourceId: accountId, currency: "TWD", accountType: "savings" },
+          now,
+        ),
+        ...records,
+      ],
+      afterPromoteStatements: statements,
+    });
+    return records.map((row) => row.recordKey);
+  }
+  async function saved() {
+    return (
+      await harness.binding
         .prepare(
-          `SELECT t.id,p.note FROM bank_transactions t
-    LEFT JOIN bank_transaction_preferences p ON p.transaction_id=t.id ORDER BY t.id`,
+          `
+      SELECT t.id, description, note FROM bank_transactions t
+      LEFT JOIN bank_transaction_preferences p ON t.id=p.transaction_id
+      ORDER BY description`,
         )
         .all()
-    ).results,
-  ).toEqual([
-    { id: "canonical", note: "保留備註" },
-    { id: "other-time", note: null },
-    { id: "same-a", note: null },
-    { id: "same-b", note: null },
-    { id: "second", note: null },
-  ]);
-});
+    ).results;
+  }
+  async function note(id: string) {
+    await harness.binding
+      .prepare(
+        `INSERT INTO bank_transaction_preferences (transaction_id,note,created_at,updated_at)
+      VALUES (?, '保留備註', '2026-01-02','2026-01-02')`,
+      )
+      .bind(id)
+      .run();
+  }
 
-it("寫入前保留同批長短摘要各自的交易與備註，回溯外僅有日期不合併", async () => {
-  const db = harness.binding;
-  const accountId = "bank:cathaybk:test";
-  const descriptions = ["轉帳     配息", "轉帳 配息"];
-  const rows: Parameters<typeof appendCathayDepositTransactions>[0] = [];
-  appendCathayDepositTransactions(
-    rows,
-    descriptions.map((description) => ({
-      accountDate: "2026-01-01",
-      incomeAmt: 100,
-      description,
-    })),
-    accountId,
-    "TWD",
-  );
-  const now = "2026-01-02";
-  const account = bankAccountRecord(
-    "cathaybk",
-    { sourceId: accountId, currency: "TWD", accountType: "savings" },
-    now,
-  );
-  const legacy = rows.map((row) =>
-    bankTransactionRecord(
-      "cathaybk",
+  it("單筆舊交易在補位縮短後只保留一筆，後續同步沿用同一 ID", async () => {
+    const [old] = await write(deposits([7]), 1, true);
+    await note(old);
+    const [target] = await write(deposits([3]), 2);
+    expect(await write(deposits([7]), 3)).toEqual([target]);
+    expect(await saved()).toEqual([
       {
-        ...row,
-        sourceId: [
-          row.postedDate,
-          accountId,
-          row.amount,
-          row.description,
-          1,
-        ].join(":"),
+        id: target,
+        description: deposits([7])[0].description,
+        note: "保留備註",
       },
-      now,
-    ),
-  );
-  await persistStagedSyncWrite(db, { records: [account, ...legacy] });
-  await db
-    .prepare(
-      "INSERT INTO bank_transaction_preferences (transaction_id,note,created_at,updated_at) VALUES (?, 'B', ?, ?)",
-    )
-    .bind(legacy[1].recordKey, now, now)
-    .run();
-  const check = async () =>
-    expect(
-      (
-        await db
-          .prepare(
-            "SELECT t.id,description,note FROM bank_transactions t LEFT JOIN bank_transaction_preferences p ON t.id=p.transaction_id ORDER BY description",
-          )
-          .all()
-      ).results,
-    ).toEqual(
-      descriptions.map((description, i) => ({
-        id: legacy[i].recordKey,
-        description,
-        note: i ? "B" : null,
-      })),
-    );
-  const { transactions, statements } = await prepareCathayDeposits(db, rows);
-  await persistStagedSyncWrite(db, {
-    records: transactions.map((t) =>
-      bankTransactionRecord("cathaybk", t, "2026-02-01"),
-    ),
-    afterPromoteStatements: statements,
+    ]);
   });
-  await check();
-  await db
-    .prepare("UPDATE bank_transactions SET created_at='2026-01-03' WHERE id=?")
-    .bind(legacy[1].recordKey)
-    .run();
-  const history = await prepareCathayDeposits(db, []);
-  if (history.statements.length) await db.batch(history.statements);
-  await check();
+
+  it("僅本次唯一回傳時，將只有日期的舊列與備註移到既有正規化列", async () => {
+    const [old] = await write(deposits([7]), 1, true);
+    await note(old);
+    const [target] = await write(deposits([1]), 2, true);
+    await write([], 3);
+    expect(await saved()).toHaveLength(2);
+    const current = deposits([3]);
+    await write(current, 4);
+    expect(await saved()).toEqual([
+      { id: target, description: current[0].description, note: "保留備註" },
+    ]);
+  });
+
+  it("本次唯一明細有精確時間時分輪合併三個舊版本", async () => {
+    const [old] = await write(deposits([9], true), 1, true);
+    await note(old);
+    await write(deposits([5], true), 2, true);
+    await write(deposits([3], true), 3, true);
+    await write([], 4);
+    expect(await saved()).toHaveLength(3);
+    const current = deposits([3], true);
+    const [target] = await write(current, 5);
+    expect(await saved()).toEqual([
+      { id: target, description: current[0].description, note: "保留備註" },
+    ]);
+  });
+
+  it("同批兩種摘要保留各自的 ID 與備註，不因回溯期結束合併", async () => {
+    const rows = deposits([7, 1], true);
+    const [a] = await write([rows[0]], 1, true);
+    const [b] = await write([rows[1]], 2, true);
+    await note(b);
+    expect(await write(rows, 3)).toEqual([a, b]);
+    await write(deposits([2]), 4);
+    expect(
+      (await saved()).filter((row) => row.id === a || row.id === b),
+    ).toEqual([
+      { id: a, description: rows[0].description, note: null },
+      { id: b, description: rows[1].description, note: "保留備註" },
+    ]);
+  });
+
+  it("同批十筆重送不按文字順序重排交易 ID", async () => {
+    const rows = deposits(Array(10).fill(3));
+    const ids = await write(rows, 1);
+    expect(await write(rows, 2)).toEqual(ids);
+    expect(await saved()).toHaveLength(10);
+  });
+
+  it("同批新交易與補位改變的舊交易均寫入，不以舊列數量略過明細", async () => {
+    await write(deposits([7]), 1, true);
+    const rows = deposits([5, 3]);
+    const ids = await write(rows, 2);
+    expect(await write(rows, 3)).toEqual(ids);
+    expect((await saved()).map((row) => row.description)).toEqual(
+      deposits([7, 5, 3]).map((row) => row.description),
+    );
+  });
 });

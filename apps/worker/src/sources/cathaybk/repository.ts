@@ -62,6 +62,7 @@ interface StoredDeposit {
   source_id: string;
   description: string | null;
   created_at: string;
+  updated_at: string;
   authorized_at: string | null;
 }
 
@@ -80,105 +81,85 @@ function groupKey(sourceId: string) {
   return sourceId.replace(/ {2,}/g, " ").replace(/:\d+$/, "");
 }
 
-// 同批多筆原本可能各自編為 :1。先保留原摘要對應的 ID，剩餘項目才分配序號。
-function preserveDepositIds(incoming: Transaction[], stored: StoredDeposit[]) {
-  const available = [...stored];
-  const unmatched: Transaction[] = [];
-  const result: Transaction[] = [];
-  for (const tx of incoming) {
-    const index = available.findIndex(
-      (row) => row.description === tx.description,
-    );
-    if (index < 0) {
-      unmatched.push(tx);
-      continue;
-    }
-    const [row] = available.splice(index, 1);
-    result.push({ ...tx, sourceId: row.source_id });
-  }
-  // 未能辨識的舊列保留原狀，只為超過既有筆數的明細建立新列。
-  const reserved = new Set(stored.map((row) => row.source_id));
-  let occurrence = 1;
-  for (const tx of unmatched.slice(available.length)) {
-    const key = groupKey(tx.sourceId);
-    while (reserved.has(`${key}:${occurrence}`)) occurrence++;
-    result.push({ ...tx, sourceId: `${key}:${occurrence++}` });
-  }
-  return result;
-}
-
-function ambiguous(rows: StoredDeposit[]) {
-  // 同一批次已同時出現，或有多個僅靠日期無法辨別的版本。
-  return (
-    new Set(rows.map((row) => row.created_at)).size !== rows.length ||
-    (rows.length > 1 &&
-      rows.some((row) => (row.authorized_at?.length ?? 0) <= 10))
+// 有歧義時不遷移。先保留 ID 與摘要皆相符的明細，其餘按舊版原摘要編號。
+function originalDepositKeys(current: Transaction[], stored: StoredDeposit[]) {
+  const existing = new Map(
+    stored.map((row) => [row.source_id, row.description]),
   );
+  const used = new Set(
+    current
+      .filter((tx) => existing.get(tx.sourceId) === tx.description)
+      .map((tx) => tx.sourceId),
+  );
+  return current.map((tx) => {
+    if (existing.get(tx.sourceId) === tx.description) return tx;
+    const key = [tx.postedDate, tx.accountId, tx.amount, tx.description].join(
+      ":",
+    );
+    let occurrence = 1;
+    while (
+      used.has(`${key}:${occurrence}`) ||
+      (existing.has(`${key}:${occurrence}`) &&
+        existing.get(`${key}:${occurrence}`) !== tx.description)
+    )
+      occurrence++;
+    const sourceId = `${key}:${occurrence}`;
+    used.add(sourceId);
+    return { ...tx, sourceId };
+  });
 }
 
 export async function prepareCathayDeposits(
   db: D1Database,
   incoming: Transaction[],
 ) {
-  const isDeposit = (tx: Transaction) =>
-    tx.accountId.startsWith("bank:cathaybk:");
-  const transactions = incoming.filter((tx) => !isDeposit(tx));
-  const groups = groupByKey(incoming.filter(isDeposit), (tx) =>
-    groupKey(tx.sourceId),
+  const deposits = incoming.filter((tx) =>
+    tx.accountId.startsWith("bank:cathaybk:"),
   );
-
-  // 只讀有補位的歷史列、其正規化目標，以及同批多筆可能撞到的舊序號。
-  const multiple = [...groups.values()]
-    .filter((rows) => rows.length > 1)
-    .flatMap((rows) => rows.map((t) => t.sourceId));
+  if (!deposits.length) return { transactions: incoming, statements: [] };
+  const dates = [...new Set(deposits.map((tx) => tx.postedDate))];
   const { results } = await db
     .prepare(
-      `WITH RECURSIVE collapsed(original, normalized) AS (
-    SELECT source_id, source_id FROM bank_transactions
+      `
+    SELECT source_id, description, created_at, updated_at, authorized_at
+    FROM bank_transactions
     WHERE connector_id = 'cathaybk' AND source_id LIKE '____-__-__%:bank:cathaybk:%'
-      AND instr(source_id, '  ') > 0
-    UNION ALL
-    SELECT original, replace(normalized, '  ', ' ') FROM collapsed
-    WHERE instr(normalized, '  ') > 0
-  )
-  SELECT source_id, description, created_at, authorized_at FROM bank_transactions
-  WHERE connector_id = 'cathaybk' AND source_id IN (
-    SELECT original FROM collapsed UNION SELECT normalized FROM collapsed WHERE instr(normalized,'  ') = 0
-    UNION SELECT value FROM json_each(?)
-  ) ORDER BY created_at, source_id`,
+      AND posted_date IN (SELECT value FROM json_each(?))
+    ORDER BY created_at`,
     )
-    .bind(JSON.stringify(multiple))
+    .bind(JSON.stringify(dates))
     .all<StoredDeposit>();
 
   const history = groupByKey(results, (row) => groupKey(row.source_id));
+  const groups = groupByKey(deposits, (tx) => groupKey(tx.sourceId));
+  const replacements = new Map<Transaction, Transaction>();
   const rounds: Array<[source: string, target: string][]> = [];
-  for (const [key, rows] of history) {
-    const current = groups.get(key) ?? [];
-    const versions = groupByKey(rows, (row) =>
-      row.source_id.replace(/ {2,}/g, " "),
-    );
+  for (const [key, current] of groups) {
+    const stored = history.get(key);
+    if (!stored) continue;
+    const target = current[0].sourceId;
+    const sources = stored.filter((row) => row.source_id !== target);
+    // 同批曾共存、時間不同、已有不同序號或多個舊版本缺少精確時間時，不推測配對。
     if (
       current.length > 1 ||
-      current.some((tx) => ambiguous(versions.get(tx.sourceId) ?? []))
+      stored.some(
+        (row) =>
+          !row.source_id.endsWith(":1") ||
+          row.authorized_at !== (current[0].authorizedAt ?? null),
+      ) ||
+      new Set(stored.map((row) => row.created_at)).size < stored.length ||
+      new Set(stored.map((row) => row.updated_at)).size < stored.length ||
+      (sources.length > 1 && (current[0].authorizedAt?.length ?? 0) <= 10)
     ) {
-      transactions.push(...preserveDepositIds(current, rows));
-      groups.delete(key);
+      originalDepositKeys(current, stored).forEach((tx, i) =>
+        replacements.set(current[i], tx),
+      );
       continue;
     }
-    for (const [normalized, list] of versions) {
-      if (ambiguous(list)) continue;
-      const active = current.some((tx) => tx.sourceId === normalized);
-      const target =
-        active || list.some((row) => row.source_id === normalized)
-          ? normalized
-          : list[0].source_id;
-      const sources = list.filter((row) => row.source_id !== target);
-      sources.forEach((row, index) => {
-        (rounds[index] ??= []).push([row.source_id, target]);
-      });
-    }
+    sources.forEach((row, index) => {
+      (rounds[index] ??= []).push([row.source_id, target]);
+    });
   }
-  for (const group of groups.values()) transactions.push(...group);
 
   // 每輪每個目標只接收一筆，批次內重新核對交易與使用者設定，避免多對一被拒絕。
   const statements = rounds.flatMap((pairs) =>
@@ -194,5 +175,8 @@ export async function prepareCathayDeposits(
       JSON.stringify(pairs),
     ),
   );
-  return { transactions, statements };
+  return {
+    transactions: incoming.map((tx) => replacements.get(tx) ?? tx),
+    statements,
+  };
 }
