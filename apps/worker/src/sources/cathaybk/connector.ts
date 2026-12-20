@@ -2324,7 +2324,10 @@ export function appendCathayDepositTransactions(
     const desc =
       [d.description, d.memo].filter(Boolean).join(" ").trim() ||
       "國泰世華交易";
-    const key = [date, accountId, amount, desc].join(":");
+    // 國泰近期與歷史明細的摘要補位長度不同，僅在識別交易時折疊半形空白。
+    const key = [date, accountId, amount, desc.replace(/ {2,}/g, " ")].join(
+      ":",
+    );
     const occ = (seen.get(key) ?? 0) + 1;
     seen.set(key, occ);
     target.push({

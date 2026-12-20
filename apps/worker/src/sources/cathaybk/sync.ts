@@ -58,6 +58,7 @@ import {
 } from "../../features/net-worth/service";
 import {
   deactivateMissingCathayLoanAccountsStatement,
+  prepareCathayDeposits,
   reconcileCathayUnpaidCurrentBillStatements,
 } from "./repository";
 
@@ -318,7 +319,12 @@ export async function syncCathaybk(
 
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
-  const bankTransactions = result.bankTransactions ?? [];
+  const { transactions: bankTransactions, statements: depositMerges } =
+    bankAccounts.some((account) =>
+      account.sourceId.startsWith("bank:cathaybk:"),
+    )
+      ? await prepareCathayDeposits(env.DB, result.bankTransactions ?? [])
+      : { transactions: result.bankTransactions ?? [], statements: [] };
   const creditCardBills = result.creditCardBills ?? [];
   const loanAccounts = bankAccounts.filter(
     (account) =>
@@ -420,6 +426,7 @@ export async function syncCathaybk(
               ),
             ]
           : []),
+        ...depositMerges,
         ...reconcileCathayUnpaidCurrentBillStatements(
           env.DB,
           currentUnpaidBillIds,

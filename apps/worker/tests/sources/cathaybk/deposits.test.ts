@@ -13,6 +13,29 @@ const accountId = `bank:cathaybk:${accountNumber}`;
 // queryStatus 的 NoData／Fail 分別顯示查無交易／查詢錯誤；查詢天數包含首尾。
 // 帳號、日期與金額皆為合成資料，不代表已驗證真實帳務或瀏覽器查詢時序。
 describe("國泰存款同步核心保障", () => {
+  it("摘要補位改變仍沿用相同 ID，保留原文與同批重複交易", () => {
+    const collect = (descriptions: string[]) => {
+      const rows: Parameters<typeof appendCathayDepositTransactions>[0] = [];
+      appendCathayDepositTransactions(
+        rows,
+        descriptions.map((description) => ({
+          accountDate: "2026-09-01",
+          incomeAmt: 100,
+          description,
+        })),
+        accountId,
+        "TWD",
+      );
+      return rows;
+    };
+    const recent = "轉帳       TEST        基金配息";
+    const history = "轉帳   TEST    基金配息";
+    const rows = collect([recent, history]);
+    expect(rows[0]?.description).toBe(recent);
+    expect(rows[0]?.sourceId).toBe(collect([history])[0]?.sourceId);
+    expect(rows[1]?.sourceId).not.toBe(rows[0]?.sourceId);
+  });
+
   it("新回應解析保留收入與支出方向，接受銀行前置補零的帳號", () => {
     const details = parseCathayDepositTransactions(
       {
