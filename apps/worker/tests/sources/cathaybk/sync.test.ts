@@ -4,6 +4,7 @@ import { decryptJson, encryptJson } from "../../../src/platform/crypto";
 import type { Env } from "../../../src/platform/env";
 import type { SyncEnv } from "../../../src/features/sync/execution";
 import {
+  ConnectorSettingsChangedError,
   ManualCaptchaRequiredError,
   NeedsUserActionError,
 } from "../../../src/features/sync/errors";
@@ -352,13 +353,14 @@ describe("Cathay manual captcha fallback", () => {
   }
 
   it("自動辨識耗盡時轉為 ManualCaptchaRequiredError 並保留信任裝置 cookie", async () => {
+    const sessionExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
     const encrypted = await encryptJson(
       {
         userId: "A123456789",
         account: "syntheticacct",
         password: "synthetic",
         sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
-        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+        sessionExpiresAt,
       },
       key,
     );
@@ -383,18 +385,20 @@ describe("Cathay manual captcha fallback", () => {
     );
     expect(await storedConfig()).toMatchObject({
       sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
-      sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+      sessionExpiresAt,
     });
   });
 
-  it("準備人工驗證碼保存暫時工作階段，排程同步不沿用，錯誤時清除工作階段但保留信任裝置", async () => {
+  it("準備人工驗證碼保存暫時工作階段，排程同步不沿用且不覆蓋，錯誤時清除工作階段但保留信任裝置", async () => {
+    const sessionExpiresAt = new Date(Date.now() + 86_400_000).toISOString();
+    const captchaExpiresAt = new Date(Date.now() + 120_000).toISOString();
     const encrypted = await encryptJson(
       {
         userId: "A123456789",
         account: "syntheticacct",
         password: "synthetic",
         sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
-        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
+        sessionExpiresAt,
       },
       key,
     );
@@ -406,7 +410,7 @@ describe("Cathay manual captcha fallback", () => {
 
     mocks.prepareCathayCaptcha.mockResolvedValue({
       browserSessionId: "captcha-session-1",
-      browserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      browserSessionExpiresAt: captchaExpiresAt,
       captchaDigitCount: 5,
       captchaImage: "data:image/png;base64,AAAA",
     });
@@ -416,14 +420,14 @@ describe("Cathay manual captcha fallback", () => {
     );
     expect(prepared).toEqual({
       captchaImage: "data:image/png;base64,AAAA",
-      expiresAt: "2027-01-01T00:02:00.000Z",
+      expiresAt: captchaExpiresAt,
       digitCount: 5,
       captchaKind: "numeric",
     });
     expect(await storedConfig()).toMatchObject({
       sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
       captchaBrowserSessionId: "captcha-session-1",
-      captchaBrowserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      captchaBrowserSessionExpiresAt: captchaExpiresAt,
       captchaDigitCount: 5,
     });
 
@@ -432,8 +436,8 @@ describe("Cathay manual captcha fallback", () => {
       ...connectorResult(false),
       cursor: JSON.stringify({
         sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
-        sessionExpiresAt: "2027-01-01T00:00:00.000Z",
-        syncedAt: "2026-12-20T00:00:00.000Z",
+        sessionExpiresAt,
+        syncedAt: new Date().toISOString(),
       }),
     });
     mocks.createCathaybkConnector.mockReturnValue({ sync: scheduledSync });
@@ -443,11 +447,66 @@ describe("Cathay manual captcha fallback", () => {
     );
     expect(await storedConfig()).toMatchObject({
       captchaBrowserSessionId: "captcha-session-1",
-      captchaBrowserSessionExpiresAt: "2027-01-01T00:02:00.000Z",
+      captchaBrowserSessionExpiresAt: captchaExpiresAt,
       captchaDigitCount: 5,
     });
 
-    // 人工驗證碼被拒絕時清除暫時工作階段，但不清除信任裝置 cookie。
+    // 同步期間設定若已變更，排程寫回不可把舊的 CAPTCHA 工作階段寫回覆蓋新設定。
+    const updatedEncrypted = await encryptJson(
+      {
+        userId: "A123456789",
+        account: "updatedacct",
+        password: "new-password",
+      },
+      key,
+    );
+    mocks.createCathaybkConnector.mockReturnValue({
+      sync: vi.fn().mockImplementation(async () => {
+        await env.DB.prepare(
+          "UPDATE connector_settings SET encrypted_config = ? WHERE connector_id = 'cathaybk'",
+        )
+          .bind(updatedEncrypted)
+          .run();
+        return {
+          ...connectorResult(false),
+          cursor: JSON.stringify({
+            sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+            sessionExpiresAt,
+            syncedAt: new Date().toISOString(),
+          }),
+        };
+      }),
+    });
+    await expect(syncCathaybk(env, "scheduled")).rejects.toBeInstanceOf(
+      ConnectorSettingsChangedError,
+    );
+    const afterConcurrentUpdate = await storedConfig();
+    expect(afterConcurrentUpdate).toMatchObject({
+      account: "updatedacct",
+      password: "new-password",
+    });
+    expect(afterConcurrentUpdate).not.toHaveProperty("captchaBrowserSessionId");
+
+    // 還原含工作階段的設定後，驗證人工驗證碼被拒絕時清除暫時工作階段但保留信任裝置。
+    await env.DB.prepare(
+      "UPDATE connector_settings SET encrypted_config = ? WHERE connector_id = 'cathaybk'",
+    )
+      .bind(
+        await encryptJson(
+          {
+            userId: "A123456789",
+            account: "syntheticacct",
+            password: "synthetic",
+            sessionCookies: '[{"name":"CUB.eBank.DeviceId","value":"trusted"}]',
+            sessionExpiresAt,
+            captchaBrowserSessionId: "captcha-session-1",
+            captchaBrowserSessionExpiresAt: captchaExpiresAt,
+            captchaDigitCount: 5,
+          },
+          key,
+        ),
+      )
+      .run();
     mocks.createCathaybkConnector.mockReturnValue({
       sync: vi
         .fn()

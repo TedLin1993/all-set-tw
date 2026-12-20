@@ -16,6 +16,7 @@ import {
   splitConnectorCursorState,
 } from "../../features/sync/connector-state";
 import {
+  ConnectorSettingsChangedError,
   ManualCaptchaRequiredError,
   NeedsUserActionError,
 } from "../../features/sync/errors";
@@ -37,7 +38,6 @@ import {
   CathayOtpSessionExpiredError,
 } from "./connector";
 import {
-  updateConnectorEncryptedConfig,
   updateConnectorEncryptedConfigIfCurrent,
   connectorStateStatement,
   linkCanonicalBankAccountsStatement,
@@ -248,6 +248,19 @@ export async function syncCathaybk(
       ...stripFields(stored, CAPTCHA_CHALLENGE_FIELDS),
       ...preservedCaptcha,
     };
+    const saveIfCurrent = async (nextConfig: Record<string, unknown>) => {
+      const saved = await updateConnectorEncryptedConfigIfCurrent(
+        env.DB,
+        connectorId,
+        settings.encrypted_config,
+        await encryptJson(nextConfig, configEncryptionKey(env)),
+      );
+      if (!saved) {
+        throw new ConnectorSettingsChangedError(
+          "國泰世華設定在同步期間已變更，請重新同步。",
+        );
+      }
+    };
 
     if (error instanceof CathayOtpChannelRequiredError) {
       delete cleaned.sessionCookies;
@@ -256,32 +269,20 @@ export async function syncCathaybk(
       cleaned.browserSessionExpiresAt = error.browserSessionExpiresAt;
       delete cleaned.otp;
       delete cleaned.otpChannel;
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(cleaned, configEncryptionKey(env)),
-      );
+      await saveIfCurrent(cleaned);
       throw error;
     }
 
     if (error instanceof CathayOtpRequiredError) {
       cleaned.otpChannel = error.channel;
       delete cleaned.otp;
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(cleaned, configEncryptionKey(env)),
-      );
+      await saveIfCurrent(cleaned);
       throw error;
     }
 
     if (error instanceof CathayOtpInvalidError) {
       delete cleaned.otp;
-      await updateConnectorEncryptedConfig(
-        env.DB,
-        connectorId,
-        await encryptJson(cleaned, configEncryptionKey(env)),
-      );
+      await saveIfCurrent(cleaned);
       throw error;
     }
 
@@ -295,11 +296,7 @@ export async function syncCathaybk(
       delete cleaned.sessionCookies;
       delete cleaned.sessionExpiresAt;
     }
-    await updateConnectorEncryptedConfig(
-      env.DB,
-      connectorId,
-      await encryptJson(cleaned, configEncryptionKey(env)),
-    );
+    await saveIfCurrent(cleaned);
 
     if (error instanceof CathayAutoCaptchaFailedError) {
       throw new ManualCaptchaRequiredError(error.message);
@@ -353,6 +350,10 @@ export async function syncCathaybk(
   const currentUnpaidBillIds = creditCardBills
     .filter((bill) => bill.isPaid === false && isCathayCurrentBill(bill.raw))
     .map((bill) => creditCardBillRecord(connectorId, bill, now).recordKey);
+  const settingsGuard = {
+    connectorId,
+    encryptedConfig: settings.encrypted_config,
+  } as const;
   const finalizeStatements: D1PreparedStatement[] = [];
   let persistedCursor: string | undefined;
 
@@ -384,6 +385,7 @@ export async function syncCathaybk(
         serializePublicConfig(connectorId, config),
         persistedCursor,
         now,
+        settings.encrypted_config,
       ),
     );
   }
@@ -398,9 +400,10 @@ export async function syncCathaybk(
   try {
     newRecords = await persistStagedSyncWrite(env.DB, {
       records,
+      settingsGuard,
       afterPromoteStatements: [
         ...(bankAccounts.length > 0
-          ? [linkCanonicalBankAccountsStatement(env.DB)]
+          ? [linkCanonicalBankAccountsStatement(env.DB, settingsGuard)]
           : []),
         ...(result.loanOverviewComplete
           ? [
