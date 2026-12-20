@@ -800,24 +800,7 @@ function parseCreditCards(
     transactions.push(...cardTransactionRecords(bill.transactions));
   }
   transactions.push(...cardTransactionRecords(pending));
-  transactions.push(
-    ...payments.map((payment) => ({
-      accountId: cardAccountId(payment.cardKey),
-      sourceId: `firstbank:card:payment:${stableHash(`${payment.cardKey}|${payment.date}|${payment.amount}|${payment.currency}|${payment.description}`)}`,
-      postedDate: payment.date,
-      authorizedAt: payment.date,
-      amount: Math.abs(payment.amount),
-      currency: payment.currency,
-      description: payment.description,
-      status: "posted" as const,
-      raw: {
-        cardLast4: payment.cardKey === "main" ? undefined : payment.cardKey,
-        paymentDate: payment.date,
-        amount: Math.abs(payment.amount),
-        currency: payment.currency,
-      },
-    })),
-  );
+  transactions.push(...cardPaymentRecords(payments));
 
   const creditCardBills: CardParseResult["bills"] = bills.map((bill) => {
     const accountId = cardAccountId(bill.cardKey);
@@ -888,6 +871,35 @@ function parseCreditCards(
     transactions: dedupeBySourceId(transactions),
     bills: dedupeBySourceId(creditCardBills),
   };
+}
+
+function cardPaymentRecords(
+  payments: CardPayment[],
+): CardParseResult["transactions"] {
+  const occurrences = new Map<string, number>();
+  return payments.map((payment) => {
+    const identity = `firstbank:card:payment:${stableHash(`${payment.cardKey}|${payment.date}|${payment.amount}|${payment.currency}|${payment.description}`)}`;
+    const occurrence = (occurrences.get(identity) ?? 0) + 1;
+    occurrences.set(identity, occurrence);
+    return {
+      accountId: cardAccountId(payment.cardKey),
+      // 同日同額的合法分次繳款沒有可靠的付款識別欄位可區分；保留第一筆
+      // 既有 ID，後續以序號區分，避免交易清單與已繳金額筆數不一致。
+      sourceId: occurrence === 1 ? identity : `${identity}:${occurrence}`,
+      postedDate: payment.date,
+      authorizedAt: payment.date,
+      amount: Math.abs(payment.amount),
+      currency: payment.currency,
+      description: payment.description,
+      status: "posted" as const,
+      raw: {
+        cardLast4: payment.cardKey === "main" ? undefined : payment.cardKey,
+        paymentDate: payment.date,
+        amount: Math.abs(payment.amount),
+        currency: payment.currency,
+      },
+    };
+  });
 }
 
 function cardTransactionRecords(transactions: CardTransaction[]) {
@@ -1107,30 +1119,38 @@ function parseRecentPayments(payload: unknown): CardPayment[] {
 }
 
 function assignPaymentsToBills(bills: CardBill[], payments: CardPayment[]) {
-  const assigned = new Set<number>();
-  const sortedBills = [...bills].sort((left, right) =>
-    right.billingPeriod.localeCompare(left.billingPeriod),
+  // 銀行回應的付款順序不保證由舊到新；先依日期處理，才能判斷某筆付款
+  // 發生時，舊帳單是否已被先前付款繳清。
+  const chronologicalPayments = [...payments].sort((left, right) =>
+    left.date.localeCompare(right.date),
   );
-  for (const payment of payments) {
+  for (const payment of chronologicalPayments) {
     const paymentPeriod = payment.date.slice(0, 7);
-    const candidate =
-      sortedBills.find(
-        (bill) =>
-          !assigned.has(bills.indexOf(bill)) &&
-          bill.currency === payment.currency &&
-          bill.cardKey === payment.cardKey &&
-          (bill.billingPeriod === paymentPeriod ||
-            bill.paymentDueDate?.slice(0, 7) === paymentPeriod),
-      ) ||
-      sortedBills.find(
-        (bill) =>
-          !assigned.has(bills.indexOf(bill)) &&
-          bill.currency === payment.currency &&
-          bill.cardKey === payment.cardKey,
-      );
-    if (!candidate) continue;
-    const index = bills.indexOf(candidate);
-    assigned.add(index);
+    const cardBills = bills.filter(
+      (bill) =>
+        bill.currency === payment.currency && bill.cardKey === payment.cardKey,
+    );
+    const dueDateMatches = cardBills.filter(
+      (bill) => bill.paymentDueDate?.slice(0, 7) === paymentPeriod,
+    );
+    // 到期月份是比新帳單期別更強的證據，但只在唯一匹配時配款；找不到
+    // 明確帳單時不任意挑一張，避免舊繳款被配到新帳單。
+    const candidates =
+      dueDateMatches.length > 0
+        ? dueDateMatches
+        : cardBills.filter((bill) => bill.billingPeriod === paymentPeriod);
+    if (candidates.length !== 1) continue;
+    const candidate = candidates[0];
+    if (!candidate || isBillPaidInFull(candidate)) continue;
+    // 同月跨期時，付款日若已到新一期結帳日，款項可能是舊帳單的遲繳，
+    // 也可能是新帳單的提前繳款。付款紀錄沒有帳期識別，無法確認歸屬時
+    // 保留未知，不再只憑舊帳單的到期月份累加。
+    if (
+      dueDateMatches.length > 0 &&
+      hasNewerClosedBill(cardBills, candidate, payment.date)
+    ) {
+      continue;
+    }
     candidate.paidAmount = (candidate.paidAmount ?? 0) + payment.amount;
   }
   for (const bill of bills) {
@@ -1138,6 +1158,91 @@ function assignPaymentsToBills(bills: CardBill[], payments: CardPayment[]) {
       bill.isPaid = bill.paidAmount >= bill.statementAmount;
     }
   }
+}
+
+function isBillPaidInFull(bill: CardBill) {
+  return (
+    bill.statementAmount !== undefined &&
+    (bill.paidAmount ?? 0) >= bill.statementAmount
+  );
+}
+
+function hasNewerClosedBill(
+  cardBills: CardBill[],
+  candidate: CardBill,
+  paymentDate: string,
+) {
+  return cardBills.some(
+    (bill) =>
+      bill !== candidate &&
+      bill.billingPeriod > candidate.billingPeriod &&
+      bill.statementClosingDate !== undefined &&
+      bill.statementClosingDate <= paymentDate,
+  );
+}
+
+/**
+ * 合併多次 CMSQRY0006 回應。
+ *
+ * 目前解析契約沒有已確認的付款唯一識別欄位，不能只依日期、金額與卡號
+ * 去重，否則會刪掉同一回應內的合法同日同額分次繳款。因此以完整紀錄
+ * 內容為識別，跨回應取同一紀錄出現次數的最大值：重複或部分重疊的
+ * 回應不會灌高已繳金額，單一回應內本來就有的重複筆數則完整保留。
+ */
+export function mergeFirstbankRecentPaymentResponses(
+  previous: unknown,
+  next: unknown,
+) {
+  const previousRecords = recentPaymentResponseRecords(previous);
+  const nextRecords = recentPaymentResponseRecords(next);
+  if (!previousRecords || !nextRecords || !isRecord(next)) return next;
+
+  const represented = new Map<string, number>();
+  for (const record of previousRecords) {
+    const identity = canonicalJson(record);
+    represented.set(identity, (represented.get(identity) ?? 0) + 1);
+  }
+  const additionalRecords: unknown[] = [];
+  for (const record of nextRecords) {
+    const identity = canonicalJson(record);
+    const remaining = represented.get(identity) ?? 0;
+    if (remaining > 0) {
+      represented.set(identity, remaining - 1);
+    } else {
+      additionalRecords.push(record);
+    }
+  }
+
+  const nextContent = recordProperty(next, "CONTENT", "content");
+  if (!nextContent) return next;
+  return {
+    ...next,
+    CONTENT: {
+      ...nextContent,
+      Records: [...previousRecords, ...additionalRecords],
+    },
+  };
+}
+
+function recentPaymentResponseRecords(payload: unknown): unknown[] | undefined {
+  if (!isRecord(payload)) return undefined;
+  const content = recordProperty(payload, "CONTENT", "content");
+  if (!content) return undefined;
+  const records = property(content, "Records", "records");
+  return Array.isArray(records) ? records : undefined;
+}
+
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map((entry) => canonicalJson(entry)).join(",")}]`;
+  }
+  if (isRecord(value)) {
+    const entries = Object.keys(value)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`);
+    return `{${entries.join(",")}}`;
+  }
+  return JSON.stringify(value) ?? "undefined";
 }
 
 function signedCardAmount(rawAmount: number, description: string) {
