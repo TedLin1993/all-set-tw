@@ -25,6 +25,10 @@ import type {
 import { BANK_SYNC_MONTHS } from "../sync-window";
 import { reportSyncProgress } from "../sync-progress";
 import { retryPostLoginStep } from "../post-login-retry";
+import {
+  CaptchaUnreadableError,
+  runAutoCaptchaAttempts,
+} from "../captcha-retry";
 import { isNoCreditCardMessage } from "../credit-card-status";
 import {
   type CathaybkConfig,
@@ -57,6 +61,7 @@ import {
   type CathayLoanOverviewApiParseResult,
   type CathayLoanOverviewApiResponse,
 } from "./loan-overview-api";
+import { cleanCathayCaptcha } from "./captcha-image";
 
 const LOGIN_URL = "https://www.cathaybk.com.tw/MyBank/";
 const DEPOSIT_OVERVIEW_URL =
@@ -75,12 +80,78 @@ const API_FOREIGN_DEPOSIT_OVERVIEW = "R_ACCT_Q_OverView";
 const API_CARD_STATUS = "C_COM_Q_CardStatus";
 const API_CARD_LATEST_BILL = "C_CardInfo_Q_LatestBill";
 const OTP_SESSION_TTL_MS = 2 * 60 * 1000;
+const CAPTCHA_SESSION_TTL_MS = 2 * 60 * 1000;
 const TRUSTED_DEVICE_NAME = "ALL SET 同步";
 const OTP_SUBMIT_LABEL_PATTERN = /驗證|確認|確定|送出|登入/;
 const TRUST_DEVICE_CONTEXT_PATTERN =
   /登入安全再升級|立即啟用|信任裝置|設定裝置名稱|裝置名稱|裝置暱稱|確定加入/;
 const TRUST_DEVICE_CONFIRM_PATTERN =
   /確定加入|確認加入|完成設定|^確定$|^確認$|^完成$/;
+const CAPTCHA_DIGIT_COUNT = 5;
+
+/** 回傳辨識出的驗證碼；結果不符格式時拋出 CaptchaUnreadableError。 */
+export type RecognizeCathayCaptcha = (
+  imageBytes: ArrayBuffer,
+  contentType: string,
+  digitCount: number,
+) => Promise<string>;
+
+class CathayCaptchaRejectedError extends Error {
+  constructor() {
+    super("國泰世華圖形驗證碼錯誤。");
+    this.name = "CathayCaptchaRejectedError";
+  }
+}
+
+/** 自動辨識驗證碼失敗；sync.ts 轉為 ManualCaptchaRequiredError 改走人工驗證。 */
+export class CathayAutoCaptchaFailedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CathayAutoCaptchaFailedError";
+  }
+}
+
+/** 人工輸入的圖形驗證碼遭銀行拒絕、格式不符或遇到登出提示；不清除信任裝置 cookie。 */
+export class CathayManualCaptchaRejectedError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "CathayManualCaptchaRejectedError";
+  }
+}
+
+/** 人工輸入圖形驗證碼的 Browser session 已逾時或不存在；不清除信任裝置 cookie。 */
+export class CathayCaptchaSessionExpiredError extends Error {
+  constructor() {
+    super("國泰世華圖形驗證碼已逾時，請重新取得驗證碼。");
+    this.name = "CathayCaptchaSessionExpiredError";
+  }
+}
+
+/** 準備人工驗證碼時登入頁未出現驗證碼欄位。 */
+export class CathayNoCaptchaRequiredError
+  extends Error
+  implements SourceSyncErrorSource
+{
+  constructor() {
+    super("國泰世華登入頁目前未要求圖形驗證碼，請直接點「同步」。");
+    this.name = "CathayNoCaptchaRequiredError";
+  }
+
+  toSyncError(): SourceSyncError {
+    return {
+      status: 400,
+      code: "USER_ACTION_REQUIRED",
+      needsUserAction: false,
+    };
+  }
+}
+
+export type PreparedCathayCaptcha = {
+  browserSessionId: string;
+  browserSessionExpiresAt: string;
+  captchaDigitCount: number;
+  captchaImage: string;
+};
 
 export class CathayVerificationRequiredError
   extends Error
@@ -179,7 +250,10 @@ type Scraped = {
 
 type LoanScraped = Scraped & { loanOverviewComplete: boolean };
 
-export function createCathaybkConnector(browser?: Fetcher) {
+export function createCathaybkConnector(
+  browser?: Fetcher,
+  recognizeCaptcha?: RecognizeCathayCaptcha,
+) {
   return {
     id: "cathaybk" as const,
     name: "國泰世華銀行 Cathay United Bank",
@@ -206,7 +280,7 @@ export function createCathaybkConnector(browser?: Fetcher) {
         loanOverviewComplete,
         freshCookies,
         sessionExpiresAt,
-      } = await scrapeWithBrowser(browser, config);
+      } = await scrapeWithBrowser(browser, config, recognizeCaptcha);
 
       return {
         records: [],
@@ -228,14 +302,25 @@ export function createCathaybkConnector(browser?: Fetcher) {
 async function scrapeWithBrowser(
   browserBinding: Fetcher,
   config: CathaybkConfig,
+  recognizeCaptcha: RecognizeCathayCaptcha | undefined,
 ) {
-  const reconnecting = Boolean(config.browserSessionId);
+  const reconnectingOtp = Boolean(config.browserSessionId);
+  const reconnectingCaptcha =
+    !reconnectingOtp &&
+    Boolean(config.captchaBrowserSessionId && config.captcha);
   if (
-    reconnecting &&
+    reconnectingOtp &&
     (!config.browserSessionExpiresAt ||
       new Date(config.browserSessionExpiresAt) <= new Date())
   ) {
     throw new CathayOtpSessionExpiredError();
+  }
+  if (
+    reconnectingCaptcha &&
+    (!config.captchaBrowserSessionExpiresAt ||
+      new Date(config.captchaBrowserSessionExpiresAt) <= new Date())
+  ) {
+    throw new CathayCaptchaSessionExpiredError();
   }
 
   const syncWindowDays = BANK_SYNC_MONTHS * 30;
@@ -247,12 +332,23 @@ async function scrapeWithBrowser(
 
   try {
     console.log(
-      reconnecting
+      reconnectingOtp
         ? "[cathaybk] reconnecting to verification session"
-        : "[cathaybk] launching browser",
+        : reconnectingCaptcha
+          ? "[cathaybk] reconnecting to manual captcha session"
+          : "[cathaybk] launching browser",
     );
-    if (reconnecting) {
+    if (reconnectingOtp) {
       b = await connectCathayBrowser(browserBinding, config.browserSessionId!);
+      const pages = await b.pages();
+      page = pages[0] ?? (await b.newPage());
+      await page.setViewport({ width: 1280, height: 800 });
+    } else if (reconnectingCaptcha) {
+      b = await connectCathayBrowser(
+        browserBinding,
+        config.captchaBrowserSessionId!,
+        () => new CathayCaptchaSessionExpiredError(),
+      );
       const pages = await b.pages();
       page = pages[0] ?? (await b.newPage());
       await page.setViewport({ width: 1280, height: 800 });
@@ -315,7 +411,13 @@ async function scrapeWithBrowser(
       }
     } else {
       try {
-        await loginCathay(page, config, true);
+        await loginCathay(
+          page,
+          config,
+          true,
+          reconnectingCaptcha ? undefined : recognizeCaptcha,
+          reconnectingCaptcha ? config.captcha : undefined,
+        );
       } catch (error) {
         if (!(error instanceof CathayVerificationRequiredError)) throw error;
         const sessionId = b.sessionId();
@@ -479,19 +581,98 @@ function isCathayCookie(value: unknown): value is CookieParam {
   );
 }
 
+/** 人工驗證碼：開啟登入頁並還原信任裝置狀態，擷取圖形驗證碼後保留 Browser session。 */
+export async function prepareCathayCaptcha(
+  browserBinding: Fetcher | undefined,
+  config: CathaybkConfig,
+): Promise<PreparedCathayCaptcha> {
+  if (!config.userId || !config.account || !config.password) {
+    throw new CathayManualCaptchaRejectedError(
+      "請先填寫身分證字號、用戶代號與網銀密碼。",
+    );
+  }
+  if (!browserBinding) {
+    throw new Error("Cathay United Bank requires the BROWSER binding.");
+  }
+
+  let b: Browser | undefined;
+  let preserved = false;
+  try {
+    const prepared = await prepareBrowserLoginWithRetry({
+      binding: browserBinding,
+      connectorId: "cathaybk",
+      launchOptions: { keep_alive: CAPTCHA_SESSION_TTL_MS },
+      prepare: async (browser, observePage, _signal, _attempt, reportStage) => {
+        const pages = await browser.pages();
+        const page = pages[0] ?? (await browser.newPage());
+        observePage(page);
+        reportStage("configure_page");
+        await page.setViewport({ width: 1280, height: 800 });
+        reportStage("restore_session");
+        await restoreCathayTrustedState(page, config);
+        await prepareCathayLoginPage(page, reportStage);
+        reportStage("captcha");
+        if (!(await page.$("#ImageCheckCode"))) {
+          throw new CathayNoCaptchaRequiredError();
+        }
+        return readCathayCaptchaImage(page, "");
+      },
+    });
+    b = prepared.browser;
+    const sessionId = b.sessionId();
+    await b.disconnect();
+    preserved = true;
+    return {
+      browserSessionId: sessionId,
+      browserSessionExpiresAt: new Date(
+        Date.now() + CAPTCHA_SESSION_TTL_MS,
+      ).toISOString(),
+      captchaDigitCount: CAPTCHA_DIGIT_COUNT,
+      captchaImage: prepared.value.dataUrl,
+    };
+  } finally {
+    if (!preserved && b) {
+      await closeBrowserSession(browserBinding, b);
+    }
+  }
+}
+
 async function connectCathayBrowser(
   browserBinding: Fetcher,
   sessionId: string,
+  onExpired: () => Error = () => new CathayOtpSessionExpiredError(),
 ): Promise<Browser> {
   const sessions = await puppeteer.sessions(browserBinding).catch(() => []);
   const session = sessions.find(
     (candidate) => candidate.sessionId === sessionId,
   );
-  if (!session) throw new CathayOtpSessionExpiredError();
+  if (!session) throw onExpired();
   try {
     return await connectBrowserWithCancellation(browserBinding, sessionId);
   } catch {
-    throw new CathayOtpSessionExpiredError();
+    throw onExpired();
+  }
+}
+
+// Puppeteer 在送出滑鼠事件前檢查遮擋。只有此錯誤能確定尚未點擊。
+async function clickCathayLoginControl(
+  stage: string,
+  click: () => Promise<void>,
+) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await click();
+    } catch (error) {
+      if (
+        !(error instanceof Error) ||
+        !/^Node is covered by <[^>]+> at the click point$/.test(error.message)
+      )
+        throw error;
+      if (attempt === 4) {
+        throw new Error(`國泰網銀「${stage}」時畫面仍被遮住，請稍後再試。`);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
   }
 }
 
@@ -518,7 +699,7 @@ export async function sendCathayOtp(
     )?.click();
   }, channel);
   await page.waitForSelector(selector, { visible: true, timeout: 15_000 });
-  await page.click(selector);
+  await clickCathayLoginControl("發送驗證碼", () => page.click(selector));
   await page.waitForSelector(
     '.js-otp-view input:not([type="hidden"]), .login-otp input:not([type="hidden"]), input[autocomplete="one-time-code"], input[inputmode="numeric"], input[name*="otp" i], input[id*="otp" i], input[placeholder*="後6位數字"]',
     { timeout: 15_000 },
@@ -619,7 +800,9 @@ export async function submitCathayOtp(
     );
   }
 
-  await page.click('[data-cathay-otp-input="true"]', { count: 3 });
+  await clickCathayLoginControl("輸入驗證碼", () =>
+    page.click('[data-cathay-otp-input="true"]', { count: 3 }),
+  );
   await page.type('[data-cathay-otp-input="true"]', normalizedOtp);
   const verificationResult = Promise.race([
     page
@@ -644,7 +827,9 @@ export async function submitCathayOtp(
       )
       .catch(() => null),
   ]);
-  await page.click('[data-cathay-otp-submit="true"]');
+  await clickCathayLoginControl("確認驗證碼", () =>
+    page.click('[data-cathay-otp-submit="true"]'),
+  );
   await verificationResult;
   const verified = await page.evaluate(() => {
     const normalizedText = (document.body?.innerText ?? "").replace(/\s+/g, "");
@@ -692,7 +877,9 @@ export async function dismissCathayPasswordNoticeIfPresent(
   if (!found) return false;
 
   console.log("[cathaybk] dismissing password change notice");
-  await page.click('[data-cathay-password-notice-skip="true"]');
+  await clickCathayLoginControl("略過密碼提醒", () =>
+    page.click('[data-cathay-password-notice-skip="true"]'),
+  );
   await page
     .waitForFunction(
       () =>
@@ -828,7 +1015,9 @@ export async function completeCathayTrustedDeviceSetup(
 
   let step = await findStep();
   if (step.hasNext) {
-    await page.click('[data-cathay-trust-next="true"]');
+    await clickCathayLoginControl("設定信任裝置", () =>
+      page.click('[data-cathay-trust-next="true"]'),
+    );
     await page
       .waitForFunction(
         () =>
@@ -867,9 +1056,13 @@ export async function completeCathayTrustedDeviceSetup(
     );
   }
 
-  await page.click('[data-cathay-trust-name="true"]', { count: 3 });
+  await clickCathayLoginControl("輸入裝置名稱", () =>
+    page.click('[data-cathay-trust-name="true"]', { count: 3 }),
+  );
   await page.type('[data-cathay-trust-name="true"]', TRUSTED_DEVICE_NAME);
-  await page.click('[data-cathay-trust-confirm="true"]');
+  await clickCathayLoginControl("確認信任裝置", () =>
+    page.click('[data-cathay-trust-confirm="true"]'),
+  );
   await page
     .waitForFunction(
       () =>
@@ -1113,9 +1306,15 @@ export async function dismissCathaySystemMessageIfPresent(
       throw new Error("Cathay system message action changed.");
     }
 
-    await dismissButton.click();
+    const button = dismissButton;
+    await clickCathayLoginControl("關閉登入公告", () => button.click());
     if (buttonText === "我知道了") {
-      await page.waitForSelector("#divSystemLoginMsgList.show", {
+      // Bootstrap 在淡出開始時就移除 show，遮罩要等動畫結束才會移除。
+      await page.waitForSelector("#divSystemLoginMsgList", {
+        hidden: true,
+        timeout: 5000,
+      });
+      await page.waitForSelector(".modal-backdrop", {
         hidden: true,
         timeout: 5000,
       });
@@ -1139,18 +1338,248 @@ export async function dismissCathaySystemMessageIfPresent(
   throw new Error("Cathay system message list exceeded 20 notices.");
 }
 
+export type CathayLoginValidationMessage = { field: string; text: string };
+
+/**
+ * 官方 `NormalDataCheck()` 先檢核欄位，再以同步 AJAX（ChkImgCode）檢核圖形驗證碼，
+ * 全部通過才送出帳密並回傳 true；未通過時清空欄位、換圖並回傳 false。
+ */
 export async function submitCathayLoginForm(
   page: Pick<CathayLoginPage, "click" | "evaluate">,
-) {
-  const invokedBankHandler = await page.evaluate(() => {
-    const normalDataCheck = (
-      window as typeof window & { NormalDataCheck?: () => boolean }
-    ).NormalDataCheck;
-    if (typeof normalDataCheck !== "function") return false;
-    normalDataCheck();
-    return true;
+): Promise<{ submitted: boolean; messages: CathayLoginValidationMessage[] }> {
+  const result = await page.evaluate(() => {
+    const bank = window as typeof window & {
+      NormalDataCheck?: () => boolean;
+      HideAllValidateMsg?: () => void;
+    };
+    if (typeof bank.NormalDataCheck !== "function") return null;
+    // 清掉上一輪的提示，避免把舊的錯誤訊息當成這次的登入結果。
+    bank.HideAllValidateMsg?.();
+    const submitted = bank.NormalDataCheck() === true;
+    const messages = submitted
+      ? []
+      : Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".control-group.was-validated .error-msg",
+          ),
+        )
+          .map((element) => ({
+            field:
+              element
+                .closest(".control-group")
+                ?.querySelector("[data-valid]")
+                ?.getAttribute("data-valid") ?? "",
+            text: element.innerText.replace(/\s+/g, " ").trim(),
+          }))
+          .filter((message) => message.text !== "");
+    return { submitted, messages };
   });
-  if (!invokedBankHandler) await page.click(".js-login");
+  if (result) return result;
+  await clickCathayLoginControl("送出登入表單", () => page.click(".js-login"));
+  return { submitted: true, messages: [] };
+}
+
+/** 只有驗證碼檢核明確失敗時可以換圖重試；其他未送出的原因一律停止。 */
+export function isCathayCaptchaRejected(
+  messages: CathayLoginValidationMessage[],
+) {
+  return (
+    messages.length === 1 &&
+    messages[0]!.field === "ImageCheckCode" &&
+    messages[0]!.text === "圖形驗證碼輸入錯誤"
+  );
+}
+
+async function fillCathayCredentials(
+  page: CathayLoginPage,
+  config: CathaybkConfig,
+) {
+  await clickCathayLoginControl("輸入身分證字號", () =>
+    page.click("#CustID", { count: 3 }),
+  );
+  await page.type("#CustID", config.userId!.toUpperCase());
+  await clickCathayLoginControl("輸入使用者代號", () =>
+    page.click("#UserIdKeyin", { count: 3 }),
+  );
+  await page.type("#UserIdKeyin", config.account!);
+  await clickCathayLoginControl("輸入密碼", () =>
+    page.click("#PasswordKeyin", { count: 3 }),
+  );
+  await page.type("#PasswordKeyin", config.password!);
+}
+
+/** 從已載入的圖片讀出像素，不重新請求（重新請求會換掉驗證碼）。 */
+async function readCathayCaptchaImage(
+  page: CathayLoginPage,
+  previousSource: string,
+) {
+  try {
+    await page.waitForFunction(
+      (previous: string) => {
+        const image = document.querySelector<HTMLImageElement>("#ChkCodeImg");
+        return Boolean(
+          image &&
+          image.getAttribute("src") !== previous &&
+          image.complete &&
+          image.naturalWidth > 0,
+        );
+      },
+      { timeout: 15_000 },
+      previousSource,
+    );
+  } catch (error) {
+    if (!(error instanceof TimeoutError)) throw error;
+    throw new Error("國泰世華登入頁沒有在期限內顯示圖形驗證碼。");
+  }
+  const image = await page.evaluate(() => {
+    const element = document.querySelector<HTMLImageElement>("#ChkCodeImg");
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d");
+    if (!element || !context) return null;
+    canvas.width = element.naturalWidth;
+    canvas.height = element.naturalHeight;
+    context.drawImage(element, 0, 0);
+    return {
+      source: element.getAttribute("src") ?? "",
+      dataUrl: canvas.toDataURL("image/png"),
+      width: canvas.width,
+      height: canvas.height,
+      pixels: Array.from(
+        context.getImageData(0, 0, canvas.width, canvas.height).data,
+      ),
+    };
+  });
+  if (!image?.dataUrl.split(",")[1] || image.pixels.length === 0) {
+    throw new Error("國泰世華登入頁沒有在期限內顯示圖形驗證碼。");
+  }
+  return image;
+}
+
+function cathayUnsubmittedLoginError(
+  messages: CathayLoginValidationMessage[],
+  config?: Pick<
+    CathaybkConfig,
+    "userId" | "account" | "password" | "otp" | "captcha"
+  >,
+) {
+  const secrets = config
+    ? [
+        config.userId,
+        config.userId?.toUpperCase(),
+        config.account,
+        config.password,
+        config.otp,
+        config.captcha,
+      ].filter((value): value is string => Boolean(value))
+    : [];
+  const reason = safeCathayDiagnosticMessage(
+    messages.map((message) => message.text).join("、"),
+    secrets,
+  );
+  return new Error(
+    reason
+      ? `國泰世華登入頁顯示「${reason.slice(0, 120)}」，未送出登入，已停止同步。`
+      : "國泰世華登入頁未送出登入，已停止同步。",
+  );
+}
+
+/** 人工輸入的驗證碼只使用一次，不重試。 */
+async function submitCathayManualLogin(
+  page: CathayLoginPage,
+  config: CathaybkConfig,
+  captcha: string,
+) {
+  if (!new RegExp(`^\\d{${CAPTCHA_DIGIT_COUNT}}$`).test(captcha)) {
+    throw new CathayManualCaptchaRejectedError(
+      `請輸入圖片中的 ${CAPTCHA_DIGIT_COUNT} 位數字驗證碼。`,
+    );
+  }
+  await fillCathayCredentials(page, config);
+  if (await page.$("#ImageCheckCode")) {
+    await clickCathayLoginControl("輸入圖形驗證碼", () =>
+      page.click("#ImageCheckCode", { count: 3 }),
+    );
+    await page.type("#ImageCheckCode", captcha);
+  }
+  const result = await submitCathayLoginForm(page);
+  if (result.submitted) return;
+  if (isCathayCaptchaRejected(result.messages)) {
+    throw new CathayManualCaptchaRejectedError(
+      "國泰世華圖形驗證碼輸入錯誤，請重新取得驗證碼。",
+    );
+  }
+  throw cathayUnsubmittedLoginError(result.messages, config);
+}
+
+/**
+ * 填入帳密並送出；登入頁有圖形驗證碼時以自動辨識填入。
+ * 回傳時登入已實際送出；驗證碼錯誤（尚未送出帳密）依共用政策換圖重試。
+ */
+async function submitCathayLogin(
+  page: CathayLoginPage,
+  config: CathaybkConfig,
+  recognizeCaptcha: RecognizeCathayCaptcha | undefined,
+) {
+  const requiresCaptcha = Boolean(await page.$("#ImageCheckCode"));
+  if (!requiresCaptcha) {
+    await fillCathayCredentials(page, config);
+    const result = await submitCathayLoginForm(page);
+    if (!result.submitted)
+      throw cathayUnsubmittedLoginError(result.messages, config);
+    return;
+  }
+  if (!recognizeCaptcha) {
+    throw new CathayAutoCaptchaFailedError(
+      "國泰世華登入需要圖形驗證碼，無法使用自動辨識，請改用人工驗證。",
+    );
+  }
+
+  let previousSource = "";
+  await runAutoCaptchaAttempts(
+    async () => {
+      const image = await readCathayCaptchaImage(page, previousSource);
+      previousSource = image.source;
+      let answer: string;
+      try {
+        answer = await recognizeCaptcha(
+          await cleanCathayCaptcha(image.pixels, image.width, image.height),
+          "image/png",
+          CAPTCHA_DIGIT_COUNT,
+        );
+        if (!new RegExp(`^\\d{${CAPTCHA_DIGIT_COUNT}}$`).test(answer)) {
+          throw new CaptchaUnreadableError();
+        }
+      } catch (error) {
+        if (error instanceof CaptchaUnreadableError) {
+          await page.evaluate(() => {
+            (
+              window as typeof window & { RefreshImgChkCode?: () => void }
+            ).RefreshImgChkCode?.();
+          });
+        }
+        throw error;
+      }
+
+      await fillCathayCredentials(page, config);
+      await clickCathayLoginControl("輸入圖形驗證碼", () =>
+        page.click("#ImageCheckCode", { count: 3 }),
+      );
+      await page.type("#ImageCheckCode", answer);
+      const result = await submitCathayLoginForm(page);
+      if (result.submitted) return;
+      // 驗證碼錯誤時銀行已清空欄位並換圖，下一輪重新填寫。
+      if (isCathayCaptchaRejected(result.messages)) {
+        throw new CathayCaptchaRejectedError();
+      }
+      throw cathayUnsubmittedLoginError(result.messages, config);
+    },
+    {
+      connectorId: "cathaybk",
+      connectorName: "國泰世華",
+      isCaptchaRejected: (error) => error instanceof CathayCaptchaRejectedError,
+      exhausted: (message) => new CathayAutoCaptchaFailedError(message),
+    },
+  );
 }
 
 export function isCathayAuthenticatedUrl(value: string) {
@@ -1187,25 +1616,31 @@ export async function loginCathay(
   page: CathayLoginPage,
   config: CathaybkConfig,
   prepared = false,
+  recognizeCaptcha?: RecognizeCathayCaptcha,
+  manualCaptcha?: string,
 ) {
   attachCathaySafeDiagnostics(page, config);
   if (!prepared) await prepareCathayLoginPage(page);
 
   // ponytail: bank shows "未完成正常的登出程序" both on page load AND after clicking login
-  // if a prior session didn't log out — retry up to 3 times
-  for (let attempt = 1; attempt <= 3; attempt++) {
+  // if a prior session didn't log out — retry up to 3 times (人工驗證碼只送一次，不重用)
+  const maxAttempts = manualCaptcha !== undefined ? 1 : 3;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     await dismissInterstitialIfPresent(page);
     await dismissCathaySystemMessageIfPresent(page);
     await page.waitForSelector("#CustID", { timeout: 15000 });
 
-    await page.click("#CustID", { count: 3 });
-    await page.type("#CustID", config.userId!.toUpperCase());
-    await page.click("#UserIdKeyin", { count: 3 });
-    await page.type("#UserIdKeyin", config.account!);
-    await page.click("#PasswordKeyin", { count: 3 });
-    await page.type("#PasswordKeyin", config.password!);
-
-    console.log(`[cathaybk] submitting login form (attempt ${attempt}/3)`);
+    console.log(
+      manualCaptcha !== undefined
+        ? "[cathaybk] submitting login form with manual captcha"
+        : `[cathaybk] submitting login form (attempt ${attempt}/3)`,
+    );
+    if (manualCaptcha !== undefined) {
+      await submitCathayManualLogin(page, config, manualCaptcha);
+    } else {
+      await submitCathayLogin(page, config, recognizeCaptcha);
+    }
+    // 確定送出後才等結果；導覽中途開始等待時，waitForFunction 會在新頁面重新檢查。
     const loginResult = page.waitForFunction(
       () => {
         const controlsText = Array.from(
@@ -1245,7 +1680,6 @@ export async function loginCathay(
       },
       { timeout: 45000 },
     );
-    await submitCathayLoginForm(page);
     try {
       await loginResult;
     } catch (error) {
@@ -1297,6 +1731,12 @@ export async function loginCathay(
       .catch(() => "");
 
     if (bodyText.includes("未完成正常的登出程序")) {
+      if (manualCaptcha !== undefined) {
+        await dismissInterstitialIfPresent(page);
+        throw new CathayManualCaptchaRejectedError(
+          "國泰世華顯示前次未正常登出，請重新取得驗證碼後再試。",
+        );
+      }
       console.log(
         `[cathaybk] interstitial after login (attempt ${attempt}/3), retrying`,
       );

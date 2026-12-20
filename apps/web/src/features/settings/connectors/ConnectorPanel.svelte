@@ -68,7 +68,7 @@
   const CONNECTOR_NOTES: Partial<Record<ConnectorId, string>> = {
     tdcc: "排程同步不會在背景寄送驗證碼；登入失效時會標記為需要重新驗證。",
     cathaybk:
-      "首次驗證會加入信任裝置；信任失效時需在手動同步中重新取得驗證碼。",
+      "自動辨識圖形驗證碼失敗時可改用人工輸入；首次驗證會加入信任裝置，信任失效時需在手動同步中重新取得驗證碼。",
     ctbc: "中信 App 核准只適用於當次登入，目前尚未支援網銀的信任瀏覽器功能。需要兩階段驗證時請在此完成；銀行仍可能要求再次核准或換密碼。",
   };
 
@@ -260,7 +260,7 @@
       return null;
     const code = job.lastErrorCode;
     if (
-      captchaBank &&
+      manualCaptchaSupported &&
       connectorId !== "nextbank" &&
       code === "MANUAL_CAPTCHA_REQUIRED" &&
       !bankCaptchaImage &&
@@ -293,6 +293,10 @@
     connectorCatalog[connectorId].connectionMode ===
       "browser_captcha_session" ||
       connectorCatalog[connectorId].connectionMode === "api_captcha_session",
+  );
+  // 國泰維持既有 OTP 與信任裝置面板，但同樣支援自動辨識失敗後改用人工驗證碼。
+  const manualCaptchaSupported = $derived(
+    captchaBank || connectorId === "cathaybk",
   );
   const captchaBankSessionAvailable = $derived(
     captchaBank && Boolean(settings.data?.sessionAvailable),
@@ -407,7 +411,12 @@
     },
     onSuccess: () => {
       error = "";
-      if (connectorId === "cathaybk") resetCathayVerification();
+      if (connectorId === "cathaybk") {
+        resetCathayVerification();
+        bankCaptchaImage = "";
+        bankCaptcha = "";
+        bankCaptchaExpiresAt = null;
+      }
       if (connectorId === "sinotrade") {
         sinotradeCredentialsVersion += 1;
         sinotradeSyncAfterConnect = false;
@@ -441,7 +450,7 @@
           !settings.data?.credentialsComplete)
       )
         throw new Error("請先儲存登入憑證並完成連線驗證。");
-      if (captchaBank) {
+      if (manualCaptchaSupported) {
         if (connectorId === "nextbank") bankOperation = "sync";
         bankCaptchaImage = "";
         bankCaptcha = "";
@@ -534,13 +543,13 @@
       return;
     }
     error = e instanceof Error ? e.message : "同步失敗";
-    if (captchaBank && isManualCaptchaRequired(e)) {
+    if (manualCaptchaSupported && isManualCaptchaRequired(e)) {
       // 自動辨識失敗：直接取得人工驗證碼，不再重試自動登入
       prepareCaptchaBank.mutate();
     } else if (needsNextbankCaptcha(connectorId, e)) {
       prepareCaptchaBank.mutate();
     }
-    if (captchaBank)
+    if (manualCaptchaSupported)
       qc.invalidateQueries({
         queryKey: queryKeys.connectorSettings(connectorId),
       });
@@ -603,7 +612,9 @@
   const prepareCaptchaBank = createMutation(() => ({
     mutationFn: () => {
       if (demoMode) throw new Error("Demo site 已停用連接器同步。");
-      if (!captchaBank) throw new Error("此資料來源不支援圖形驗證。");
+      if (!manualCaptchaSupported)
+        throw new Error("此資料來源不支援圖形驗證。");
+      if (connectorId === "cathaybk") resetCathayVerification();
       if (connectorId === "nextbank") bankOperation = "captcha";
       bankCaptchaImage = "";
       bankCaptcha = "";
@@ -660,9 +671,18 @@
       bankCaptcha = "";
       bankCaptchaImage = "";
       if (connectorId === "nextbank") bankOperation = "success";
+      if (connectorId === "cathaybk") {
+        resetCathayVerification();
+        cathayVerificationStep = "complete";
+      }
       refreshAfterVerification();
     },
     onError: (e) => {
+      if (handleCathayVerificationRequired(e)) {
+        bankCaptcha = "";
+        bankCaptchaImage = "";
+        return;
+      }
       if (needsNextbankCaptcha(connectorId, e)) {
         prepareCaptchaBank.mutate();
         return;
@@ -1386,10 +1406,12 @@
                 Boolean(settings.data?.verificationExpiresAt))) ||
             (connectorId === "einvoice" && durableSyncPolling !== null) ||
             (connectorId === "cathaybk" &&
-              !cathayVerificationExpired &&
-              (cathayVerificationStep === "choose" ||
-                cathayVerificationStep === "email" ||
-                cathayVerificationStep === "sms"))}
+              (prepareCaptchaBank.isPending ||
+                verifyCaptchaBank.isPending ||
+                (!cathayVerificationExpired &&
+                  (cathayVerificationStep === "choose" ||
+                    cathayVerificationStep === "email" ||
+                    cathayVerificationStep === "sms"))))}
           onclick={() => {
             error = "";
             interruptedSync = null;
@@ -1407,6 +1429,30 @@
                   ? "同步中…"
                   : "同步"))}</Button
         >
+        {#if connectorId === "cathaybk"}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={demoMode ||
+              syncBusy ||
+              sync.isPending ||
+              prepareCaptchaBank.isPending ||
+              verifyCaptchaBank.isPending ||
+              (!cathayVerificationExpired &&
+                (cathayVerificationStep === "choose" ||
+                  cathayVerificationStep === "email" ||
+                  cathayVerificationStep === "sms"))}
+            onclick={() => {
+              error = "";
+              interruptedSync = null;
+              stopInterruptedSyncPolling();
+              prepareCaptchaBank.mutate();
+            }}
+            ><KeyRound class="size-4" />{prepareCaptchaBank.isPending
+              ? "取得中…"
+              : "人工輸入驗證碼"}</Button
+          >
+        {/if}
       {/if}
     </div>
   </div>
@@ -1489,6 +1535,23 @@
       step={cathayProgressStep}
       connectionReady={cathayConnectionReady}
       source="cathaybk"
+    />
+    <CaptchaBankConnectionHelp
+      {connectorId}
+      showGuide={false}
+      bind:captcha={bankCaptcha}
+      captchaImage={bankCaptchaImage}
+      digitCount={bankCaptchaDigitCount}
+      captchaKind={bankCaptchaKind}
+      preparing={prepareCaptchaBank.isPending}
+      verifying={verifyCaptchaBank.isPending}
+      syncing={sync.isPending}
+      expiresIn={bankCaptchaSeconds}
+      onVerify={() => {
+        error = "";
+        verifyCaptchaBank.mutate();
+      }}
+      onRefresh={() => prepareCaptchaBank.mutate()}
     />
   {:else if captchaBank}
     {#if connectorId === "nextbank"}

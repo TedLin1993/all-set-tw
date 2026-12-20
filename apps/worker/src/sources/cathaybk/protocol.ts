@@ -12,6 +12,10 @@ export const cathaybkConfigSchema = z.object({
   browserSessionExpiresAt: z.string().optional(),
   otp: z.string().min(1).optional(),
   otpChannel: z.enum(["email", "sms"]).optional(),
+  captchaBrowserSessionId: z.string().min(1).optional(),
+  captchaBrowserSessionExpiresAt: z.string().optional(),
+  captchaDigitCount: z.number().int().min(1).max(10).optional(),
+  captcha: z.string().min(1).optional(),
 });
 
 export type CathaybkConfig = z.infer<typeof cathaybkConfigSchema>;

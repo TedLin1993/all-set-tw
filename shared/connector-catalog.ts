@@ -165,6 +165,10 @@ export const connectorCatalog = {
       "browserSessionId",
       "browserSessionExpiresAt",
       "otpChannel",
+      "captchaBrowserSessionId",
+      "captchaBrowserSessionExpiresAt",
+      "captchaDigitCount",
+      "captcha",
     ],
     resetOnCredentialChangeFields: [
       "sessionCookies",
@@ -173,6 +177,10 @@ export const connectorCatalog = {
       "browserSessionExpiresAt",
       "otp",
       "otpChannel",
+      "captchaBrowserSessionId",
+      "captchaBrowserSessionExpiresAt",
+      "captchaDigitCount",
+      "captcha",
     ],
   },
   sinopac: {

@@ -190,7 +190,7 @@ promotion 放在同一 D1 batch，沿用來源的 lock 與設定版本 guard。�
 - 一般同步的 connector 在登入成功、開始取得資料時呼叫 `reportSyncProgress("fetching")`（`sources/sync-progress.ts`）；登入與儲存階段由共用執行流程回報。
 - 需要 CAPTCHA／OTP 時，runtime registry 提供 `challenge`（`prepare` 與保底的 `failureCode`），route 依此註冊 `POST /connectors/:id/captcha`。`prepareConnectorChallenge` 透過 `withManualChallengeLock` 取得 3 分鐘鎖與 scoped env；失敗時沿用 `classifySyncError` 寫入 `sync_jobs` 的 `last_run_at` 與錯誤（原本已是 `needs_user_action` 且本次為一般暫時性失敗時，保留原狀態與非短效 OTP 的既有錯誤代碼，避免排程提前重試或隱藏人工驗證入口），錯誤未宣告代碼時回傳並記錄該來源的 `failureCode`（HTTP 502）；route 只處理輸入驗證，不新增來源錯誤判斷。
 - 手動同步一律由 route 依 runtime registry 註冊 `POST /connectors/:id/sync`，不在 `features/sync/route.ts` 為個別來源新增路由。需要驗證碼、OTP 等接續參數時，在 registry 該來源的 `syncBody` 宣告 Zod schema 與格式錯誤訊息；沒有接續參數的來源省略 `syncBody`，route 不讀取 body。
-- API 型 CAPTCHA 來源（兆豐、王道、將來銀行）的自動辨識使用 `sources/captcha-retry.ts` 的 `runAutoCaptchaAttempts`，規則與台新相同：每輪取得新驗證碼、辨識並登入，最多辨識六張、最多向銀行送出三次登入。辨識結果不符格式時拋出 `CaptchaUnreadableError`，不送出登入、不扣登入額度；只有銀行明確回覆驗證碼錯誤時扣登入額度並換新驗證碼。帳密遭拒、登入結果不明或辨識服務不可用立即停止，不重送帳密；耗盡時分別提示登入送出次數或辨識上限，並標記 `needs_user_action`。人工輸入的驗證碼只使用一次。重試只記 `auto_captcha_retry` 的來源、結果分類、累計辨識與登入次數。Browser 型來源因換圖、重開頁面與時間預算各不相同，仍維持各自的重試實作。
+- API 型 CAPTCHA 來源（兆豐、王道、將來銀行）與國泰世華的自動辨識使用 `sources/captcha-retry.ts` 的 `runAutoCaptchaAttempts`，規則與台新相同：每輪取得新驗證碼、辨識並登入，最多辨識六張、最多向銀行送出三次登入。辨識結果不符格式時拋出 `CaptchaUnreadableError`，不送出登入、不扣登入額度；只有銀行明確回覆驗證碼錯誤時扣登入額度並換新驗證碼。帳密遭拒、登入結果不明或辨識服務不可用立即停止，不重送帳密；耗盡時分別提示登入送出次數或辨識上限，並標記 `needs_user_action`。人工輸入的驗證碼只使用一次。重試只記 `auto_captcha_retry` 的來源、結果分類、累計辨識與登入次數。其他 Browser 型來源因換圖、重開頁面與時間預算各不相同，仍維持各自的重試實作；國泰在同一頁換圖，不需重開頁面，因此沿用共用政策。
 - 排程不得主動寄送 OTP；需要互動時標記 `needs_user_action`。
 - 若外部服務支援接管其他登入中的裝置，必須明確定義手動與排程的 `force` policy，並在介面與使用文件提示可能中斷使用者目前的工作階段。
 - 新 connector 必須透過 D1 migration 建立 `<connectorId>:all` sync job，預設停用並跟隨預設排程。所有來源首次成功同步後自動啟用；失敗或等待驗證不啟用，之後手動停用及既有自訂排程都會保留。
@@ -264,7 +264,9 @@ npm run build
 
 #### 登入
 
-- **登入公告**：逐則點「下一則」，最後一則點「我知道了」；未知動作不點，最多處理二十則。公告以 Bootstrap 動畫開啟，動畫結束前的點擊會被忽略，所以最多等 3 秒，直到公告完全顯示（`show`、不透明且 `transform` 回到 `none`）才點選，等不到就視為沒有公告。關閉後在同一頁記下旗標，後續登入嘗試不再等待。
+- **登入公告**：逐則點「下一則」，最後一則點「我知道了」；未知動作不點，最多處理二十則。公告以 Bootstrap 動畫開啟，動畫結束前的點擊會被忽略，所以最多等 3 秒，直到公告完全顯示（`show`、不透明且 `transform` 回到 `none`）才點選，等不到就視為沒有公告。關閉後等公告與背景遮罩都隱藏，再於同一頁記下旗標，後續登入嘗試不再等待。
+- **登入畫面遮擋**：僅在 Puppeteer 明確回報點擊前被遮擋時，每隔 250 毫秒重試該次點擊，最多補試四次。若仍被遮擋，回報操作步驟。
+- **圖形驗證碼**：登入頁有 `#ImageCheckCode` 時，從已載入的 `#ChkCodeImg` 以 canvas 讀出像素（重新請求圖片會換掉驗證碼），以 Workers AI 辨識 5 位數字。自動辨識前以 `captcha-image.ts` 去雜訊：數字筆畫是暗紫／深藍，干擾線固定為純藍與暗紅，只保留筆畫色、去掉相鄰筆畫點少於兩個的孤立點，放大四倍成黑白 PNG；不補回被干擾線切斷的筆畫，以免把 6 的開口補成 0。人工輸入仍顯示原圖。官方 `NormalDataCheck()` 先以同步 AJAX（`ChkImgCode`）檢核驗證碼，通過才送出帳密並回傳 `true`；未通過時清空欄位、換圖並回傳 `false`。送出前先清掉舊提示，避免把上一輪的錯誤當成登入結果；確定送出後才等待登入結果。依共用自動驗證碼重試政策，只有未送出且唯一提示為「圖形驗證碼輸入錯誤」時重填帳密重試；辨識格式不符時以 `RefreshImgChkCode()` 換圖。其他未送出原因立即停止並回報頁面提示（先經去敏過濾）。自動辨識耗盡或無法辨識時回傳 `MANUAL_CAPTCHA_REQUIRED` 並標記 `needs_user_action`，前端可經 `POST /api/connectors/cathaybk/captcha` 取得圖片改由人工輸入。人工驗證碼會保留 2 分鐘的獨立 Browser session（`captchaBrowserSessionId`），保留既有的信任裝置 cookie，並清除先前未完成的暫時 OTP 工作階段；排程同步不沿用也不會清除尚未到期的人工驗證碼工作階段；人工送出只嘗試一次、不重試，若通過圖形驗證後銀行仍要求 Email／簡訊 OTP，會沿用同一個 Browser session 銜接原本的 OTP 流程。
 - **OTP 之後**：國泰可能先顯示「密碼已超過半年未更新」並停在 `/MyBank/Quicklinks/Home`。同步點「暫不變更」略過，不變更密碼，並把這個頁面視為 OTP 成功。信任裝置以成功訊息或 `CUB.eBank.DeviceId` cookie 確認；這個 cookie 可能是 HttpOnly，須以 CDP 讀取。兩者都沒有時回報未完成。
 - **登入後重試**：存款、外幣活存、信用卡與貸款四個階段各自套用共用的登入後步驟重試。階段重來時捨棄前一次收集的資料；銀行因此導向登出頁時，仍以被登出失敗。
 
