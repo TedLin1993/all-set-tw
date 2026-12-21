@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestD1 } from "../../helpers/d1";
-import { reconcileSinopacCardPaymentStatements } from "../../../src/sources/sinopac/repository";
+import { createTestD1, legacyCardMigration } from "../../helpers/d1";
 
 const PAYMENT = "測試自扣已入帳";
 
@@ -41,9 +40,9 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
       .prepare(
         `INSERT INTO bank_transactions
           (id, connector_id, account_id, source_id, amount, currency, description,
-           posted_date, authorized_at, status, created_at, updated_at)
+           posted_date, authorized_at, status, created_at, updated_at, raw_payload)
          VALUES (?, 'sinopac', 'card-account', ?, ?, 'TWD', ?, '2026-09-24',
-           '2026-09-24', 'posted', ?, ?)`,
+           '2026-09-24', 'posted', ?, ?, ?)`,
       )
       .bind(
         id,
@@ -52,6 +51,9 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
         description,
         createdAt,
         createdAt,
+        JSON.stringify({
+          CardLast4: card.startsWith("payment") ? "2222" : card,
+        }),
       )
       .run();
   }
@@ -63,10 +65,8 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     return rows.results.map((row) => row.id);
   }
 
-  it("同一筆繳款掛在不同卡下的多筆舊列（含尚無摘要雜湊的 payment 列），全部併入新版列並帶走使用者分類", async () => {
-    await transaction("legacy-a", "payment", "2026-09-25");
+  it("同卡唯一舊繳款合併到新版列，保留使用者分類", async () => {
     await transaction("legacy-b", "2222", "2026-10-01");
-    await transaction("legacy-c", "3333", "2026-10-03");
     await transaction("canonical", "payment-0a1b2c3d", "2026-10-08");
     await db
       .prepare(
@@ -74,8 +74,10 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
       )
       .run();
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
+    expect(await ids()).toEqual(["canonical"]);
+    await db.batch(legacyCardMigration(db));
     expect(await ids()).toEqual(["canonical"]);
     const override = await db
       .prepare(
@@ -87,6 +89,27 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     ]);
   });
 
+  it.each(["payment", "payment-0a1b2c3d"])(
+    "兩張卡各自的第 1 筆繳款不併到同一筆 %s，也不移動備註",
+    async (version) => {
+      await transaction("first", "1111", "2026-09-25");
+      await transaction("second", "2222", "2026-09-25");
+      await transaction("later", version, "2026-10-01");
+      await db
+        .prepare(
+          "INSERT INTO bank_transaction_preferences(transaction_id,note,created_at,updated_at) VALUES ('second','第二筆','t','t')",
+        )
+        .run();
+      await db.batch(legacyCardMigration(db));
+      expect(await ids()).toEqual(["first", "later", "second"]);
+      expect(
+        await db
+          .prepare("SELECT transaction_id FROM bank_transaction_preferences")
+          .first("transaction_id"),
+      ).toBe("second");
+    },
+  );
+
   it("金額、摘要不同或不是繳款（退款）時不合併", async () => {
     await transaction("other-amount", "1111", "2026-09-25", { amount: 4999 });
     await transaction("refund", "2222", "2026-09-25", {
@@ -95,7 +118,7 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     await transaction("purchase", "3333", "2026-09-25", { amount: -5000 });
     await transaction("canonical", "payment-0a1b2c3d", "2026-10-08");
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
     expect(await ids()).toEqual([
       "canonical",
@@ -109,7 +132,7 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     await transaction("legacy-a", "1111", "2026-09-25");
     await transaction("legacy-b", "2222", "2026-10-01");
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
     expect(await ids()).toEqual(["legacy-a", "legacy-b"]);
   });

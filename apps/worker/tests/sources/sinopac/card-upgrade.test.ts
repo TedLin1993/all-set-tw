@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTestD1 } from "../../helpers/d1";
+import { createTestD1, legacyCardMigration } from "../../helpers/d1";
 import { encryptJson } from "../../../src/platform/crypto";
 import type { Env } from "../../../src/platform/env";
 import { acquireSyncJobLock, releaseSyncJobLock } from "../../../src/db";
@@ -499,29 +499,24 @@ describe("永豐信用卡升級：舊版錯號與重複列（隔離 D1，經 syn
     const current = result.bankTransactions[0]!;
     expect(current.sourceId).toMatch(/:payment-[0-9a-f]{8}:1$/);
     const oldPayment = await seedOld(current, { amount: 5000 });
-    const otherCard = parsed([
-      detail({
-        TXDATE: "2026/09/24",
-        MEMO: "測試自扣已入帳",
-        AMT: "-5,000",
-        CardLast4: "2222",
-      }),
-    ]).bankTransactions[0]!;
-    // 含卡號的更舊格式
+    // 舊格式以同一張卡的末四碼編序。
     const cardKeyed = txId(
       TWD,
-      otherCard.sourceId.replace(/:payment-[0-9a-f]{8}:/, ":2222:"),
+      current.sourceId.replace(/:payment-[0-9a-f]{8}:/, ":1111:"),
     );
     await env.DB.prepare(
       `INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date,
          authorized_at, amount, currency, description, status, raw_payload, created_at, updated_at)
        SELECT ?, connector_id, account_id, ?, posted_date, authorized_at, amount, currency,
-         description, status, raw_payload, '2026-09-20T00:00:00.000Z', created_at
+         description, status, raw_payload, '2026-09-24T00:00:00.000Z', '2026-09-24T00:00:00.000Z'
        FROM bank_transactions WHERE id = ?`,
     )
       .bind(cardKeyed, cardKeyed.replace(`sinopac:${TWD}:`, ""), oldPayment)
       .run();
     await seedUserData(cardKeyed, "payment", "shopping");
+    await env.DB.batch(legacyCardMigration(env.DB));
+    expect((await rows("1 = 1")).map((row) => row.id)).toEqual([oldPayment]);
+    expect((await userData(oldPayment)).category).toBe("shopping");
 
     await runSync(result);
 
