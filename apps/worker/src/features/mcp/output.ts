@@ -67,6 +67,7 @@ export const output = {
     cashFlowInclusion: text,
     missingExchangeRateCurrencies: strings,
     totalGroups: number,
+    nextOffset: number.nullable(),
     truncated: z.boolean(),
     groups: z.array(
       z.object({

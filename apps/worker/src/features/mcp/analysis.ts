@@ -81,6 +81,11 @@ export const analysisSchema = z
       .describe("省略時回傳所有指標，筆數含退款。"),
     orderBy: metric.optional().describe("預設按 sum 排序。"),
     direction: z.enum(["asc", "desc"]).optional().describe("預設由大到小。"),
+    offset: z
+      .int()
+      .nonnegative()
+      .optional()
+      .describe("首頁省略，續頁帶上次的 nextOffset，其他參數不變。"),
     limit: z
       .number()
       .int()
@@ -107,7 +112,21 @@ export const analysisSchema = z
 type AnalysisInput = z.infer<typeof analysisSchema>;
 type Dimension = z.infer<typeof dimension>;
 
-function groupValue(item: ActivityItem, field: Dimension) {
+async function accountKey(id: string) {
+  const digest = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode("mcp:account:" + id),
+  );
+  return Array.from(new Uint8Array(digest, 0, 16), (byte) =>
+    byte.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+function groupValue(
+  item: ActivityItem,
+  field: Dimension,
+  accountKeys: Map<string, string>,
+) {
   switch (field) {
     case "month":
       return activityDateKey(item).slice(0, 7);
@@ -121,6 +140,7 @@ function groupValue(item: ActivityItem, field: Dimension) {
       return item.source === "invoice"
         ? null
         : {
+            key: item.accountId ? accountKeys.get(item.accountId) : undefined,
             institution: item.institutionName ?? null,
             name: item.accountName ?? null,
             last4: item.accountLast4 ?? null,
@@ -136,6 +156,7 @@ export async function analyzeActivities(db: D1Database, input: AnalysisInput) {
     groupBy = [],
     metrics = metric.options,
     orderBy = "sum",
+    offset = 0,
     limit = 30,
     cashFlowInclusion = "included",
   } = input;
@@ -160,10 +181,12 @@ export async function analyzeActivities(db: D1Database, input: AnalysisInput) {
     flow,
     category: null,
   });
+  const accountKeys = new Map<string, string>();
   const missing = new Set<string>();
   const groups = new Map<
     string,
     {
+      key: string;
       group: Partial<Record<Dimension, ReturnType<typeof groupValue>>>;
       sum: number;
       count: number;
@@ -190,17 +213,26 @@ export async function analyzeActivities(db: D1Database, input: AnalysisInput) {
     )
       continue;
     const value = flow === "expense" ? -amount : amount;
-    // 同名帳戶仍分開計算，輸出只含顯示名稱與末四碼。
     const key = JSON.stringify(
       groupBy.map((field) =>
-        field === "account" ? item.accountId : groupValue(item, field),
+        field === "account"
+          ? item.accountId
+          : groupValue(item, field, accountKeys),
       ),
     );
     let bucket = groups.get(key);
     if (!bucket) {
+      if (
+        groupBy.includes("account") &&
+        item.accountId &&
+        !accountKeys.has(item.accountId)
+      ) {
+        accountKeys.set(item.accountId, await accountKey(item.accountId));
+      }
       bucket = {
+        key,
         group: Object.fromEntries(
-          groupBy.map((field) => [field, groupValue(item, field)]),
+          groupBy.map((field) => [field, groupValue(item, field, accountKeys)]),
         ),
         sum: 0,
         count: 0,
@@ -216,23 +248,26 @@ export async function analyzeActivities(db: D1Database, input: AnalysisInput) {
   }
   const sorted = [...groups.values()]
     .map((bucket) => ({ ...bucket, average: bucket.sum / bucket.count }))
-    .sort((a, b) =>
-      input.direction === "asc"
-        ? a[orderBy] - b[orderBy]
-        : b[orderBy] - a[orderBy],
-    );
+    .sort((a, b) => {
+      const order =
+        input.direction === "asc"
+          ? a[orderBy] - b[orderBy]
+          : b[orderBy] - a[orderBy];
+      // 同分時依唯一分組鍵固定順序，避免續頁受讀取順序影響。
+      return order || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+    });
+  const nextOffset = offset + limit < groups.size ? offset + limit : null;
   return {
     currency: "TWD",
     flow,
     cashFlowInclusion,
     missingExchangeRateCurrencies: [...missing].sort(),
     totalGroups: groups.size,
-    truncated: groups.size > limit,
-    groups: sorted.slice(0, limit).map((row) => ({
+    nextOffset,
+    truncated: nextOffset !== null,
+    groups: sorted.slice(offset, offset + limit).map((row) => ({
       group: row.group,
-      ...Object.fromEntries(
-        metrics.map((name) => [name, Math.round(row[name])]),
-      ),
+      ...Object.fromEntries(metrics.map((name) => [name, row[name]])),
     })),
   };
 }

@@ -167,7 +167,7 @@ function createServer(
     {
       outputSchema: output.analyze_activity,
       description:
-        "統計指定起訖日內的收入或支出（含頭尾，最多 12 個月份，資料多時按季分查）。預設只計入收支，支出為正、退款為負，台幣金額按目前匯率換算，缺匯率略過並列出。關鍵字命中品項時統計整筆活動。商家取發票賣方或交易對象，未合併別名。查逐筆明細用 search_activity。",
+        "統計指定起訖日內的收入或支出（含頭尾，最多 12 個月份，資料多時按季分查）。預設只計入收支，支出為正、退款為負，台幣金額按目前匯率換算，缺匯率略過並列出。關鍵字命中品項時統計整筆活動。商家取發票賣方或交易對象，未合併別名。跨期排名須用 nextOffset 逐期取齊所有頁，以 account.key 辨識帳戶，加總後再排名。查逐筆明細用 search_activity。",
       inputSchema: analysisSchema,
       annotations: READ_ONLY,
     },
@@ -272,7 +272,7 @@ function createServer(
     {
       outputSchema: output.record_manual_transactions,
       description:
-        "只記使用者明確提供日期與金額的現金交易，避免重複記錄。每筆新交易用不同 UUID，重試或修改沿用 externalId。ATM 提款用 transfer_in。刪除用 call_api DELETE /manual-transactions/<manualTransactionId>。",
+        "只記使用者明確提供日期與金額的現金交易，避免重複記錄。每筆新交易用不同 UUID，修改沿用 externalId。回應遺失先用 search_activity 核對 externalId，已存在勿重送，查無或有差異須先向使用者確認。含 balance 不自動重送。ATM 提款用 transfer_in。刪除用 call_api DELETE /manual-transactions/<manualTransactionId>。",
       inputSchema: mcpManualTransactionsSchema,
       annotations: {
         readOnlyHint: false,

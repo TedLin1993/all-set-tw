@@ -439,4 +439,74 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
       new Set([...first.items, ...second.items].map((item) => item.id)).size,
     ).toBe(60);
   });
+  it("同分商家超過一頁仍能取齊，同名帳戶能跨期對齊且保留換匯小數", async () => {
+    await db.batch([
+      db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<101)
+        INSERT INTO invoices(id,connector_id,source_id,invoice_date,seller_name,amount,created_at,updated_at)
+        SELECT 'shop-'||i,'einvoice','shop-'||i,'2027-01-01','商店'||i,10,'2027-01-01','2027-01-01' FROM seq`),
+      db.prepare(
+        "INSERT INTO exchange_rates(currency,rate_to_twd,updated_at) VALUES ('USD',31.25,'2027-01-01') ON CONFLICT(currency) DO UPDATE SET rate_to_twd=31.25",
+      ),
+      ...["fixture-a", "fixture-b"].flatMap((id) => [
+        db
+          .prepare(
+            `INSERT INTO bank_accounts(id,connector_id,source_id,account_type,account_name,currency,created_at,updated_at)
+        VALUES (?1,'esun',?1,'savings','相同名稱','USD','2027-01-01','2027-01-01')`,
+          )
+          .bind(id),
+        ...["2027-01-02", "2027-02-02"].map((day) =>
+          db
+            .prepare(
+              `INSERT INTO bank_transactions(id,connector_id,account_id,source_id,posted_date,amount,currency,description,created_at,updated_at)
+        VALUES (?1,'esun',?2,?1,?3,-1,'USD','測試',?3,?3)`,
+            )
+            .bind(id + day, id, day),
+        ),
+      ]),
+    ]);
+    const input = analysisSchema.parse({
+      from: "2027-01-01",
+      to: "2027-01-01",
+      flow: "expense",
+      groupBy: ["merchant"],
+      limit: 100,
+    });
+    const first = await analyzeActivities(db, input);
+    expect(first).toMatchObject({
+      nextOffset: 100,
+      totalGroups: 101,
+      truncated: true,
+    });
+    const last = await analyzeActivities(db, {
+      ...input,
+      offset: first.nextOffset!,
+    });
+    expect(last).toMatchObject({ nextOffset: null, truncated: false });
+    expect(
+      new Set(
+        [...first.groups, ...last.groups].map((row) => row.group.merchant),
+      ).size,
+    ).toBe(101);
+    const keys = async (day: string) => {
+      const result = await analyzeActivities(db, {
+        ...input,
+        from: day,
+        to: day,
+        groupBy: ["account"],
+      });
+      expect(result.groups).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain("fixture-");
+      return result.groups.map((row) => {
+        expect(row).toMatchObject({ sum: 31.25 });
+        const account = row.group.account;
+        if (!account || typeof account === "string")
+          throw new Error("missing account");
+        expect(account.key).toBeTruthy();
+        return account.key;
+      });
+    };
+    const january = await keys("2027-01-02");
+    expect(new Set(january).size).toBe(2);
+    expect(await keys("2027-02-02")).toEqual(january);
+  });
 });
