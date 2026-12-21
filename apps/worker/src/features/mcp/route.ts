@@ -8,6 +8,7 @@ import {
   PAYMENT_REMINDER_DAYS,
   type ConnectorId,
 } from "@taiwan-fin-hub/shared";
+import { output } from "./output";
 import { z } from "zod";
 import { activityFilters, analyzeActivities, analysisSchema } from "./analysis";
 import { sanitizeDatabaseError } from "../../db";
@@ -22,7 +23,7 @@ import {
   callApi,
   listApiEndpoints,
   recordManualTransactions,
-  serializeApiResult,
+  apiErrorText,
   startSyncs,
   type ApiApp,
   type ApiCallInput,
@@ -52,11 +53,16 @@ type ApiContext = {
   executionCtx: ApiExecutionContext;
 };
 
-/** 以 JSON 文字回傳；錯誤只回通用訊息，細節消毒後寫入 log。 */
-async function jsonResult(tool: string, load: () => Promise<unknown>) {
+/** 成功時只回傳結構化資料，陣列以 results 包裝。錯誤只回通用訊息，細節消毒後寫入 log。 */
+async function jsonResult(
+  tool: string,
+  load: () => Promise<Record<string, unknown> | unknown[]>,
+) {
   try {
+    const data = await load();
     return {
-      content: [{ type: "text" as const, text: JSON.stringify(await load()) }],
+      structuredContent: Array.isArray(data) ? { results: data } : data,
+      content: [],
     };
   } catch (error) {
     if (error instanceof McpToolInputError)
@@ -99,24 +105,20 @@ function createServer(
   server.registerTool(
     "whoami",
     {
+      outputSchema: output.whoami,
       description: "回傳目前透過 Cloudflare Access 登入的使用者。",
       annotations: READ_ONLY,
     },
     async () => ({
-      content: [
-        {
-          type: "text",
-          text: accessEmail
-            ? `已登入：${accessEmail}`
-            : "已通過驗證，但沒有可顯示的 email（本機開發或 service token）。",
-        },
-      ],
+      structuredContent: { email: accessEmail ?? null },
+      content: [],
     }),
   );
 
   server.registerTool(
     "get_financial_overview",
     {
+      outputSchema: output.get_financial_overview,
       description:
         "新台幣淨資產＝資產－信用卡欠款－貸款，負卡債為溢繳。dataQuality.incomplete 時請說明原因：來源超過 48 小時或從未同步成功（sources[].stale）、欠款餘額不全（debtBalancesComplete=false）或缺匯率（missingExchangeRateCurrencies 未計入）。",
       annotations: READ_ONLY,
@@ -127,6 +129,7 @@ function createServer(
   server.registerTool(
     "list_accounts",
     {
+      outputSchema: output.list_accounts,
       description:
         "原幣帳戶餘額與手動資產，欠款為負，帳號僅末四碼。transactionsUnavailableReason=no_permission 表示只同步餘額，互轉可能誤計收支，可向銀行申請明細權限。",
       annotations: READ_ONLY,
@@ -137,6 +140,7 @@ function createServer(
   server.registerTool(
     "list_investment_holdings",
     {
+      outputSchema: output.list_investment_holdings,
       description:
         "列出股票、ETF、基金、加密貨幣等投資部位的最新持倉（原幣別市值與數量）。",
       annotations: READ_ONLY,
@@ -148,6 +152,7 @@ function createServer(
   server.registerTool(
     "get_monthly_cash_flow",
     {
+      outputSchema: output.get_monthly_cash_flow,
       description:
         "台幣月收支及分類統計，已配對發票與刷卡不重算、退款沖減支出，excludedCount 為排除筆數。month 預設台北本月，跨月用 from、to（YYYY-MM，含頭尾，最多 12 個月），結果在 months。",
       inputSchema: monthRangeQuerySchema,
@@ -160,6 +165,7 @@ function createServer(
   server.registerTool(
     "analyze_activity",
     {
+      outputSchema: output.analyze_activity,
       description:
         "統計指定起訖日內的收入或支出（含頭尾，最多 12 個月份，資料多時按季分查）。預設只計入收支，支出為正、退款為負，台幣金額按目前匯率換算，缺匯率略過並列出。關鍵字命中品項時統計整筆活動。商家取發票賣方或交易對象，未合併別名。查逐筆明細用 search_activity。",
       inputSchema: analysisSchema,
@@ -172,6 +178,7 @@ function createServer(
   server.registerTool(
     "search_activity",
     {
+      outputSchema: output.search_activity,
       description:
         "依日期或關鍵字查活動，無 query 須帶 from。由新到舊每頁 30 筆，truncated 時以 nextCursor 續查。amount 原幣負數為支出，金額篩選按目前匯率換算台幣，缺匯率略過。交易附 transactionId、hasMatchedInvoice，手動記錄附 externalId 供修改、manualTransactionId 供刪除。",
       inputSchema: z
@@ -206,6 +213,7 @@ function createServer(
   server.registerTool(
     "get_upcoming_payments",
     {
+      outputSchema: output.get_upcoming_payments,
       description: `${PAYMENT_REMINDER_DAYS} 天內到期或逾期的未清償卡費與貸款。covered 已備足，insufficient_funds 的 shortfall 為差額，collection_failed 扣款未完成，confirm 待確認。stale 表示款項過舊，balanceCheck=stale 表示扣款餘額逾 48 小時未比對。missingDueDate 有資料時即使 payments 為空也須提醒向銀行確認。`,
       annotations: READ_ONLY,
     },
@@ -215,18 +223,24 @@ function createServer(
   server.registerTool(
     "get_sync_status",
     {
+      outputSchema: output.get_sync_status,
+      inputSchema: z.object({
+        runId: z.string().trim().min(1).max(128).optional(),
+      }),
       description:
-        "已設定來源的 connectorId、同步進度與最近結果。running 含排隊中，manualRun 為最近一次手動同步，needs_user_action 須到網頁完成驗證或更新帳密。",
+        "帶 runId 查指定工作的 status，找不到時勿推定成功。不帶參數列出已設定來源的同步近況。running 含排隊中，manualRun 為最近一次手動同步，needs_user_action 須到網頁完成驗證或更新帳密。",
       annotations: READ_ONLY,
     },
-    () => jsonResult("get_sync_status", () => getSyncStatus(db)),
+    ({ runId }) =>
+      jsonResult("get_sync_status", () => getSyncStatus(db, runId)),
   );
 
   server.registerTool(
     "sync_sources",
     {
+      outputSchema: output.sync_sources,
       description:
-        "將指定來源排入背景同步，queued 僅代表排入，請以 get_sync_status 確認，勿重複觸發。同步全部前提醒 Browser 每日額度可能耗盡，若已用完請等台灣時間早上 8 點重置。",
+        "將指定來源排入背景同步，queued 僅代表排入，請將各筆 runId 傳入 get_sync_status 確認，勿重複觸發。同步全部前提醒 Browser 每日額度可能耗盡，若已用完請等台灣時間早上 8 點重置。",
       inputSchema: z.object({
         connectorIds: z
           .array(z.enum(CONNECTOR_IDS))
@@ -256,6 +270,7 @@ function createServer(
   server.registerTool(
     "record_manual_transactions",
     {
+      outputSchema: output.record_manual_transactions,
       description:
         "只記使用者明確提供日期與金額的現金交易，避免重複記錄。每筆新交易用不同 UUID，重試或修改沿用 externalId。ATM 提款用 transfer_in。刪除用 call_api DELETE /manual-transactions/<manualTransactionId>。",
       inputSchema: mcpManualTransactionsSchema,
@@ -277,7 +292,12 @@ function createServer(
         );
         return {
           isError,
-          content: [{ type: "text" as const, text: JSON.stringify(response) }],
+          structuredContent: isError
+            ? undefined
+            : output.record_manual_transactions.parse(response),
+          content: isError
+            ? [{ type: "text" as const, text: JSON.stringify(response) }]
+            : [],
         };
       } catch (error) {
         const safeError = sanitizeDatabaseError(error);
@@ -302,6 +322,7 @@ function createServer(
   server.registerTool(
     "list_api_endpoints",
     {
+      outputSchema: output.list_api_endpoints,
       description:
         "不帶參數列出 API 清單。以 query 搜尋路徑或用途，可搭配 method、resource 取得端點說明。resource=connectors 另含帳密欄位規格。",
       inputSchema: z.object({
@@ -335,17 +356,19 @@ function createServer(
   server.registerTool(
     "query_api",
     {
+      outputSchema: output.query_api,
       description:
         "以 GET 讀取網頁版 API（例如交易、發票、帳單、分類規則、排程與同步狀態），只讀不寫；端點與 query 格式見 list_api_endpoints。回傳 status、分頁 headers 與 JSON body；回應過大時回傳 RESPONSE_TOO_LARGE 而不含內容，請以 limit、cursor 分頁或縮小月份範圍。",
       inputSchema: z.object({ path: pathSchema, query: querySchema }),
       annotations: READ_ONLY,
     },
-    (input) => apiResult("query_api", { method: "GET", ...input }),
+    (input) => apiResult("query_api", { ...input, method: "GET" }),
   );
 
   server.registerTool(
     "call_api",
     {
+      outputSchema: output.call_api,
       description:
         "以 POST、PUT、PATCH、DELETE 呼叫網頁版 API，編輯資料（分類、規則、手動資產、扣款帳戶、排程、通知、資料來源設定等）；同步請改用 sync_sources。端點與 body 格式見 list_api_endpoints。會直接變更資料，執行前請向使用者確認；讀取請改用 query_api。回傳 status、分頁 headers 與 JSON body。",
       inputSchema: z.object({
@@ -375,11 +398,13 @@ function createServer(
         apiContext.executionCtx,
         input,
       );
-      const { text, tooLarge } = serializeApiResult(input.method, result);
-      return {
-        isError: tooLarge || result.status >= 400,
-        content: [{ type: "text" as const, text }],
-      };
+      const errorText = apiErrorText(input.method, result);
+      if (errorText)
+        return {
+          isError: true,
+          content: [{ type: "text" as const, text: errorText }],
+        };
+      return { structuredContent: result, content: [] };
     } catch (error) {
       const safeError = sanitizeDatabaseError(error);
       console.error(

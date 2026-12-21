@@ -364,7 +364,10 @@ describe("MCP 端點的授權邊界", () => {
       { method: "POST", path: "/resource", body: {} },
     );
     expect(response.status).toBe(200);
-    expect(await response.text()).toContain('\\"status\\":200');
+    const payload = await response.text();
+    expect(payload).toContain('"content":[]');
+    expect(payload).toContain('"structuredContent":{');
+    expect(payload).toContain('"status":200');
     expect(mutation).toHaveBeenCalledTimes(1);
   });
 

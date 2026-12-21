@@ -311,6 +311,7 @@ Request (/mcp)
   → 無狀態 MCP handler          # 每個 request 建立新的 McpServer
 ```
 
+- **結構化輸出**：各工具使用 `features/mcp/output.ts` 的 Zod 輸出契約，成功時回傳 `content: []`，資料放入 `structuredContent`，陣列包為 `{ results }`。工具失敗時保留文字錯誤訊息。
 - **寫入一律經過 `/api`**：`features/mcp/api.ts` 以同一個 Worker 內的 `api.fetch` 呼叫，只轉送 Access 身分（`Cf-Access-Jwt-Assertion`、`Cookie`），由 `/api` 的 Access、Demo 唯讀與 Zod 驗證再把關一次。不得在 MCP 另寫繞過 `/api` 的寫入工具。
 - **讀寫分成不同工具**：`query_api` 只送 GET，標示 `readOnlyHint`；`call_api` 只接受 POST、PUT、PATCH、DELETE，標示 `destructiveHint`，讓 AI 助理只在寫入時要求確認。`record_manual_transactions` 呼叫 `POST /manual-transactions` 並以 Zod safeExtend 將每筆交易的 externalId 設為必填，只新增或更新記錄，因此標示 `destructiveHint: false`。`sync_sources` 逐一呼叫各來源不帶 body 的 `/connectors/<id>/sync`，交由 Queue 背景執行。
 - **端點說明**：`list_api_endpoints` 由 `api.routes` 產生清單，支援以 resource、method 和路徑或說明關鍵字 query 篩選，說明文字維護在 `features/mcp/api.ts` 的 `ENDPOINT_NOTES`。新增或修改 API 時同步更新，缺少說明時 `tests/features/mcp/api-tool.test.ts` 會失敗。
@@ -327,7 +328,7 @@ Request (/mcp)
 | `analyze_activity`         | `mcp/analysis.ts` 沿用 `getActivityItemsInRange` 的配對與去重、搜尋的發票品項比對和 `shared/activity` 的篩選與匯率換算，按指定維度彙總後才排序、限制組數，帳戶 ID 僅供區分同名帳戶 |
 | `search_activity`          | `activity` 的 `searchActivity`，分頁 cursor 與 `GET /activity/search` 相同；關鍵字可省略（須帶 `from`），分類以顯示名稱篩選，配對後依台幣金額與收支統計設定篩選，再分頁            |
 | `get_upcoming_payments`    | `notifications` 的 `loadPaymentReminders`                                                                                                                                          |
-| `get_sync_status`          | `sync/scheduling` 的 `getSyncJobs`，只列已設定的來源                                                                                                                               |
+| `get_sync_status`          | `sync/scheduling` 的 `getSyncJobs`，只列已設定的來源。指定 `runId` 時依序查詢手動、電子發票及集保工作紀錄，只回傳指定工作狀態與進度                                                |
 
 - 查詢工具的帳號只留末四碼，不回傳內部 ID、`raw_payload` 與來源設定；`search_activity` 例外附上銀行與信用卡交易的 `transactionId` 或手動記錄的 `externalId`、`manualTransactionId`，供 AI 助理修改或刪除。`query_api` 與 `call_api` 回傳與網頁版相同的完整回應。
 - 活動標題與 App 畫面相同，銀行沒有提供摘要時可能是交易附言；帳號遮蔽由各來源在正規化時負責。
