@@ -15,7 +15,11 @@ import {
   recordManualTransactions,
   removeManualTransaction,
 } from "../../../src/features/manual-transactions/service";
-import { manualTransactionsSchema } from "../../../src/features/manual-transactions/schema";
+import { searchActivities } from "../../../src/features/mcp/service";
+import {
+  mcpManualTransactionsSchema,
+  manualTransactionsSchema,
+} from "../../../src/features/manual-transactions/schema";
 import { ClassificationCategoryNotFoundError } from "../../../src/features/classification/service";
 import { calculateBankDepositValue } from "../../../src/features/net-worth/repository";
 
@@ -113,6 +117,17 @@ describe("手動記錄的現金帳戶（隔離 D1）", () => {
       ],
     });
 
+    const search = await searchActivities(db, {
+      source: "manual",
+      from: "2026-10-06",
+      to: "2026-10-06",
+    });
+    expect(search.items).toMatchObject([
+      {
+        manualTransactionId: "manual:night-market",
+        externalId: "night-market",
+      },
+    ]);
     expect(result).toEqual({
       transactions: [
         {
@@ -345,6 +360,20 @@ describe("手動記錄的現金帳戶（隔離 D1）", () => {
       amount: 100,
       description: "範例支出",
     };
+    expect(
+      manualTransactionsSchema.safeParse({ transactions: [item] }).success,
+    ).toBe(true);
+    expect(
+      mcpManualTransactionsSchema.safeParse({ transactions: [item] }).success,
+    ).toBe(false);
+    expect(
+      mcpManualTransactionsSchema.safeParse({
+        transactions: [{ ...item, externalId: "unique" }],
+      }).success,
+    ).toBe(true);
+    expect(mcpManualTransactionsSchema.safeParse({ balance: 0 }).success).toBe(
+      true,
+    );
     const invalid = [
       {},
       { transactions: [{ ...item, amount: -100 }] },

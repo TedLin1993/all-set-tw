@@ -1,6 +1,10 @@
 import { activityDateKey } from "@taiwan-fin-hub/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
+import {
+  analyzeActivities,
+  analysisSchema,
+} from "../../../src/features/mcp/analysis";
 import { activityRoutes } from "../../../src/features/activity/route";
 import {
   linkInvoiceToTransaction,
@@ -199,6 +203,41 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     expect(range.months[2]).toEqual(october);
   });
 
+  it("分析跨月配對只計扣款一次，搜尋品項時仍採用實付金額", async () => {
+    const input = analysisSchema.parse({
+      from: "2026-08-01",
+      to: "2026-10-31",
+      flow: "expense",
+      groupBy: ["month"],
+    });
+    expect((await analyzeActivities(db, input)).groups).toEqual([
+      {
+        group: { month: "2026-10" },
+        count: 2,
+        sum: 980,
+        min: 480,
+        max: 500,
+        average: 490,
+      },
+    ]);
+    expect(
+      (
+        await analyzeActivities(db, {
+          ...input,
+          from: "2026-10-01",
+          query: "範例補充包",
+          groupBy: ["merchant", "source"],
+          metrics: ["sum", "count"],
+        })
+      ).groups,
+    ).toEqual([
+      { group: { merchant: "範例商店", source: "bank" }, count: 1, sum: 500 },
+    ]);
+    expect(
+      analysisSchema.safeParse({ ...input, from: "2025-10-01" }).success,
+    ).toBe(false);
+  });
+
   it("MCP 省略關鍵字時列出日期範圍內的活動，並可依分類名稱篩選", async () => {
     const dates = { from: "2026-10-01", to: "2026-10-31" };
     const all = await searchActivities(db, {
@@ -348,6 +387,20 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
         "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, created_at, updated_at) VALUES ('page-0', 1, '2025-12-31', '2025-12-31')",
       )
       .run();
+    const analysis = await analyzeActivities(db, {
+      from: "2025-11-01",
+      to: "2025-12-31",
+      flow: "expense",
+      groupBy: ["month"],
+      orderBy: "count",
+      limit: 1,
+      metrics: ["count", "sum"],
+    });
+    expect(analysis).toMatchObject({
+      totalGroups: 2,
+      truncated: true,
+      groups: [{ group: { month: "2025-12" }, count: 123, sum: 7749 }],
+    });
     const search = async (filter: string) => {
       const response = await activityRoutes.request(
         "/activity/search?maxAmount=2&to=2025-12-31" + filter,
@@ -385,5 +438,75 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     expect(
       new Set([...first.items, ...second.items].map((item) => item.id)).size,
     ).toBe(60);
+  });
+  it("同分商家超過一頁仍能取齊，同名帳戶能跨期對齊且保留換匯小數", async () => {
+    await db.batch([
+      db.prepare(`WITH RECURSIVE seq(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM seq WHERE i<101)
+        INSERT INTO invoices(id,connector_id,source_id,invoice_date,seller_name,amount,created_at,updated_at)
+        SELECT 'shop-'||i,'einvoice','shop-'||i,'2027-01-01','商店'||i,10,'2027-01-01','2027-01-01' FROM seq`),
+      db.prepare(
+        "INSERT INTO exchange_rates(currency,rate_to_twd,updated_at) VALUES ('USD',31.25,'2027-01-01') ON CONFLICT(currency) DO UPDATE SET rate_to_twd=31.25",
+      ),
+      ...["fixture-a", "fixture-b"].flatMap((id) => [
+        db
+          .prepare(
+            `INSERT INTO bank_accounts(id,connector_id,source_id,account_type,account_name,currency,created_at,updated_at)
+        VALUES (?1,'esun',?1,'savings','相同名稱','USD','2027-01-01','2027-01-01')`,
+          )
+          .bind(id),
+        ...["2027-01-02", "2027-02-02"].map((day) =>
+          db
+            .prepare(
+              `INSERT INTO bank_transactions(id,connector_id,account_id,source_id,posted_date,amount,currency,description,created_at,updated_at)
+        VALUES (?1,'esun',?2,?1,?3,-1,'USD','測試',?3,?3)`,
+            )
+            .bind(id + day, id, day),
+        ),
+      ]),
+    ]);
+    const input = analysisSchema.parse({
+      from: "2027-01-01",
+      to: "2027-01-01",
+      flow: "expense",
+      groupBy: ["merchant"],
+      limit: 100,
+    });
+    const first = await analyzeActivities(db, input);
+    expect(first).toMatchObject({
+      nextOffset: 100,
+      totalGroups: 101,
+      truncated: true,
+    });
+    const last = await analyzeActivities(db, {
+      ...input,
+      offset: first.nextOffset!,
+    });
+    expect(last).toMatchObject({ nextOffset: null, truncated: false });
+    expect(
+      new Set(
+        [...first.groups, ...last.groups].map((row) => row.group.merchant),
+      ).size,
+    ).toBe(101);
+    const keys = async (day: string) => {
+      const result = await analyzeActivities(db, {
+        ...input,
+        from: day,
+        to: day,
+        groupBy: ["account"],
+      });
+      expect(result.groups).toHaveLength(2);
+      expect(JSON.stringify(result)).not.toContain("fixture-");
+      return result.groups.map((row) => {
+        expect(row).toMatchObject({ sum: 31.25 });
+        const account = row.group.account;
+        if (!account || typeof account === "string")
+          throw new Error("missing account");
+        expect(account.key).toBeTruthy();
+        return account.key;
+      });
+    };
+    const january = await keys("2027-01-02");
+    expect(new Set(january).size).toBe(2);
+    expect(await keys("2027-02-02")).toEqual(january);
   });
 });

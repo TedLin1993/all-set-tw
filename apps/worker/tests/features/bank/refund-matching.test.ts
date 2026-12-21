@@ -1,3 +1,4 @@
+import { analyzeActivities } from "../../../src/features/mcp/analysis";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   pendingRevision,
@@ -251,6 +252,24 @@ describe("退費分類（隔離 D1）", () => {
     const byId = new Map(
       transactions.map((transaction) => [transaction.id, transaction]),
     );
+
+    expect(
+      (
+        await analyzeActivities(db, {
+          from: "2026-10-01",
+          to: "2026-10-31",
+          flow: "expense",
+          query: "範例烘焙坊",
+          groupBy: ["account", "category"],
+        })
+      ).groups,
+    ).toMatchObject([
+      {
+        group: { category: "餐飲", account: { last4: null } },
+        sum: -60,
+        count: 1,
+      },
+    ]);
 
     expect(byId.get("bakery-refund")?.classification).toEqual({
       categoryId: "food",

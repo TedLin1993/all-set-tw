@@ -17,7 +17,10 @@ describe("MCP sync_sources", () => {
               },
               { status: 409 },
             )
-          : Response.json({ success: true, status: "queued" }, { status: 202 });
+          : Response.json(
+              { success: true, status: "queued", runId: "fixture" },
+              { status: 202 },
+            );
       },
     };
     const source = new Request("https://app.example/mcp", {
@@ -32,7 +35,7 @@ describe("MCP sync_sources", () => {
     ]);
 
     expect(results).toEqual([
-      { connectorId: "esun", queued: true },
+      { connectorId: "esun", queued: true, runId: "fixture" },
       {
         connectorId: "sinopac",
         queued: false,

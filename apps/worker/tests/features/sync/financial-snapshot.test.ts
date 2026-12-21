@@ -1,3 +1,4 @@
+import { getFinancialOverview } from "../../../src/features/mcp/service";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import {
@@ -66,6 +67,37 @@ describe("scheduled financial snapshot loan debt", () => {
       debtBalancesComplete: true,
     });
 
+    const now = new Date().toISOString();
+    for (const id of ["cathaybk", "einvoice"]) {
+      await db.batch([
+        db
+          .prepare(
+            "INSERT INTO connector_settings (id,connector_id,encrypted_config,created_at,updated_at) VALUES (?,?, 'fixture',?,?)",
+          )
+          .bind(id, id, now, now),
+        db
+          .prepare(
+            "INSERT OR REPLACE INTO sync_jobs (id, connector_id, scope, interval_minutes, next_run_at, created_at, updated_at) VALUES (?, ?, 'all', 1440, ?, ?, ?)",
+          )
+          .bind(id + ":all", id, now, now, now),
+      ]);
+    }
+    expect(await getFinancialOverview(db)).toMatchObject({
+      netWorth: 50000,
+      dataQuality: {
+        incomplete: true,
+        sources: [
+          { connectorId: "cathaybk", lastSuccessAt: null, stale: true },
+        ],
+      },
+    });
+    await db
+      .prepare(
+        "UPDATE sync_jobs SET last_success_at=? WHERE connector_id='cathaybk'",
+      )
+      .bind(now)
+      .run();
+    expect((await getFinancialOverview(db)).dataQuality.incomplete).toBe(false);
     for (const account of accounts.slice(1)) {
       await db
         .prepare("DELETE FROM bank_balance_snapshots WHERE id = ?")
@@ -89,6 +121,10 @@ describe("scheduled financial snapshot loan debt", () => {
     await db
       .prepare("DELETE FROM bank_balance_snapshots WHERE id = 'card:snapshot'")
       .run();
+    expect((await getFinancialOverview(db)).dataQuality).toMatchObject({
+      incomplete: true,
+      debtBalancesComplete: false,
+    });
     await db.batch([
       db.prepare(
         `INSERT INTO scheduled_sync_batches (id, created_at) VALUES ('batch-1', '2026-10-07T00:00:00.000Z')`,

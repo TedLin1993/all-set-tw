@@ -84,3 +84,18 @@ export const manualTransactionsSchema = z
     );
     return new Set(ids).size === ids.length;
   }, "externalId must be unique within a request.");
+
+// MCP 必須在送出前就知道識別碼，以便回應遺失時核對原交易。
+export const mcpManualTransactionsSchema = manualTransactionsSchema.safeExtend({
+  transactions: transactionSchema
+    .safeExtend({
+      externalId: transactionSchema.shape.externalId
+        .unwrap()
+        .describe(
+          "新增時每筆產生不同的 UUID，沿用 externalId 會覆寫或重建交易，回應遺失請先查證。",
+        ),
+    })
+    .array()
+    .max(MANUAL_TRANSACTION_BATCH_MAX)
+    .optional(),
+});

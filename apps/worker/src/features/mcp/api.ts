@@ -202,7 +202,11 @@ const API_USAGE =
  * 不帶 resource 時只回各類別的端點清單；帶 resource（路徑第一段，例如 bank）時
  * 才回該類端點的用途與 body 格式，資料來源 ID 與帳密欄位在 connectors。
  */
-export function listApiEndpoints(api: ApiApp, resource?: string) {
+export function listApiEndpoints(
+  api: ApiApp,
+  resource?: string,
+  filters: { query?: string; method?: ApiMethod } = {},
+) {
   const seen = new Set<string>();
   const byResource = new Map<string, { method: string; path: string }[]>();
   for (const { method, path } of api.routes) {
@@ -213,8 +217,13 @@ export function listApiEndpoints(api: ApiApp, resource?: string) {
     const name = path.split("/")[1] ?? "";
     byResource.set(name, [...(byResource.get(name) ?? []), { method, path }]);
   }
+  const keyword = filters.query?.toLowerCase();
   const selected =
-    resource === undefined ? undefined : byResource.get(resource);
+    resource !== undefined
+      ? byResource.get(resource)
+      : filters.query || filters.method
+        ? [...byResource.values()].flat()
+        : undefined;
   if (!selected)
     return {
       usage: `${API_USAGE}以 resource 指定下列其中一類，取得端點的用途、query 與 body 格式。`,
@@ -230,13 +239,22 @@ export function listApiEndpoints(api: ApiApp, resource?: string) {
   return {
     usage: API_USAGE,
     sync: SYNC_USAGE,
-    endpoints: selected.map(({ method, path }) => ({
-      method,
-      path,
-      ...(connectorRouteNote(path) ?? {
-        note: ENDPOINT_NOTES[`${method} ${path}`],
-      }),
-    })),
+    endpoints: selected
+      .filter(
+        (endpoint) => !filters.method || endpoint.method === filters.method,
+      )
+      .map(({ method, path }) => ({
+        method,
+        path,
+        ...(connectorRouteNote(path) ?? {
+          note: ENDPOINT_NOTES[`${method} ${path}`],
+        }),
+      }))
+      .filter(
+        ({ path, note }) =>
+          !keyword ||
+          [path, note].some((value) => value?.toLowerCase().includes(keyword)),
+      ),
     ...(resource === "connectors"
       ? {
           connectors: Object.values(connectorCatalog).map((entry) => ({
@@ -263,25 +281,20 @@ export type ApiCallResult = {
   body: unknown;
 };
 
-/**
- * 工具回傳的文字。讀取的回應過大時只回狀態與縮小範圍的提示；
- * 寫入已經生效，回應一律完整回傳。
- */
-export function serializeApiResult(method: ApiMethod, result: ApiCallResult) {
+/** GET 仍按 JSON 長度限制回應，成功的寫入無須序列化成文字。 */
+export function apiErrorText(method: ApiMethod, result: ApiCallResult) {
+  if (method !== "GET" && result.status < 400) return;
   const text = JSON.stringify(result);
   if (method !== "GET" || text.length <= API_RESPONSE_MAX_CHARS)
-    return { text, tooLarge: false };
-  return {
-    tooLarge: true,
-    text: JSON.stringify({
-      status: result.status,
-      headers: result.headers,
-      error: {
-        code: "RESPONSE_TOO_LARGE",
-        message: `回應共 ${text.length} 字元，超過上限 ${API_RESPONSE_MAX_CHARS}，未回傳內容。請改以 limit 搭配 cursor 分頁、縮小 month 或 from、to 的範圍，或改用 search_activity 等查詢工具。`,
-      },
-    }),
-  };
+    return result.status >= 400 ? text : undefined;
+  return JSON.stringify({
+    status: result.status,
+    headers: result.headers,
+    error: {
+      code: "RESPONSE_TOO_LARGE",
+      message: `回應共 ${text.length} 字元，超過上限 ${API_RESPONSE_MAX_CHARS}，未回傳內容。請改以 limit 搭配 cursor 分頁、縮小 month 或 from、to 的範圍，或改用 search_activity 等查詢工具。`,
+    },
+  });
 }
 
 /** 在同一個 Worker 內呼叫 /api，沿用網頁版的驗證、授權與錯誤處理。 */
@@ -351,7 +364,7 @@ export async function recordManualTransactions(
 }
 
 export type SyncStartResult =
-  | { connectorId: ConnectorId; queued: true }
+  | { connectorId: ConnectorId; queued: true; runId: string }
   | {
       connectorId: ConnectorId;
       queued: false;
@@ -375,8 +388,9 @@ export async function startSyncs(
       method: "POST",
       path: `/connectors/${connectorId}/sync`,
     });
-    if (status < 400) {
-      results.push({ connectorId, queued: true });
+    const runId = (body as { runId?: unknown } | null)?.runId;
+    if (status === 202 && typeof runId === "string" && runId) {
+      results.push({ connectorId, queued: true, runId });
       continue;
     }
     const error = (body as { error?: { code?: unknown; message?: unknown } })

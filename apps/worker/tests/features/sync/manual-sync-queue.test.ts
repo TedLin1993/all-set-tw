@@ -1,3 +1,4 @@
+import { getSyncStatus } from "../../../src/features/mcp/service";
 import {
   afterAll,
   beforeAll,
@@ -123,6 +124,10 @@ describe("背景手動同步（隔離 D1）", () => {
       (await getSyncJobs(env.DB)).find((job) => job.id === "esun:all"),
     ).toMatchObject({ running: true, phase: "queued", runId });
 
+    expect(await getSyncStatus(env.DB, runId)).toMatchObject([
+      { runId, running: true, status: "queued" },
+    ]);
+    mocks.runConnectorSync.mockResolvedValueOnce(outcome);
     await processQueuedManualSync(queueEnv, runId);
     send.mockRejectedValueOnce(new Error("queue unavailable"));
     expect((await post("/connectors/esun/sync")).status).toBe(500);
@@ -134,6 +139,12 @@ describe("背景手動同步（隔離 D1）", () => {
         .first(),
     ).toMatchObject({ active: 0 });
 
+    expect(await getSyncStatus(env.DB, runId)).toMatchObject([
+      { runId, running: false, status: "completed" },
+    ]);
+    await expect(getSyncStatus(env.DB, "missing")).rejects.toThrow(
+      "找不到此同步工作",
+    );
     await insertSyncJob("sinopac", 0);
     mocks.runConnectorSync.mockResolvedValue({
       ...outcome,

@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   API_RESPONSE_MAX_CHARS,
   listApiEndpoints,
-  serializeApiResult,
+  apiErrorText,
 } from "../../../src/features/mcp/api";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
@@ -29,6 +29,19 @@ describe("MCP list_api_endpoints", () => {
         if (!endpoint.note) missing.push(`${endpoint.method} ${endpoint.path}`);
     }
 
+    expect(
+      listApiEndpoints(api, undefined, { query: "交易分類", method: "PUT" }),
+    ).toMatchObject({
+      endpoints: [
+        { method: "PUT", path: "/classification/overrides/:targetType/*" },
+      ],
+    });
+    expect(
+      listApiEndpoints(api, "classification", {
+        query: "OVERRIDES",
+        method: "GET",
+      }),
+    ).toMatchObject({ endpoints: [] });
     expect(total).toBeGreaterThan(0);
     // 新增 API 時在 features/mcp/api.ts 的 ENDPOINT_NOTES 補上說明。
     expect(missing).toEqual([]);
@@ -47,9 +60,8 @@ describe("MCP query_api 回應大小", () => {
   };
 
   it("讀取的回應過大時不回傳內容，並保留分頁 headers", () => {
-    const { text, tooLarge } = serializeApiResult("GET", large);
+    const text = apiErrorText("GET", large)!;
 
-    expect(tooLarge).toBe(true);
     expect(JSON.parse(text)).toMatchObject({
       status: 200,
       headers: { "X-Has-More": "true" },
@@ -58,15 +70,10 @@ describe("MCP query_api 回應大小", () => {
     expect(text.length).toBeLessThan(1000);
   });
 
-  it("寫入的回應與未超過上限的讀取完整回傳", () => {
-    expect(serializeApiResult("POST", large)).toEqual({
-      text: JSON.stringify(large),
-      tooLarge: false,
-    });
-    const small = { status: 200, headers: {}, body: { ok: true } };
-    expect(serializeApiResult("GET", small)).toEqual({
-      text: JSON.stringify(small),
-      tooLarge: false,
-    });
+  it("成功寫入與未超過上限的讀取不產生文字副本", () => {
+    expect(apiErrorText("POST", large)).toBeUndefined();
+    expect(
+      apiErrorText("GET", { status: 200, headers: {}, body: { ok: true } }),
+    ).toBeUndefined();
   });
 });

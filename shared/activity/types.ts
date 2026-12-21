@@ -9,6 +9,9 @@ export interface ActivityItem {
   searchText?: string;
   institutionName?: string;
   accountName?: string;
+  accountId?: string;
+  accountLast4?: string;
+  merchant?: string;
   amount?: number;
   currency: string;
   category: string;

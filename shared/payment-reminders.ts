@@ -125,7 +125,7 @@ function daysBetween(from: string, to: string) {
   );
 }
 
-function isStale(asOfAt: string | null | undefined, now: Date) {
+export function isSnapshotStale(asOfAt: string | null | undefined, now: Date) {
   if (!asOfAt) return true;
   const time = new Date(asOfAt).getTime();
   return !Number.isFinite(time) || now.getTime() - time > STALE_SNAPSHOT_MS;
@@ -172,7 +172,7 @@ function cardReminder(
   if (daysUntilDue < 0 && !explicitlyUnpaid) return null;
   if (daysUntilDue < -OVERDUE_REMINDER_DAYS) return null;
 
-  const stale = isStale(account.asOfAt, now);
+  const stale = isSnapshotStale(account.asOfAt, now);
   return {
     accountId: account.id,
     connectorId: account.connectorId,
@@ -214,7 +214,7 @@ function loanReminder(
     dueDate,
     daysUntilDue,
     asOfAt: account.asOfAt ?? undefined,
-    stale: isStale(account.asOfAt, now),
+    stale: isSnapshotStale(account.asOfAt, now),
     balanceCheck: "not_set" as const,
   };
   if (account.loanPaymentStatus === "collection_incomplete")
@@ -322,7 +322,7 @@ function applyPaymentAccounts(
     };
     // 扣款帳戶已不存在時視同未設定。
     if (!payer) continue;
-    if (isStale(payer.asOfAt, now)) {
+    if (isSnapshotStale(payer.asOfAt, now)) {
       mark("stale");
       continue;
     }
@@ -396,7 +396,7 @@ export function collectPaymentReminders(
         name: `${account.institutionName ?? ""}信用卡`,
         currency: account.currency,
         asOfAt: account.asOfAt ?? undefined,
-        stale: isStale(account.asOfAt, now),
+        stale: isSnapshotStale(account.asOfAt, now),
       });
     } else if (reminder) {
       if (upcomingDays != null) {

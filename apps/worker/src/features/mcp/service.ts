@@ -1,5 +1,7 @@
 import {
   EMPTY_INVESTMENT_SOURCE_ID,
+  isSnapshotStale,
+  MANUAL_CONNECTOR_ID,
   activityAmountTwd,
   activityCategoryTotalsTwd,
   activityDateKey,
@@ -22,6 +24,10 @@ import { getInvestmentPage } from "../investments/service";
 import { getManualAssets } from "../manual-assets/service";
 import { loadPaymentReminders } from "../notifications/service";
 import { calculateCurrentFinancialSnapshot } from "../sync/reports/repository";
+import { listSyncJobs } from "../sync/scheduling/repository";
+import { getManualSyncRun } from "../sync/manual-run-repository";
+import { getEinvoiceRun } from "../../sources/einvoice/run-repository";
+import { getTdccRun } from "../../sources/tdcc/run-repository";
 import { getSyncJobs } from "../sync/scheduling/service";
 import { parseKeysetPagination } from "../../platform/http";
 import { resolveMonthDateRange } from "../../platform/month-range";
@@ -36,7 +42,27 @@ const HOLDINGS_LIMIT = 500;
 export class McpToolInputError extends Error {}
 
 export async function getFinancialOverview(db: D1Database) {
-  const snapshot = await calculateCurrentFinancialSnapshot(db);
+  const [snapshot, jobs] = await Promise.all([
+    calculateCurrentFinancialSnapshot(db),
+    listSyncJobs(db),
+  ]);
+  const now = new Date();
+  const sources = jobs
+    .filter(
+      ({ configured, scope, connectorId }) =>
+        configured &&
+        scope === "all" &&
+        connectorCatalog[connectorId]?.capabilities.some(
+          (capability) =>
+            capability === "bank_balance_snapshot" ||
+            capability === "investment_position",
+        ),
+    )
+    .map(({ connectorId, lastSuccessAt }) => ({
+      connectorId,
+      lastSuccessAt,
+      stale: isSnapshotStale(lastSuccessAt, now),
+    }));
   return {
     currency: "TWD",
     assets: snapshot.assetsTwd,
@@ -45,6 +71,14 @@ export async function getFinancialOverview(db: D1Database) {
     netWorth:
       snapshot.assetsTwd - snapshot.creditCardDebtTwd - snapshot.loanDebtTwd,
     missingExchangeRateCurrencies: snapshot.missingCurrencies,
+    dataQuality: {
+      sources,
+      debtBalancesComplete: snapshot.debtBalancesComplete,
+      incomplete:
+        !snapshot.debtBalancesComplete ||
+        snapshot.missingCurrencies.length > 0 ||
+        sources.some((source) => source.stale),
+    },
   };
 }
 
@@ -253,7 +287,12 @@ export async function searchActivities(
       ...(item.stalePending ? { stalePending: true } : {}),
       status: item.status,
       ...(item.manual
-        ? { manualTransactionId: item.transactionId }
+        ? {
+            manualTransactionId: item.transactionId,
+            externalId: item.transactionId?.slice(
+              MANUAL_CONNECTOR_ID.length + 1,
+            ),
+          }
         : item.transactionId
           ? {
               transactionId: item.transactionId,
@@ -315,7 +354,46 @@ export async function getUpcomingPayments(db: D1Database) {
 }
 
 /** 已設定資料來源的同步狀態；`manualRun` 是最近一次由網頁或 MCP 觸發的背景同步。 */
-export async function getSyncStatus(db: D1Database) {
+export async function getSyncStatus(db: D1Database, runId?: string) {
+  if (runId) {
+    const manual = await getManualSyncRun(db, runId);
+    if (manual)
+      return [
+        {
+          runId,
+          connectorId: manual.connectorId,
+          status: manual.status,
+          running: manual.status === "queued" || manual.status === "running",
+          createdAt: manual.createdAt,
+          updatedAt: manual.updatedAt,
+          completedAt: manual.completedAt,
+          errorCode: manual.errorCode,
+          lastError: manual.lastError,
+        },
+      ];
+    // 分段同步使用獨立的 run 表，只回傳進度欄位。
+    const run =
+      (await getEinvoiceRun(db, runId)) ?? (await getTdccRun(db, runId));
+    if (!run)
+      throw new McpToolInputError(
+        "找不到此同步工作，請確認 runId 或不帶參數查詢來源近況。",
+      );
+    return [
+      {
+        runId,
+        connectorId: run.connector_id,
+        status: run.status,
+        running: !["completed", "failed", "needs_user_action"].includes(
+          run.status,
+        ),
+        createdAt: run.created_at,
+        updatedAt: run.updated_at,
+        completedAt: run.completed_at,
+        doneItems: run.done_item_count,
+        totalItems: run.total_item_count,
+      },
+    ];
+  }
   const jobs = await getSyncJobs(db);
   return jobs
     .filter((job) => job.configured && job.scope === "all")
@@ -323,6 +401,13 @@ export async function getSyncStatus(db: D1Database) {
       connectorId: job.connectorId,
       title: connectorCatalog[job.connectorId].title,
       running: job.running,
+      // 一般排程的 lock ID 沒有可追蹤的手動工作紀錄。
+      runId:
+        job.connectorId === "tdcc" ||
+        job.connectorId === "einvoice" ||
+        job.runId === job.manualRun?.id
+          ? job.runId
+          : null,
       phase: job.phase,
       lastSuccessAt: job.lastSuccessAt,
       lastRunAt: job.lastRunAt,
@@ -330,6 +415,7 @@ export async function getSyncStatus(db: D1Database) {
       lastErrorCode: job.lastErrorCode,
       lastError: job.lastError,
       manualRun: job.manualRun && {
+        runId: job.manualRun.id,
         status: job.manualRun.status,
         errorCode: job.manualRun.errorCode,
         lastError: job.manualRun.lastError,
