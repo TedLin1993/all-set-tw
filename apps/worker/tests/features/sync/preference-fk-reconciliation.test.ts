@@ -34,9 +34,9 @@ describe("legacy transaction merges on D1", () => {
   ) {
     await db
       .prepare(
-        "INSERT INTO bank_transactions (id, connector_id, account_id, source_id, amount, posted_date, authorized_at, created_at, updated_at) VALUES (?, ?, 'account', ?, 100, '2026-09-13', '2026-09-13', 't', 't')",
+        "INSERT INTO bank_transactions (id, connector_id, account_id, source_id, amount, posted_date, authorized_at, created_at, updated_at, description, card_last4) VALUES (?, ?, 'account', ?, 100, '2026-09-13', '2026-09-13', ?, ?, '測試商店', '1234')",
       )
-      .bind(id, connector, source)
+      .bind(id, connector, source, id, id)
       .run();
   }
   async function invoice(
@@ -60,7 +60,7 @@ describe("legacy transaction merges on D1", () => {
   async function fixture(
     connector = "sinopac",
     oldSource = "sinopac:card:tx:1",
-    newSource = "sinopac:card:tx:v2:1",
+    newSource = "sinopac:card:tx:v2:TWD:2026-09-13:100:1234:1",
   ) {
     await db
       .prepare(
@@ -194,7 +194,11 @@ describe("legacy transaction merges on D1", () => {
   );
   it.each([
     ["esun", "card:已入帳:1", "card:1"],
-    ["sinopac", "sinopac:card:tx:1", "sinopac:card:tx:v2:1"],
+    [
+      "sinopac",
+      "sinopac:card:tx:1",
+      "sinopac:card:tx:v2:TWD:2026-09-13:100:1234:1",
+    ],
     ["hncb", "hncb:card:tx:1", "hncb:card:tx:v2:1"],
   ] as const)(
     "moves %s references and preferences before deleting the old transaction",
@@ -284,12 +288,78 @@ describe("legacy transaction merges on D1", () => {
       ).toEqual([]);
     },
   );
+  it.each(["sinopac", "hncb"])(
+    "%s 不跨卡、不混用消費日與入帳日，且保留同批交易",
+    async (connector) => {
+      await fixture(
+        connector,
+        connector + ":card:tx:1",
+        connector === "sinopac"
+          ? "sinopac:card:tx:v2:TWD:2026-09-13:100:2222:1"
+          : "hncb:card:tx:v2:2222:2026-09-13:100:1",
+      );
+      const field = connector === "sinopac" ? "CardLast4" : "extraCardLast4";
+      const raw = (card: string) => JSON.stringify({ [field]: card });
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET card_last4 = NULL, raw_payload = CASE id WHEN 'old' THEN ? ELSE ? END",
+        )
+        .bind(raw("1111"), raw("2222"))
+        .run();
+      const unchanged = async () => {
+        const before = await snapshot();
+        await db.batch(legacyCardMigration(db));
+        expect(await snapshot()).toEqual(before);
+      };
+      await unchanged();
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET card_last4 = '2222' WHERE id = 'old'",
+        )
+        .run();
+      await unchanged();
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET card_last4 = NULL, raw_payload = NULL WHERE id = 'old'",
+        )
+        .run();
+      await unchanged();
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET raw_payload = ?, authorized_at = '2026-09-12' WHERE id = 'old'",
+        )
+        .bind(raw("2222"))
+        .run();
+      await unchanged();
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET authorized_at = posted_date, created_at = 'new' WHERE id = 'old'",
+        )
+        .run();
+      await unchanged();
+      await db
+        .prepare(
+          "UPDATE bank_transactions SET created_at = 'old' WHERE id = 'old'",
+        )
+        .run();
+      await db.batch(legacyCardMigration(db));
+      expect(
+        await db
+          .prepare("SELECT id FROM bank_transactions")
+          .all()
+          .then((r) => r.results),
+      ).toEqual([{ id: "new" }]);
+    },
+  );
   it.each(["one-to-many", "many-to-one", "invoice", "calculation", "category"])(
     "preserves both transactions and decisions for %s ambiguity or conflict",
     async (conflict) => {
       await fixture();
       if (conflict === "one-to-many")
-        await transaction("extra", "sinopac:card:tx:v2:2");
+        await transaction(
+          "extra",
+          "sinopac:card:tx:v2:TWD:2026-09-13:100:1234:2",
+        );
       if (conflict === "many-to-one")
         await transaction("extra", "sinopac:card:tx:2");
       if (conflict === "invoice") await invoice("other", "new");

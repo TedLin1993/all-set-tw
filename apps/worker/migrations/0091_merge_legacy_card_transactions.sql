@@ -14,29 +14,39 @@ WITH ctbc AS MATERIALIZED (
   FROM bank_transactions
   WHERE connector_id = 'ctbc' AND source_id LIKE 'ctbc:card:tx:%'
     AND status = 'posted' AND matched_transaction_id IS NULL AND json_valid(raw_payload)
-), payments AS (
-  -- 永豐繳款的卡號欄曾依序使用末四碼、payment、payment-摘要雜湊。
-  -- 先找現存的最新格式，避免連鎖合併。不同繳款序號永遠分開。
-  SELECT id, account_id, currency, amount, description,
-    substr(coalesce(authorized_at,posted_date),1,10) AS day,
-    source_id,
-    CASE WHEN source_id LIKE '%:payment-%' THEN 2
-         WHEN source_id LIKE '%:payment:%' THEN 1 ELSE 0 END AS version
+), card_rows AS (
+  -- 舊列可能只有銀行原始欄位。任何卡號證據不一致時不採用該列。
+  SELECT id, account_id, connector_id, source_id, currency, amount, description,
+    created_at, updated_at, posted_date, authorized_at, card_last4,
+    CASE WHEN json_valid(raw_payload) THEN raw_payload ELSE '{}' END AS payload,
+    CASE WHEN connector_id = 'sinopac' AND amount > 0
+      AND (description LIKE '%自扣%' OR description LIKE '%繳款%') THEN 1 ELSE 0 END AS payment
   FROM bank_transactions
-  WHERE connector_id = 'sinopac' AND amount > 0 AND status = 'posted'
-    AND source_id LIKE 'sinopac:card:tx:v2:%'
-    AND (description LIKE '%自扣%' OR description LIKE '%繳款%')
-), payment_pairs AS (
-  SELECT a.id AS old_id, b.id AS new_id, b.version,
-    max(b.version) OVER (PARTITION BY a.id) AS newest
-  FROM payments a JOIN payments b
-    ON b.account_id = a.account_id AND b.currency = a.currency AND a.day = b.day
-    AND b.amount = a.amount AND b.description = a.description AND b.version > a.version
-    AND a.source_id LIKE '%:' || substr(b.source_id, instr(b.source_id, ':payment') +
-      CASE b.version WHEN 2 THEN length(':payment-00000000:') ELSE length(':payment:') END)
-), candidates(old_id, new_id, payment) AS (
+  WHERE connector_id IN ('hncb','sinopac') AND status = 'posted'
+    AND source_id LIKE connector_id || ':card:tx:%' AND trim(description) <> ''
+), details AS (
+  SELECT *,
+    CASE WHEN authorized_at IS NOT NULL THEN date(authorized_at, '+8 hours')
+      ELSE date(replace(payload ->> '$.TXDATE', '/', '-')) END AS purchase_day,
+    (SELECT min(value) FROM json_each(json_array(
+        card_last4, payload ->> '$.CardNoLast4', payload ->> '$.CardLast4',
+        payload ->> '$.cardLast4', payload ->> '$.extraCardLast4',
+        CASE WHEN source_id GLOB 'hncb:card:tx:v2:[0-9][0-9][0-9][0-9]:*'
+          THEN substr(source_id, length('hncb:card:tx:v2:') + 1, 4) END
+      ))
+      WHERE value IS NOT NULL AND value <> ''
+      HAVING count(DISTINCT value) = 1 AND min(value) GLOB '[0-9][0-9][0-9][0-9]'
+    ) AS card
+  FROM card_rows
+), identified AS (
+  -- 不同版本的序號不能直接對照。先計數，避免排除缺資料的列後誤認為唯一。
+  SELECT *, count(*) OVER (
+    PARTITION BY account_id, currency, amount, description, purchase_day
+  ) AS group_size
+  FROM details
+), candidates(old_id, new_id) AS (
   -- 中信：保留授權 ID。另一種舊帳單以 legacySourceId 作主鍵，須有兩種銀行識別佐證。
-  SELECT bill.id, keep.id, 0
+  SELECT bill.id, keep.id
   FROM ctbc bill JOIN ctbc keep
     ON keep.account_id = bill.account_id AND keep.amount = bill.amount
     AND keep.currency = bill.currency AND keep.description = bill.description
@@ -54,34 +64,38 @@ WITH ctbc AS MATERIALIZED (
     )
   UNION ALL
   -- 玉山：舊識別碼包含入帳階段。
-  SELECT a.id, b.id, 0
+  SELECT a.id, b.id
   FROM bank_transactions a JOIN bank_transactions b
     ON b.connector_id = a.connector_id AND b.account_id = a.account_id
     AND b.source_id = replace(replace(a.source_id, ':已入帳:', ':'), ':未入帳:', ':')
   WHERE a.connector_id = 'esun' AND a.source_id <> b.source_id
     AND a.currency = b.currency AND a.amount = b.amount
   UNION ALL
-  -- 華南與永豐：舊版明細改用 v2，華南前後兩個日期欄位可能互換。
-  SELECT a.id, b.id, 0
-  FROM bank_transactions a JOIN bank_transactions b
+  -- 不以入帳日替代消費日。兩列卡號須一致，且不可有同批寫入的紀錄。
+  SELECT a.id, b.id
+  FROM identified a JOIN identified b
     ON b.connector_id = a.connector_id AND b.account_id = a.account_id
-    AND b.currency = a.currency AND b.amount = a.amount
-  WHERE a.connector_id IN ('hncb','sinopac')
-    AND a.source_id LIKE a.connector_id || ':card:tx:%'
-    AND a.source_id NOT LIKE a.connector_id || ':card:tx:v2:%'
-    AND b.source_id LIKE b.connector_id || ':card:tx:v2:%'
-    AND (a.card_last4 IS NULL OR b.card_last4 IS NULL OR a.card_last4 = b.card_last4)
-    AND b.status = 'posted' AND coalesce(a.description, '') = coalesce(b.description, '')
-    AND (substr(a.posted_date,1,10) IN (substr(b.posted_date,1,10),substr(b.authorized_at,1,10))
-      OR (a.connector_id = 'hncb' AND substr(a.authorized_at,1,10) IN
-        (substr(b.posted_date,1,10),substr(b.authorized_at,1,10))))
-  UNION ALL
-  SELECT old_id, new_id, 1 FROM payment_pairs WHERE version = newest
+    AND b.currency = a.currency AND b.amount = a.amount AND b.description = a.description
+    AND b.purchase_day = a.purchase_day AND date(b.posted_date) = date(a.posted_date)
+    AND b.card = a.card AND a.group_size = 2
+    AND a.created_at NOT IN (b.created_at, b.updated_at)
+    AND a.updated_at NOT IN (b.created_at, b.updated_at)
+  WHERE b.source_id LIKE b.connector_id || ':card:tx:v2:%'
+    AND (b.connector_id <> 'sinopac' OR b.payment = 1 OR b.source_id LIKE '%:' || b.card || ':%')
+    AND (
+      (a.payment = 0 AND a.source_id NOT LIKE a.connector_id || ':card:tx:v2:%')
+      OR (a.payment = 1
+        AND a.source_id LIKE 'sinopac:card:tx:v2:%'
+        AND a.source_id NOT LIKE '%:payment-%'
+        AND (a.source_id LIKE '%:' || a.card || ':1' OR a.source_id LIKE '%:payment:1')
+        AND (b.source_id LIKE '%:payment-________:1'
+          OR (b.source_id LIKE '%:payment:1' AND a.source_id LIKE '%:' || a.card || ':1')))
+    )
 ), ranked AS (
   SELECT *, count(*) OVER (PARTITION BY old_id) AS targets FROM candidates
 ), eligible AS (
   SELECT new_id FROM ranked GROUP BY new_id
-  HAVING max(targets) = 1 AND (count(*) = 1 OR min(payment) = 1)
+  HAVING max(targets) = 1 AND count(*) = 1
     AND new_id NOT IN (SELECT old_id FROM candidates)
     AND max(old_id IN (SELECT new_id FROM candidates)) = 0
 ), members AS (
