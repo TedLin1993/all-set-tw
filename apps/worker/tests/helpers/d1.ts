@@ -45,3 +45,13 @@ export async function createTestD1(
     throw error;
   }
 }
+
+export function legacyCardMigration(db: D1Database) {
+  const sql = readFileSync(
+    migrationsDirectory + "0091_merge_legacy_card_transactions.sql",
+    "utf8",
+  );
+  return unstable_splitSqlQuery(sql)
+    .filter((s) => s.trim())
+    .map((s) => db.prepare(s));
+}

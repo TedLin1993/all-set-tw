@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTestD1 } from "../../helpers/d1";
+import { createTestD1, legacyCardMigration } from "../../helpers/d1";
 import { encryptJson } from "../../../src/platform/crypto";
 import type { Env } from "../../../src/platform/env";
 import { acquireSyncJobLock, releaseSyncJobLock } from "../../../src/db";
@@ -522,6 +522,9 @@ describe("永豐信用卡升級：舊版錯號與重複列（隔離 D1，經 syn
       .bind(cardKeyed, cardKeyed.replace(`sinopac:${TWD}:`, ""), oldPayment)
       .run();
     await seedUserData(cardKeyed, "payment", "shopping");
+    await env.DB.batch(legacyCardMigration(env.DB));
+    expect((await rows("1 = 1")).map((row) => row.id)).toEqual([oldPayment]);
+    expect((await userData(oldPayment)).category).toBe("shopping");
 
     await runSync(result);
 

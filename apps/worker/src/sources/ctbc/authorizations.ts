@@ -8,7 +8,6 @@ import {
   matchCrossDayCardAuthorizations,
 } from "../../features/sync/card-authorization-matching";
 import { cardTransactionPreferenceStatements } from "../../features/sync/card-authorization-write";
-import { mergeLegacyTransactionStatements } from "../../features/sync/transaction-merge";
 import type { SyncWriteRecord } from "../../features/sync/persistence";
 
 type Row = Record<string, unknown> & {
@@ -34,49 +33,6 @@ const candidate = (row: Row) => ({
   description: row.description,
   raw: raw(row),
 });
-
-// Older promotions retained the authorization ID and stored the old statement
-// identity only in syncSourceId. The newer statement carries it as legacySourceId.
-function legacyStatementPairs(rows: Iterable<Row>) {
-  const promotions = new Map<string, Row[]>();
-  const statements = new Map<string, Row[]>();
-  for (const row of rows) {
-    if (
-      row.status !== "posted" ||
-      row.matched_transaction_id ||
-      !row.authorized_at ||
-      !row.posted_date ||
-      !row.description
-    )
-      continue;
-    const data = raw(row);
-    if (typeof data.cardLast4 !== "string" || !/^\d{4}$/.test(data.cardLast4))
-      continue;
-    const promoted = data.authorizationMatched === true;
-    if (promoted && data.authorizationHash) continue;
-    const identity = promoted ? data.syncSourceId : data.legacySourceId;
-    if (typeof identity !== "string" || !identity.startsWith("ctbc:card:tx:"))
-      continue;
-    const key = JSON.stringify([
-      identity,
-      row.account_id,
-      data.cardLast4,
-      row.currency,
-      row.amount,
-      row.description,
-      purchaseDay(row.authorized_at),
-      row.posted_date,
-    ]);
-    const group = promoted ? promotions : statements;
-    group.set(key, [...(group.get(key) ?? []), row]);
-  }
-  return [...promotions].flatMap(([key, originals]) => {
-    const copies = statements.get(key);
-    return originals.length === 1 && copies?.length === 1
-      ? [{ original: originals[0]!, statement: copies[0]! }]
-      : [];
-  });
-}
 
 export async function prepareCtbcAuthorizationWrite(
   db: D1Database,
@@ -208,40 +164,6 @@ export async function prepareCtbcAuthorizationWrite(
     (s) => s.status === "pending" && s.matched_transaction_id,
   );
   const usedPosted = new Set(savedLinks.map((s) => s.matched_transaction_id));
-  const storedIds = new Set(stored.map((row) => row.id));
-  const repairs: { old_id: string; new_id: string }[] = [];
-  const reserved = new Set<string>();
-  for (const { original, statement } of legacyStatementPairs(all.values())) {
-    if (
-      !storedIds.has(original.id) ||
-      claimed.has(original.id) ||
-      usedPosted.has(original.id) ||
-      usedPosted.has(statement.id)
-    )
-      continue;
-    reserved.add(original.id);
-    reserved.add(statement.id);
-    if (storedIds.has(statement.id)) {
-      repairs.push({ old_id: statement.id, new_id: original.id });
-      continue;
-    }
-    // Reuse the authorization ID before staging so this is not counted as new.
-    const record = rewritten.get(statement.id)!;
-    rewritten.set(statement.id, {
-      ...record,
-      recordKey: original.id,
-      payload: {
-        ...record.payload,
-        id: original.id,
-        source_id: original.source_id,
-        authorized_at: original.authorized_at,
-        raw_payload: JSON.stringify({
-          ...raw(statement),
-          authorizationMatched: true,
-        }),
-      },
-    });
-  }
   // The connector can promote an authorization before this persistence pass.
   // CTBC posted feeds contain dates only; a retained time identifies an
   // authorization even in duplicates left by earlier syncs.
@@ -262,14 +184,12 @@ export async function prepareCtbcAuthorizationWrite(
   const pending = [...all.values()].filter(
     (s) =>
       authorizationIds.has(s.id) &&
-      !reserved.has(s.id) &&
       !s.matched_transaction_id &&
       !usedPosted.has(s.id),
   );
   const posted = [...all.values()].filter(
     (s) =>
       s.status === "posted" &&
-      !reserved.has(s.id) &&
       !usedPosted.has(s.id) &&
       !authorizationIds.has(s.id),
   );
@@ -336,7 +256,6 @@ export async function prepareCtbcAuthorizationWrite(
     s.status === "posted" &&
     !raw(s).authorizationHash &&
     !authorizationIds.has(s.id) &&
-    !reserved.has(s.id) &&
     !linkedIds.has(s.id);
   const lifecycleKey = (s: Row) =>
     JSON.stringify([
@@ -460,21 +379,6 @@ export async function prepareCtbcAuthorizationWrite(
         : [r],
     ),
     afterPromoteStatements: [
-      ...(repairs.length
-        ? mergeLegacyTransactionStatements(
-            db,
-            {
-              candidates: `SELECT value ->> '$.old_id' AS old_id, value ->> '$.new_id' AS new_id FROM json_each(?)`,
-              updateTarget: `UPDATE bank_transactions AS original SET
-                card_last4 = COALESCE(original.card_last4, statement.card_last4),
-                card_name = COALESCE(original.card_name, statement.card_name),
-                raw_payload = json_set(statement.raw_payload, '$.authorizationMatched', json('true'), '$.syncSourceId', statement.source_id)
-              FROM merges m JOIN bank_transactions statement ON statement.id = m.old_id
-              WHERE original.id = m.new_id`,
-            },
-            JSON.stringify(repairs),
-          )
-        : []),
       db
         .prepare(
           `UPDATE bank_transactions SET

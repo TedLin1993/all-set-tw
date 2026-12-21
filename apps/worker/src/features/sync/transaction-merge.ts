@@ -22,17 +22,13 @@ export const MOVE_RECURRING_SOURCE = `UPDATE manual_recurring_expenses
  */
 export function mergeLegacyTransactionStatements(
   db: D1Database,
-  candidatesSql: string | { candidates: string; updateTarget: string },
+  candidatesSql: string,
   ...params: string[]
 ): D1PreparedStatement[] {
   // Re-evaluate the same mapping inside the transaction. Copying equal preferences
   // and moving invoice references cannot turn an excluded conflict into a match.
   // Parent rows remain intact until the final statement, keeping cardinality stable.
-  const candidates =
-    typeof candidatesSql === "string"
-      ? candidatesSql
-      : candidatesSql.candidates;
-  const mapping = `WITH candidates AS (${candidates}),
+  const mapping = `WITH candidates AS (${candidatesSql}),
     counted AS (
       SELECT old_id, new_id,
         COUNT(*) OVER (PARTITION BY old_id) AS old_count,
@@ -81,8 +77,6 @@ export function mergeLegacyTransactionStatements(
     `DELETE FROM bank_transaction_preferences WHERE transaction_id IN (SELECT old_id FROM merges)`,
     `DELETE FROM classification_overrides
       WHERE target_type = 'bank_transaction' AND target_id IN (SELECT old_id FROM merges)`,
-    // A target update must leave the candidate mapping stable until deletion.
-    ...(typeof candidatesSql === "string" ? [] : [candidatesSql.updateTarget]),
     `DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
   ].map((statement) => {
     const prepared = db.prepare(`${mapping} ${statement}`);

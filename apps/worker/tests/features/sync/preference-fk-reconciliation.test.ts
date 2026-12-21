@@ -1,8 +1,8 @@
+import { prepareCtbcAuthorizationWrite } from "../../../src/sources/ctbc/authorizations";
+import { bankTransactionRecord } from "../../../src/features/sync/record-mapper";
+import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestD1 } from "../../helpers/d1";
-import { reconcileEsunLifecycleShadowStatements } from "../../../src/sources/esun/repository";
-import { reconcileSinopacLegacyTransactionStatements } from "../../../src/sources/sinopac/repository";
-import { reconcileHncbLegacyTransactionStatements } from "../../../src/sources/hncb/repository";
+import { createTestD1, legacyCardMigration } from "../../helpers/d1";
 
 describe("legacy transaction merges on D1", () => {
   let harness: Awaited<ReturnType<typeof createTestD1>>;
@@ -97,23 +97,108 @@ describe("legacy transaction merges on D1", () => {
       ),
     );
   }
+  it.each(["舊同步識別碼", "雙雜湊", "參考號不同"])(
+    "中信舊帳單配對：%s",
+    async (scenario) => {
+      const legacy = "ctbc:card:tx:legacy:1";
+      const current = "ctbc:card:tx:statement:1";
+      const auth = "ctbc:card:tx:auth:1";
+      const byId = scenario === "舊同步識別碼";
+      await fixture("ctbc", byId ? current : legacy, auth);
+      const bill = {
+        legacySourceId: legacy,
+        syncSourceId: current,
+        cardLast4: "1234",
+        authorizationHash: "a".repeat(64),
+        referenceHash: "b".repeat(64),
+      };
+      const original = {
+        ...(!byId
+          ? {
+              ...bill,
+              referenceHash:
+                scenario === "參考號不同" ? "c".repeat(64) : bill.referenceHash,
+            }
+          : {}),
+        authorizationMatched: true,
+        cardLast4: "1234",
+        syncSourceId: byId ? legacy : auth,
+      };
+      const time = "2026-09-13T09:12+08:00";
+      await db.batch([
+        db
+          .prepare(
+            "UPDATE bank_transactions SET description = '測試商店', card_name = '測試卡', card_last4 = '1234', raw_payload = ? WHERE id = 'old'",
+          )
+          .bind(JSON.stringify(bill)),
+        db
+          .prepare(
+            "UPDATE bank_transactions SET description = '測試商店', authorized_at = ?, raw_payload = ? WHERE id = 'new'",
+          )
+          .bind(time, JSON.stringify(original)),
+      ]);
+      const before = await snapshot();
+      await db.batch(legacyCardMigration(db));
+      if (scenario === "參考號不同") {
+        expect(await snapshot()).toEqual(before);
+        return;
+      }
+      expect(
+        (
+          await db
+            .prepare(
+              "SELECT id, authorized_at, card_name, raw_payload ->> '$.syncSourceId' AS synced FROM bank_transactions",
+            )
+            .all()
+        ).results,
+      ).toEqual([
+        {
+          id: "new",
+          authorized_at: time,
+          card_name: "測試卡",
+          synced: current,
+        },
+      ]);
+      const after = await snapshot();
+      await db.batch(legacyCardMigration(db));
+      expect(await snapshot()).toEqual(after);
+      const record = bankTransactionRecord(
+        "ctbc",
+        {
+          accountId: "account",
+          sourceId: current,
+          amount: 100,
+          currency: "TWD",
+          description: "測試商店",
+          status: "posted",
+          authorizedAt: "2026-09-13",
+          postedDate: "2026-09-13",
+          raw: bill,
+          cardLast4: "1234",
+          cardName: "測試卡",
+        },
+        "t",
+      );
+      record.payload.account_id = "account";
+      const written = await persistStagedSyncWrite(
+        db,
+        await prepareCtbcAuthorizationWrite(db, [record]),
+      );
+      expect(written.bankTransactions).toBe(0);
+      expect(
+        await db
+          .prepare("SELECT count(*) AS n FROM bank_transactions")
+          .first("n"),
+      ).toBe(1);
+    },
+  );
   it.each([
-    ["esun", "card:已入帳:1", "card:1", reconcileEsunLifecycleShadowStatements],
-    [
-      "sinopac",
-      "sinopac:card:tx:1",
-      "sinopac:card:tx:v2:1",
-      reconcileSinopacLegacyTransactionStatements,
-    ],
-    [
-      "hncb",
-      "hncb:card:tx:1",
-      "hncb:card:tx:v2:1",
-      reconcileHncbLegacyTransactionStatements,
-    ],
+    ["esun", "card:已入帳:1", "card:1"],
+    ["sinopac", "sinopac:card:tx:1", "sinopac:card:tx:v2:1"],
+    ["hncb", "hncb:card:tx:1", "hncb:card:tx:v2:1"],
   ] as const)(
     "moves %s references and preferences before deleting the old transaction",
-    async (connector, oldSource, newSource, reconcile) => {
+    async (connector, oldSource, newSource) => {
       await fixture(connector, oldSource, newSource);
       await invoice("separate", null, "separate");
       await invoice("separate-with-reference", "old", "separate");
@@ -128,7 +213,7 @@ describe("legacy transaction merges on D1", () => {
           "INSERT INTO bank_transaction_preferences (transaction_id, note, created_at, updated_at) VALUES ('new', '已還1000', 'created', 'later')",
         )
         .run();
-      await db.batch(reconcile(db));
+      await db.batch(legacyCardMigration(db));
       expect(
         await db
           .prepare("SELECT id FROM bank_transactions WHERE id = 'old'")
@@ -192,7 +277,7 @@ describe("legacy transaction merges on D1", () => {
           .first(),
       ).toEqual({ matched_transaction_id: "new", transfer_peer_id: "new" });
       const after = await snapshot();
-      await db.batch(reconcile(db));
+      await db.batch(legacyCardMigration(db));
       expect(await snapshot()).toEqual(after);
       expect(
         (await db.prepare("PRAGMA foreign_key_check").all()).results,
@@ -221,7 +306,7 @@ describe("legacy transaction merges on D1", () => {
           )
           .run();
       const before = await snapshot();
-      await db.batch(reconcileSinopacLegacyTransactionStatements(db));
+      await db.batch(legacyCardMigration(db));
       expect(await snapshot()).toEqual(before);
     },
   );
@@ -233,7 +318,7 @@ describe("legacy transaction merges on D1", () => {
           SELECT id,id,'測試','訂閱服務',100,1,'2026-01-01' FROM bank_transactions`,
       )
       .run();
-    await db.batch(reconcileSinopacLegacyTransactionStatements(db));
+    await db.batch(legacyCardMigration(db));
     expect(
       await db
         .prepare("SELECT count(*) FROM bank_transactions")
@@ -257,7 +342,7 @@ describe("legacy transaction merges on D1", () => {
     const before = await snapshot();
     await expect(
       db.batch([
-        ...reconcileSinopacLegacyTransactionStatements(db),
+        ...legacyCardMigration(db),
         db.prepare(
           "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, created_at, updated_at) VALUES ('missing', 0, 't', 't')",
         ),

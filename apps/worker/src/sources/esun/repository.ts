@@ -1,7 +1,4 @@
-import {
-  MOVE_RECURRING_SOURCE,
-  mergeLegacyTransactionStatements,
-} from "../../features/sync/transaction-merge";
+import { MOVE_RECURRING_SOURCE } from "../../features/sync/transaction-merge";
 
 const ESUN_MAIN_ACCOUNT_ID = "esun:credit:esun:main";
 
@@ -41,25 +38,6 @@ const ESUN_DUPLICATE_TRANSACTIONS_CTE = `WITH duplicates AS (
 merges AS (
   SELECT old_id, new_id FROM duplicates WHERE new_id IS NOT NULL AND old_id <> new_id
 )`;
-
-export function reconcileEsunLifecycleShadowStatements(db: D1Database) {
-  const shadowJoin = `canonical.connector_id = shadow.connector_id
-      AND canonical.account_id = shadow.account_id
-      AND canonical.source_id = replace(
-        replace(shadow.source_id, ':已入帳:', ':'),
-        ':未入帳:', ':'
-      )`;
-  const isLifecycleShadow = `shadow.connector_id = 'esun'
-      AND (instr(shadow.source_id, ':已入帳:') > 0 OR instr(shadow.source_id, ':未入帳:') > 0)`;
-  return mergeLegacyTransactionStatements(
-    db,
-    `
-    SELECT shadow.id AS old_id, canonical.id AS new_id
-    FROM bank_transactions shadow
-    JOIN bank_transactions canonical ON ${shadowJoin}
-    WHERE ${isLifecycleShadow}`,
-  );
-}
 
 /**
  * 冪等收斂任何殘留的玉山實體卡帳戶（credit:esun:<last4>）至共用主帳戶。

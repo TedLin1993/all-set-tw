@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { createTestD1 } from "../../helpers/d1";
-import { reconcileSinopacCardPaymentStatements } from "../../../src/sources/sinopac/repository";
+import { createTestD1, legacyCardMigration } from "../../helpers/d1";
 
 const PAYMENT = "測試自扣已入帳";
 
@@ -74,8 +73,10 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
       )
       .run();
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
+    expect(await ids()).toEqual(["canonical"]);
+    await db.batch(legacyCardMigration(db));
     expect(await ids()).toEqual(["canonical"]);
     const override = await db
       .prepare(
@@ -95,7 +96,7 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     await transaction("purchase", "3333", "2026-09-25", { amount: -5000 });
     await transaction("canonical", "payment-0a1b2c3d", "2026-10-08");
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
     expect(await ids()).toEqual([
       "canonical",
@@ -109,7 +110,7 @@ describe("永豐信用卡繳款舊列合併（隔離 D1）", () => {
     await transaction("legacy-a", "1111", "2026-09-25");
     await transaction("legacy-b", "2222", "2026-10-01");
 
-    await db.batch(reconcileSinopacCardPaymentStatements(db));
+    await db.batch(legacyCardMigration(db));
 
     expect(await ids()).toEqual(["legacy-a", "legacy-b"]);
   });
