@@ -1195,6 +1195,8 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
         get(target, prop) {
           if (prop === "prepare")
             return (query: string) => {
+              if (query.includes("notification_preferences"))
+                steps.push("notify");
               if (query.includes("SET published=revision"))
                 steps.push("publish");
               if (query.includes("recurring_expense_snapshot"))
@@ -1264,8 +1266,8 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
         );
         expect(await completedAt()).toEqual(expect.any(String));
         expect(await findOpenDefaultScheduleBatchId(db)).toBeNull();
-        // 先發布再分析定期支出，分析才不會自己重算一次。
-        expect(steps.slice(0, 2)).toEqual(["publish", "recurring"]);
+        // 先推播才不會被重算超限中斷；先發布再分析定期支出，分析才不會自己重算一次。
+        expect(steps.slice(0, 3)).toEqual(["notify", "publish", "recurring"]);
         expect(publishes()).toBe(1);
         expect(
           await db

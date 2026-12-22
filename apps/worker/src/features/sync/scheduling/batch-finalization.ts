@@ -1,4 +1,5 @@
 import type { Env } from "../../../platform/env";
+import { refreshRecurringAfterBatch } from "../../activity/recurring-service";
 import { safelyRefreshBankResults } from "../../bank/service";
 import { safelySendScheduledSyncSummary } from "../../notifications/service";
 import { safeErrorMessage } from "../errors";
@@ -7,11 +8,15 @@ import {
   findOpenDefaultScheduleBatchId,
 } from "./batch-repository";
 
-/** 所有成員都有結果時結案並推播；回傳是否由本次執行取得結案權。 */
+/** 所有成員都有結果時結案、推播並更新計算結果；回傳是否由本次執行取得結案權。 */
 export async function finalizeDefaultScheduleBatch(env: Env) {
   const summary = await finalizeOpenDefaultScheduleBatch(env.DB);
   if (!summary) return false;
+  // 批次關閉後不會再次結案，先推播，避免後面的重算超限時漏送。
   await safelySendScheduledSyncSummary(env, summary);
+  // 先發布整輪的交易計算結果，定期支出分析才能直接讀取，不必再算一次。
+  await safelyRefreshBankResults(env.DB);
+  await refreshRecurringAfterBatch(env.DB);
   return true;
 }
 
