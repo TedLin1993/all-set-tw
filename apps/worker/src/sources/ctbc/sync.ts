@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
 import type { SyncOutcome } from "../../features/sync/types";
@@ -130,6 +131,7 @@ export async function syncCtbc(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -175,10 +177,9 @@ export async function syncCtbc(
     );
   }
 
-  const authorizationWrite = await prepareCtbcAuthorizationWrite(
-    env.DB,
-    records,
-  );
+  const authorizationWrite = shouldWriteItem("credit")
+    ? await prepareCtbcAuthorizationWrite(env.DB, records)
+    : { records, afterPromoteStatements: [] };
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: authorizationWrite.records,
     beforePromoteStatements: [

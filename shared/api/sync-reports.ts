@@ -3,6 +3,7 @@ import type { SyncNewRecordCounts, SyncNotificationStatus } from "./sync";
 
 /** 排程同步報告與各來源活動變化明細的 API 契約。 */
 export interface ScheduledSyncSourceReport {
+  partialDetail?: string;
   connectorId: ConnectorId;
   status: SyncNotificationStatus;
   completedAt: string;

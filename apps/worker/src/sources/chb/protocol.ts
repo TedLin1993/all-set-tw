@@ -1,3 +1,4 @@
+import { failedItem } from "../bank-items";
 import type {
   AutopayAccountHint,
   BankAccount,
@@ -268,6 +269,15 @@ export class ChbSyncReport {
   }
 
   fail(category: ChbSyncCategory, stage: string, error: unknown, count = 1) {
+    failedItem(
+      category.startsWith("card")
+        ? "credit"
+        : String(category) === "loans"
+          ? "loan"
+          : /^(fc|foreign)/.test(category)
+            ? "foreign"
+            : "deposit",
+    );
     this.counts[category].failed += count;
     this.failureTotal += count;
     if (this.failures.length < MAX_REPORTED_FAILURES) {

@@ -1,3 +1,4 @@
+import { enabledItem, confirmedNoCard } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -1970,6 +1971,12 @@ export async function fetchFubonPayloads(
     }
   }
 
+  if (!enabledItem("credit"))
+    return {
+      depositOverviewHtml: overview?.html,
+      depositTransactions,
+      card: { hasCreditCard: false },
+    };
   const statusHtml = await steps.run("cardStatus", "fetch", async () => {
     const frame = await openContentPage(page, PAGES.cardStatus);
     return frameHtml(frame);
@@ -1983,6 +1990,7 @@ export async function fetchFubonPayloads(
       noCard = false;
     }
     if (noCard) {
+      confirmedNoCard();
       logFubonEvent("fubon_no_credit_card", {});
       return {
         depositOverviewHtml: overview?.html,

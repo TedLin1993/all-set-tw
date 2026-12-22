@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
@@ -182,6 +183,7 @@ export async function syncChb(
       `[sync] ${connectorId}/${scope}: partial ${result.syncWarning}`,
     );
   }
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -232,7 +234,7 @@ export async function syncChb(
       ...(bankAccounts.length > 0
         ? [linkCanonicalBankAccountsStatement(env.DB, settingsGuard)]
         : []),
-      ...(result.loanSourceIds
+      ...(shouldWriteItem("loan") && result.loanSourceIds
         ? [
             deactivateMissingChbLoanAccountsStatement(
               env.DB,

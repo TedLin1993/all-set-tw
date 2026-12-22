@@ -1,3 +1,7 @@
+import {
+  withBankItems,
+  selectBankItems,
+} from "../../../src/sources/bank-items";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ChbConnectionError,
@@ -131,7 +135,15 @@ describe("彰化銀行逐項擷取", () => {
     return { card, report, requests: rest.mock.calls.map(([r]) => r) };
   };
 
-  it("沒有信用卡：三個 View 都查無資料，或成功但內容是空的或全為 0，都不回傳信用卡資料、不算失敗", async () => {
+  it("三個 View 都查無資料或全為 0 都不建立信用卡，分項同步不可視為確認無卡", async () => {
+    await expect(
+      withBankItems("chb", [], async () => {
+        await runCard({});
+        selectBankItems({
+          bankAccounts: [{ sourceId: "twd", currency: "TWD" }],
+        });
+      }),
+    ).rejects.toThrow(/部分成功.*信用卡.*無法確認是否持卡/);
     const none = await runCard({});
     expect(none.card).toBeUndefined();
     expect(none.report.failedCount).toBe(0);

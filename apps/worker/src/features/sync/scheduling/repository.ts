@@ -121,6 +121,7 @@ export async function listSyncJobs(db: D1Database) {
       connectorId: sql<ConnectorId>`${syncJobs.connectorId}`,
       configured: syncJobConfiguredSelection,
       scope: syncJobs.scope,
+      disabledBankItems: syncJobs.disabledBankItems,
       enabled: syncJobs.enabled,
       intervalMinutes: syncJobSelection.interval_minutes,
       nextRunAt: syncJobs.nextRunAt,
@@ -174,6 +175,7 @@ export async function updateSyncJob(
   connectorId: ConnectorId,
   scope: string,
   input: {
+    disabledBankItems?: string[];
     enabled: boolean | undefined;
     nextRunAt: string;
     intervalMinutes: number;
@@ -186,7 +188,7 @@ export async function updateSyncJob(
   const result = await db
     .prepare(
       `UPDATE sync_jobs
-     SET enabled = COALESCE(?, enabled),
+     SET disabled_bank_items=COALESCE(?,disabled_bank_items), enabled = COALESCE(?, enabled),
          next_run_at = ?,
          interval_minutes = ?,
          schedule_mode = ?,
@@ -198,6 +200,7 @@ export async function updateSyncJob(
        AND scope = ?`,
     )
     .bind(
+      input.disabledBankItems ? JSON.stringify(input.disabledBankItems) : null,
       input.enabled !== undefined ? (input.enabled ? 1 : 0) : null,
       input.nextRunAt,
       input.intervalMinutes,

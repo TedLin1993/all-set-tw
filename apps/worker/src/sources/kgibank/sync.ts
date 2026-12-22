@@ -1,3 +1,4 @@
+import { selectBankItems } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
@@ -136,6 +137,7 @@ export async function syncKgibank(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];

@@ -1,3 +1,4 @@
+import { queryItem, failedItem } from "../bank-items";
 import { depositAccountName } from "../deposit-account-name";
 import forge from "node-forge";
 import { z } from "zod";
@@ -586,22 +587,6 @@ export async function fetchTaishinDeposits(
   now = new Date(),
 ): Promise<TaishinDepositData> {
   const root = "/TIBNetBank/svc";
-  const twdAccounts = checked(
-    z.object({ SavingAccount: z.array(twdAccountSchema) }),
-    twdData(await request(`${root}/web1/rb0100/query`, "")),
-    "臺幣帳戶清單",
-  ).SavingAccount;
-  const fxAccounts = checked(
-    z.object({
-      FCS_ACCOUNT: z.union([
-        z.array(fxAccountSchema),
-        z.record(z.string(), fxAccountSchema),
-      ]),
-    }),
-    fxData(await request(`${root}/web2/rb0800/getRB08000100Data`, "")),
-    "外幣帳戶清單",
-    fxAccountDiagnostics,
-  ).FCS_ACCOUNT;
   const result: TaishinDepositData = {
     bankAccounts: [],
     bankBalanceSnapshots: [],
@@ -654,6 +639,10 @@ export async function fetchTaishinDeposits(
   const markNoPermission = (
     account: TaishinDepositData["bankAccounts"][number],
   ) => {
+    failedItem(
+      account.currency === "TWD" ? "deposit" : "foreign",
+      "無交易明細查詢權限",
+    );
     account.transactionsUnavailableReason = "no_permission";
   };
   const checkWindow = (
@@ -670,233 +659,272 @@ export async function fetchTaishinDeposits(
     result.bankTransactions.push(...transactions);
   };
 
-  if (twdAccounts.length > 0) {
-    const options = checked(
-      z.array(z.object({ value: z.string() })),
-      twdData(await request(`${root}/web1/rb0102/listaccount`, {})),
-      "臺幣查詢帳戶",
-    );
-    for (const account of twdAccounts) {
-      if (
-        !options.some(
-          (option) =>
-            accountIdentity(option.value) ===
-            accountIdentity(account.accountNo),
-        )
-      )
-        throw new TaishinDepositProtocolError(
-          "台新存款帳戶未出現在交易查詢清單。",
+  await queryItem(
+    "deposit",
+    async () => {
+      const twdAccounts = checked(
+        z.object({ SavingAccount: z.array(twdAccountSchema) }),
+        twdData(await request(`${root}/web1/rb0100/query`, "")),
+        "臺幣帳戶清單",
+      ).SavingAccount;
+      if (twdAccounts.length > 0) {
+        const options = checked(
+          z.array(z.object({ value: z.string() })),
+          twdData(await request(`${root}/web1/rb0102/listaccount`, {})),
+          "臺幣查詢帳戶",
         );
-      const balancePayload = await request(`${root}/web1/rb0101/query`, {
-        account: account.accountNo,
-      }).catch(skipNoPermission);
-      // Query-only members and securities settlement accounts are listed by
-      // RB0100 with a balance, but RB0101 answers EBF0015. Keep the account
-      // with the RB0100 balance and skip only its transaction details.
-      if (balancePayload === undefined) {
-        markNoPermission(
+        for (const account of twdAccounts) {
+          if (
+            !options.some(
+              (option) =>
+                accountIdentity(option.value) ===
+                accountIdentity(account.accountNo),
+            )
+          )
+            throw new TaishinDepositProtocolError(
+              "台新存款帳戶未出現在交易查詢清單。",
+            );
+          const balancePayload = await request(`${root}/web1/rb0101/query`, {
+            account: account.accountNo,
+          }).catch(skipNoPermission);
+          // Query-only members and securities settlement accounts are listed by
+          // RB0100 with a balance, but RB0101 answers EBF0015. Keep the account
+          // with the RB0100 balance and skip only its transaction details.
+          if (balancePayload === undefined) {
+            markNoPermission(
+              addAccount(
+                account.accountNo,
+                "TWD",
+                account.accountTypeName,
+                amount(account.balance),
+              ),
+            );
+            console.log(
+              JSON.stringify({
+                event: "taishin_deposit_overview_balance_used",
+              }),
+            );
+            continue;
+          }
+          const balance = checked(
+            z.object({
+              balance: moneySchema,
+              availbalance: moneySchema.nullish(),
+            }),
+            twdData(balancePayload),
+            "臺幣即時餘額",
+          );
           addAccount(
             account.accountNo,
             "TWD",
             account.accountTypeName,
-            amount(account.balance),
-          ),
-        );
-        console.log(
-          JSON.stringify({ event: "taishin_deposit_overview_balance_used" }),
-        );
-        continue;
-      }
-      const balance = checked(
-        z.object({ balance: moneySchema, availbalance: moneySchema.nullish() }),
-        twdData(balancePayload),
-        "臺幣即時餘額",
-      );
-      addAccount(
-        account.accountNo,
-        "TWD",
-        account.accountTypeName,
-        amount(balance.balance),
-        balance.availbalance == null ? undefined : amount(balance.availbalance),
-      );
-      const fetchRows = async (
-        from: string,
-        to: string,
-      ): Promise<TwdTransaction[]> => {
-        const payload = await request(`${root}/web1/rb0102/query`, {
-          account: account.accountNo,
-          start: from.replaceAll("-", ""),
-          end: to.replaceAll("-", ""),
-        });
-        try {
-          return twdRows(payload);
-        } catch (error) {
-          if (
-            !(error instanceof TaishinDepositProtocolError) ||
-            !error.incomplete ||
-            from === to
-          )
-            throw error;
-          const middle = new Date(
-            Math.floor((Date.parse(from) + Date.parse(to)) / 2 / 86400_000) *
-              86400_000,
+            amount(balance.balance),
+            balance.availbalance == null
+              ? undefined
+              : amount(balance.availbalance),
           );
-          const next = new Date(middle.getTime() + 86400_000);
-          return [
-            ...(await fetchRows(from, middle.toISOString().slice(0, 10))),
-            ...(await fetchRows(next.toISOString().slice(0, 10), to)),
-          ];
+          const fetchRows = async (
+            from: string,
+            to: string,
+          ): Promise<TwdTransaction[]> => {
+            const payload = await request(`${root}/web1/rb0102/query`, {
+              account: account.accountNo,
+              start: from.replaceAll("-", ""),
+              end: to.replaceAll("-", ""),
+            });
+            try {
+              return twdRows(payload);
+            } catch (error) {
+              if (
+                !(error instanceof TaishinDepositProtocolError) ||
+                !error.incomplete ||
+                from === to
+              )
+                throw error;
+              const middle = new Date(
+                Math.floor(
+                  (Date.parse(from) + Date.parse(to)) / 2 / 86400_000,
+                ) * 86400_000,
+              );
+              const next = new Date(middle.getTime() + 86400_000);
+              return [
+                ...(await fetchRows(from, middle.toISOString().slice(0, 10))),
+                ...(await fetchRows(next.toISOString().slice(0, 10), to)),
+              ];
+            }
+          };
+          checkWindow(
+            normalizeTransactions(
+              await fetchRows(startDay, endDay),
+              account.accountNo,
+              "TWD",
+            ),
+          );
         }
-      };
-      checkWindow(
-        normalizeTransactions(
-          await fetchRows(startDay, endDay),
-          account.accountNo,
-          "TWD",
-        ),
-      );
-    }
-  }
-
-  let blankCurrencyDetails = 0;
-  const fxGroups = Object.values(fxAccounts).flatMap((group) => {
-    const details = group.FCS_ACCOUNT_DETAIL.filter((detail) => {
-      if (detail.CURRENCY_CODE.trim() !== "") return true;
-      if (!isZeroOrBlankAmount(detail.BALANCE))
-        throw new TaishinDepositProtocolError(
-          "台新外幣帳戶有餘額但未提供幣別，無法判斷幣別。",
+      }
+    },
+    undefined,
+  );
+  await queryItem(
+    "foreign",
+    async () => {
+      let blankCurrencyDetails = 0;
+      const fxAccounts = checked(
+        z.object({
+          FCS_ACCOUNT: z.union([
+            z.array(fxAccountSchema),
+            z.record(z.string(), fxAccountSchema),
+          ]),
+        }),
+        fxData(await request(`${root}/web2/rb0800/getRB08000100Data`, "")),
+        "外幣帳戶清單",
+        fxAccountDiagnostics,
+      ).FCS_ACCOUNT;
+      const fxGroups = Object.values(fxAccounts).flatMap((group) => {
+        const details = group.FCS_ACCOUNT_DETAIL.filter((detail) => {
+          if (detail.CURRENCY_CODE.trim() !== "") return true;
+          if (!isZeroOrBlankAmount(detail.BALANCE))
+            throw new TaishinDepositProtocolError(
+              "台新外幣帳戶有餘額但未提供幣別，無法判斷幣別。",
+            );
+          blankCurrencyDetails += 1;
+          return false;
+        });
+        // 整個帳戶只有空白佔位列時，銀行的交易查詢清單也不會有它，整組略過。
+        if (group.FCS_ACCOUNT_DETAIL.length > 0 && details.length === 0)
+          return [];
+        return [{ ...group, FCS_ACCOUNT_DETAIL: details }];
+      });
+      if (blankCurrencyDetails > 0)
+        console.log(
+          JSON.stringify({
+            event: "taishin_fx_blank_currency_skipped",
+            count: blankCurrencyDetails,
+          }),
         );
-      blankCurrencyDetails += 1;
-      return false;
-    });
-    // 整個帳戶只有空白佔位列時，銀行的交易查詢清單也不會有它，整組略過。
-    if (group.FCS_ACCOUNT_DETAIL.length > 0 && details.length === 0) return [];
-    return [{ ...group, FCS_ACCOUNT_DETAIL: details }];
-  });
-  if (blankCurrencyDetails > 0)
-    console.log(
-      JSON.stringify({
-        event: "taishin_fx_blank_currency_skipped",
-        count: blankCurrencyDetails,
-      }),
-    );
-  if (fxGroups.length > 0) {
-    // RB0802's mounted hook initializes through RB0812 even for in-year queries.
-    const options = checked(
-      z.object({
-        ACCOUNT_OPTION: z.array(z.object({ value: z.string() })),
-        EMAIL: z.string().nullish(),
-        NEXT_NEXT_WORK_DAY: z.string().nullish(),
-        RB0802_ORDER_TYPE: moneySchema.optional(),
-      }),
-      fxData(await request(`${root}/web2/rb0812/getRB08120100Options`, "")),
-      "外幣查詢帳戶",
-    );
-    for (const group of fxGroups) {
-      const option = options.ACCOUNT_OPTION.find(
-        (option) =>
-          accountIdentity(option.value) === accountIdentity(group.ACCOUNT_NO),
-      );
-      if (!option)
-        throw new TaishinDepositProtocolError(
-          "台新外幣帳戶未出現在交易查詢清單。",
+      if (fxGroups.length > 0) {
+        // RB0802's mounted hook initializes through RB0812 even for in-year queries.
+        const options = checked(
+          z.object({
+            ACCOUNT_OPTION: z.array(z.object({ value: z.string() })),
+            EMAIL: z.string().nullish(),
+            NEXT_NEXT_WORK_DAY: z.string().nullish(),
+            RB0802_ORDER_TYPE: moneySchema.optional(),
+          }),
+          fxData(await request(`${root}/web2/rb0812/getRB08120100Options`, "")),
+          "外幣查詢帳戶",
         );
-      for (const detail of group.FCS_ACCOUNT_DETAIL) {
-        if (
-          detail.ACCOUNT_NO &&
-          accountIdentity(detail.ACCOUNT_NO) !==
-            accountIdentity(group.ACCOUNT_NO)
-        )
-          throw new TaishinDepositProtocolError("台新外幣餘額帳戶與總覽不符。");
-        const currency = normalizeTaishinCurrency(detail.CURRENCY_CODE)!;
-        const balancePayload = await request(
-          `${root}/web2/rb0800/getRB08000100QueryRealtimeBalance`,
-          {
-            requestAccount: detail.ACCOUNT_NO ?? group.ACCOUNT_NO,
-            requestAccountAlias: detail.ACCOUNT_ALIAS ?? "",
-            requestCcyCode: detail.CURRENCY_CODE,
-          },
-        ).catch(skipNoPermission);
-        // Same as RB0101: an account the member cannot query answers EBF0015.
-        // Keep it with the RB0800 overview balance and skip its details.
-        if (balancePayload === undefined) {
-          markNoPermission(
-            addAccount(
+        for (const group of fxGroups) {
+          const option = options.ACCOUNT_OPTION.find(
+            (option) =>
+              accountIdentity(option.value) ===
+              accountIdentity(group.ACCOUNT_NO),
+          );
+          if (!option)
+            throw new TaishinDepositProtocolError(
+              "台新外幣帳戶未出現在交易查詢清單。",
+            );
+          for (const detail of group.FCS_ACCOUNT_DETAIL) {
+            if (
+              detail.ACCOUNT_NO &&
+              accountIdentity(detail.ACCOUNT_NO) !==
+                accountIdentity(group.ACCOUNT_NO)
+            )
+              throw new TaishinDepositProtocolError(
+                "台新外幣餘額帳戶與總覽不符。",
+              );
+            const currency = normalizeTaishinCurrency(detail.CURRENCY_CODE)!;
+            const balancePayload = await request(
+              `${root}/web2/rb0800/getRB08000100QueryRealtimeBalance`,
+              {
+                requestAccount: detail.ACCOUNT_NO ?? group.ACCOUNT_NO,
+                requestAccountAlias: detail.ACCOUNT_ALIAS ?? "",
+                requestCcyCode: detail.CURRENCY_CODE,
+              },
+            ).catch(skipNoPermission);
+            // Same as RB0101: an account the member cannot query answers EBF0015.
+            // Keep it with the RB0800 overview balance and skip its details.
+            if (balancePayload === undefined) {
+              markNoPermission(
+                addAccount(
+                  group.ACCOUNT_NO,
+                  currency,
+                  group.ACCOUNT_NAME ?? "",
+                  amount(detail.BALANCE),
+                  undefined,
+                  "",
+                ),
+              );
+              console.log(
+                JSON.stringify({ event: "taishin_fx_overview_balance_used" }),
+              );
+              continue;
+            }
+            const balances = checked(
+              z.array(
+                z.object({
+                  ACCT_NO: z.string(),
+                  ACCT_TYPE_NAME: z.string().optional(),
+                  CURRENCY_CODE: currencySchema,
+                  BALANCE: moneySchema,
+                }),
+              ),
+              fxData(balancePayload),
+              "外幣即時餘額",
+            );
+            if (
+              balances.length !== 1 ||
+              accountIdentity(balances[0]!.ACCT_NO) !==
+                accountIdentity(group.ACCOUNT_NO) ||
+              normalizeTaishinCurrency(balances[0]!.CURRENCY_CODE) !==
+                normalizeTaishinCurrency(detail.CURRENCY_CODE)
+            )
+              throw new TaishinDepositProtocolError(
+                "台新外幣即時餘額與查詢帳戶或幣別不符。",
+              );
+            // 群組的 ACCOUNT_NAME 可能是使用者自訂別名，只用即時餘額回應的帳戶種類命名。
+            const fxAccount = addAccount(
               group.ACCOUNT_NO,
               currency,
               group.ACCOUNT_NAME ?? "",
-              amount(detail.BALANCE),
+              amount(balances[0]!.BALANCE),
               undefined,
-              "",
-            ),
-          );
-          console.log(
-            JSON.stringify({ event: "taishin_fx_overview_balance_used" }),
-          );
-          continue;
+              balances[0]!.ACCT_TYPE_NAME ?? "",
+            );
+            const payload = await request(
+              `${root}/web2/rb0802/getRB08020100ForeignTranDetail`,
+              {
+                requestAcctNo: option.value,
+                requestCurrency: detail.CURRENCY_CODE,
+                requestStartDate: startDay.replaceAll("-", ""),
+                requestEndDate: endDay.replaceAll("-", ""),
+                requestDateType: "I",
+                nextNextWorkDay: options.NEXT_NEXT_WORK_DAY ?? "",
+                requestEmail: options.EMAIL ?? "",
+                rb0802OrderType: String(options.RB0802_ORDER_TYPE ?? 0),
+              },
+            ).catch(skipNoPermission);
+            if (payload === undefined) {
+              markNoPermission(fxAccount);
+              console.log(
+                JSON.stringify({
+                  event: "taishin_fx_detail_no_permission_skipped",
+                }),
+              );
+              continue;
+            }
+            checkWindow(
+              parseTaishinFxDepositTransactions(
+                payload,
+                group.ACCOUNT_NO,
+                currency,
+              ),
+            );
+          }
         }
-        const balances = checked(
-          z.array(
-            z.object({
-              ACCT_NO: z.string(),
-              ACCT_TYPE_NAME: z.string().optional(),
-              CURRENCY_CODE: currencySchema,
-              BALANCE: moneySchema,
-            }),
-          ),
-          fxData(balancePayload),
-          "外幣即時餘額",
-        );
-        if (
-          balances.length !== 1 ||
-          accountIdentity(balances[0]!.ACCT_NO) !==
-            accountIdentity(group.ACCOUNT_NO) ||
-          normalizeTaishinCurrency(balances[0]!.CURRENCY_CODE) !==
-            normalizeTaishinCurrency(detail.CURRENCY_CODE)
-        )
-          throw new TaishinDepositProtocolError(
-            "台新外幣即時餘額與查詢帳戶或幣別不符。",
-          );
-        // 群組的 ACCOUNT_NAME 可能是使用者自訂別名，只用即時餘額回應的帳戶種類命名。
-        const fxAccount = addAccount(
-          group.ACCOUNT_NO,
-          currency,
-          group.ACCOUNT_NAME ?? "",
-          amount(balances[0]!.BALANCE),
-          undefined,
-          balances[0]!.ACCT_TYPE_NAME ?? "",
-        );
-        const payload = await request(
-          `${root}/web2/rb0802/getRB08020100ForeignTranDetail`,
-          {
-            requestAcctNo: option.value,
-            requestCurrency: detail.CURRENCY_CODE,
-            requestStartDate: startDay.replaceAll("-", ""),
-            requestEndDate: endDay.replaceAll("-", ""),
-            requestDateType: "I",
-            nextNextWorkDay: options.NEXT_NEXT_WORK_DAY ?? "",
-            requestEmail: options.EMAIL ?? "",
-            rb0802OrderType: String(options.RB0802_ORDER_TYPE ?? 0),
-          },
-        ).catch(skipNoPermission);
-        if (payload === undefined) {
-          markNoPermission(fxAccount);
-          console.log(
-            JSON.stringify({
-              event: "taishin_fx_detail_no_permission_skipped",
-            }),
-          );
-          continue;
-        }
-        checkWindow(
-          parseTaishinFxDepositTransactions(
-            payload,
-            group.ACCOUNT_NO,
-            currency,
-          ),
-        );
       }
-    }
-  }
+    },
+    undefined,
+  );
   return result;
 }

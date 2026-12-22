@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard, failedItem } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -621,6 +622,40 @@ async function loginWithOcr(
 
 class TaishinNoCreditCardError extends Error {}
 
+// A balance of zero or an empty transaction list says nothing about card ownership.
+function cardEvidence(value: unknown) {
+  if (!isRecord(value) || !isRecord(value.value)) return false;
+  const data = value.value;
+  return (
+    Object.values(data).some(
+      (row) =>
+        isRecord(row) &&
+        (Number(row["OUT-CRLIMIT-PERM"]) > 0 ||
+          Number(row["OUT-AVAIL-CREDIT"]) > 0 ||
+          /^20\d{6}$/.test(String(row["OUT-DTE-LST-STMT"]))),
+    ) ||
+    (isRecord(data.carInfoList) && Object.keys(data.carInfoList).length > 0) ||
+    (Array.isArray(data.fmtRealTxListMap) && data.fmtRealTxListMap.length > 0)
+  );
+}
+function explicitNoCard(path: string, error: unknown) {
+  if (
+    ![
+      SUMMARY_PATH,
+      OVERVIEW_PATH,
+      BILL_PATH,
+      REALTIME_PATH,
+      UNBILLED_PATH,
+    ].includes(path)
+  )
+    return false;
+  const message = isRecord(error) ? error.message : error;
+  return (
+    typeof message === "string" &&
+    isNoCreditCardMessage(message.trim().replace(/^\([A-Z0-9]{4,20}\)\s*/, ""))
+  );
+}
+
 export async function fetchTaishinBankData(
   page: BrowserPage,
   setStage: (stage: TaishinSyncStage) => void,
@@ -650,21 +685,53 @@ export async function fetchTaishinBankData(
     }
     throw error;
   });
-  const payloads = await fetchCreditCardPayloads(page, setStage);
-  setStage("parse_payload");
-  const credit = parseTaishinCreditCardData(payloads, now);
-  return {
-    bankAccounts: [...deposits.bankAccounts, ...credit.bankAccounts],
-    bankBalanceSnapshots: [
-      ...deposits.bankBalanceSnapshots,
-      ...credit.bankBalanceSnapshots,
-    ],
-    bankTransactions: [
-      ...deposits.bankTransactions,
-      ...credit.bankTransactions,
-    ],
-    creditCardBills: credit.creditCardBills,
-  };
+  return queryItem(
+    "credit",
+    async () => {
+      let payloads: TaishinCreditCardPayloads;
+      try {
+        payloads = await fetchCreditCardPayloads(page, setStage);
+      } catch (error) {
+        // An unavailable card endpoint does not establish that the user has no card.
+        if (
+          !isTemporaryCardFailure(error) ||
+          !deposits.bankBalanceSnapshots.length
+        )
+          throw error;
+        if (!(await hasValidSession(page)))
+          throw new TaishinConnectionError(
+            "系統忙碌，無法確認登入狀態，請重新驗證。",
+          );
+        failedItem("credit", "銀行暫時無法提供信用卡資料");
+        console.warn("[taishin] card query unavailable; saving deposits only");
+        return { ...deposits, creditCardBills: [] };
+      }
+      setStage("parse_payload");
+      if (payloads.hasCreditCard === false) confirmedNoCard();
+      const credit = parseTaishinCreditCardData(payloads, now);
+      if (
+        payloads.hasCreditCard !== false &&
+        !cardEvidence(payloads.summary) &&
+        !cardEvidence(payloads.overview) &&
+        !credit.creditCardBills.length &&
+        !credit.bankTransactions.length
+      )
+        failedItem("credit", "只有空白帳務資料，無法確認是否持卡");
+      return {
+        bankAccounts: [...deposits.bankAccounts, ...credit.bankAccounts],
+        bankBalanceSnapshots: [
+          ...deposits.bankBalanceSnapshots,
+          ...credit.bankBalanceSnapshots,
+        ],
+        bankTransactions: [
+          ...deposits.bankTransactions,
+          ...credit.bankTransactions,
+        ],
+        creditCardBills: credit.creditCardBills,
+      };
+    },
+    { ...deposits, creditCardBills: [] },
+  );
 }
 
 async function fetchCreditCardPayloads(
@@ -685,83 +752,119 @@ async function fetchCardholderPayloads(
 ) {
   let summary: unknown = { value: {}, error: null };
   let overview: unknown;
+  let realtime: unknown;
+  let incomplete: string | undefined;
+  const readOverview = () =>
+    postJson(page, OVERVIEW_PATH, {}, OPTIONAL_API_TIMEOUT_MS);
   const bills: unknown[] = [];
-  let months: ReturnType<typeof recentMonths> = [];
-  let fetchBill:
-    | ((month: ReturnType<typeof recentMonths>[number]) => Promise<unknown>)
-    | undefined;
   try {
-    setStage("fetch_summary");
-    summary = await postJson(page, SUMMARY_PATH, {}, OPTIONAL_API_TIMEOUT_MS);
-    const billingContext = taishinBillingContext(summary);
-    months = recentMonths(BANK_SYNC_MONTHS, billingContext.anchor);
-    fetchBill = ({ year, month }) =>
-      postJson(
-        page,
-        BILL_PATH,
-        {
-          org: billingContext.org,
-          byear: String(year),
-          bmonth: String(month).padStart(2, "0"),
-          cardHolderFlagSelected: "1",
-          cardNo: "",
-        },
-        BILL_API_TIMEOUT_MS,
-      );
-    setStage("fetch_current_bill");
-    const currentBill = await fetchBill(months[0]!);
-    overview = await postJson(
-      page,
-      OVERVIEW_PATH,
-      {},
-      OPTIONAL_API_TIMEOUT_MS,
-    ).catch((error) => {
-      if (
-        error instanceof TaishinNoCreditCardError ||
-        error instanceof TaishinVerificationRequiredError
-      )
-        throw error;
-      console.warn(
-        `[taishin] current payment overview skipped: ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-      );
-      return undefined;
-    });
-    if (hasBillPayload(currentBill)) bills.push(currentBill);
-  } catch (error) {
-    if (error instanceof TaishinVerificationRequiredError) throw error;
-    if (!(error instanceof TaishinConnectionError)) throw error;
-    console.warn(`[taishin] optional bill sync skipped: ${error.message}`);
-  }
-  // The official page initializes summary/current bill before opening these
-  // details. Mandatory transaction queries stay outside optional bill fallback.
-  setStage("fetch_realtime");
-  const realtime = await fetchRealtimeTransactions(page);
-  setStage("fetch_unbilled");
-  const unbilled = await postJson(
-    page,
-    UNBILLED_PATH,
-    "",
-    REQUIRED_API_TIMEOUT_MS,
-  );
-  if (bills.length > 0 && fetchBill) {
-    setStage("fetch_historical_bills");
-    for (const month of months.slice(1)) {
-      try {
-        const bill = await fetchBill(month);
-        if (hasBillPayload(bill)) bills.push(bill);
-      } catch (error) {
+    let months: ReturnType<typeof recentMonths> = [];
+    let fetchBill:
+      | ((month: ReturnType<typeof recentMonths>[number]) => Promise<unknown>)
+      | undefined;
+    try {
+      setStage("fetch_summary");
+      summary = await postJson(page, SUMMARY_PATH, {}, OPTIONAL_API_TIMEOUT_MS);
+      const billingContext = taishinBillingContext(summary);
+      months = recentMonths(BANK_SYNC_MONTHS, billingContext.anchor);
+      fetchBill = ({ year, month }) =>
+        postJson(
+          page,
+          BILL_PATH,
+          {
+            org: billingContext.org,
+            byear: String(year),
+            bmonth: String(month).padStart(2, "0"),
+            cardHolderFlagSelected: "1",
+            cardNo: "",
+          },
+          BILL_API_TIMEOUT_MS,
+        );
+      setStage("fetch_current_bill");
+      const currentBill = await fetchBill(months[0]!);
+      if (hasBillPayload(currentBill)) bills.push(currentBill);
+      overview = await readOverview().catch((error) => {
         if (
           error instanceof TaishinNoCreditCardError ||
           error instanceof TaishinVerificationRequiredError
         )
           throw error;
-        if (!(error instanceof TaishinConnectionError)) throw error;
+        incomplete = "本期繳款查詢失敗";
+        console.warn(
+          `[taishin] current payment overview skipped: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        return undefined;
+      });
+    } catch (error) {
+      if (error instanceof TaishinNoCreditCardError) throw error;
+      if (error instanceof TaishinVerificationRequiredError) throw error;
+      if (!(error instanceof TaishinConnectionError)) throw error;
+      // The overview is independent of the bill period. A failed bill query never proves absence.
+      incomplete = "帳單查詢失敗";
+      try {
+        overview = await readOverview();
+      } catch (probeError) {
+        if (
+          !(probeError instanceof TaishinConnectionError) ||
+          probeError instanceof TaishinVerificationRequiredError
+        )
+          throw probeError;
+      }
+      console.warn(`[taishin] optional bill sync skipped: ${error.message}`);
+    }
+    // The official page initializes summary/current bill before opening these
+    // details. Mandatory transaction queries stay outside optional bill fallback.
+    setStage("fetch_realtime");
+    realtime = await fetchRealtimeTransactions(page);
+    setStage("fetch_unbilled");
+    const unbilled = await postJson(
+      page,
+      UNBILLED_PATH,
+      "",
+      REQUIRED_API_TIMEOUT_MS,
+    );
+    if (bills.length > 0 && fetchBill) {
+      setStage("fetch_historical_bills");
+      for (const month of months.slice(1)) {
+        try {
+          const bill = await fetchBill(month);
+          if (hasBillPayload(bill)) bills.push(bill);
+        } catch (error) {
+          if (
+            error instanceof TaishinNoCreditCardError ||
+            error instanceof TaishinVerificationRequiredError
+          )
+            throw error;
+          if (!(error instanceof TaishinConnectionError)) throw error;
+          failedItem("credit", "歷史帳單查詢失敗");
+        }
       }
     }
+    if (incomplete) failedItem("credit", incomplete);
+    return { summary, overview, bills, realtime, unbilled };
+  } catch (error) {
+    if (
+      error instanceof TaishinNoCreditCardError &&
+      (bills.length ||
+        cardEvidence(summary) ||
+        cardEvidence(overview) ||
+        cardEvidence(realtime))
+    ) {
+      throw new TaishinConnectionError("台新持卡狀態與帳務資料不一致。");
+    }
+    throw error;
   }
-  return { summary, overview, bills, realtime, unbilled };
+}
+
+function isTemporaryCardFailure(error: unknown) {
+  return (
+    error instanceof TaishinTransientConnectionError ||
+    (error instanceof TaishinConnectionError &&
+      /系統忙碌|無法取得資料/.test(error.message) &&
+      !/登入|驗證|授權|認證|session/i.test(error.message))
+  );
 }
 
 async function fetchRealtimeTransactions(page: BrowserPage) {
@@ -769,11 +872,7 @@ async function fetchRealtimeTransactions(page: BrowserPage) {
     try {
       return await postJson(page, REALTIME_PATH, "", REQUIRED_API_TIMEOUT_MS);
     } catch (error) {
-      const isBusy =
-        error instanceof TaishinConnectionError &&
-        /系統忙碌|無法取得資料/.test(error.message);
-      const isTransient = error instanceof TaishinTransientConnectionError;
-      if (!isBusy && !isTransient) throw error;
+      if (!isTemporaryCardFailure(error)) throw error;
       if (attempt < REALTIME_RETRY_ATTEMPTS) {
         console.warn(
           `[taishin] realtime retry ${attempt}/${REALTIME_RETRY_ATTEMPTS}: ${
@@ -959,18 +1058,7 @@ async function postJson(
           ? { error: null, value: { fmtRealTxListMap: [] } }
           : { error: null, value: { unpostedTx: {} } };
       }
-      if (
-        [
-          REALTIME_PATH,
-          UNBILLED_PATH,
-          SUMMARY_PATH,
-          OVERVIEW_PATH,
-          BILL_PATH,
-        ].includes(path) &&
-        isNoCreditCardMessage(
-          isRecord(payload.error) ? payload.error.message : payload.error,
-        )
-      )
+      if (explicitNoCard(path, payload.error))
         throw new TaishinNoCreditCardError();
       throw new TaishinConnectionError(
         `台新銀行 API ${endpoint} 回傳錯誤${detail ? `：${detail}` : ""}。`,
@@ -989,6 +1077,8 @@ async function postJson(
         );
       if (isDepositNoPermission(path, detail))
         throw new TaishinDepositNoPermissionError();
+      if (explicitNoCard(path, payload.ERRORMSG))
+        throw new TaishinNoCreditCardError();
       throw new TaishinConnectionError(
         `台新銀行 API ${endpoint} 回傳錯誤${detail ? `：${detail}` : ""}。`,
       );

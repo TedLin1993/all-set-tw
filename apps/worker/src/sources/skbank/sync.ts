@@ -1,3 +1,4 @@
+import { selectBankItems } from "../bank-items";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
 import type { SyncOutcome } from "../../features/sync/types";
@@ -72,6 +73,7 @@ export async function syncSkbank(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];

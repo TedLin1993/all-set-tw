@@ -1,3 +1,4 @@
+import { parseDisabledItems, type BankSyncItem } from "@taiwan-fin-hub/shared";
 import type { ConnectorId } from "@taiwan-fin-hub/shared";
 import { nextSyncRunAt, type SyncScheduleMode } from "../../../db";
 import { getActiveEinvoiceRun } from "../../../sources/einvoice/run-repository";
@@ -82,6 +83,7 @@ export async function getSyncJobs(db: D1Database) {
     const state = run ? durableRunState(run, now.getTime()) : null;
     return {
       ...row,
+      disabledBankItems: parseDisabledItems(row.disabledBankItems ?? "[]"),
       configured: Boolean(row.configured),
       enabled: Boolean(row.enabled),
       lockScope: run ? ("scope" in run ? run.scope : "all") : row.lockScope,
@@ -117,6 +119,7 @@ export async function getSyncJobs(db: D1Database) {
 }
 
 export type UpdateSyncJobInput = {
+  disabledBankItems?: BankSyncItem[];
   enabled?: boolean;
   nextRunAt?: string;
   intervalMinutes?: number;
@@ -169,6 +172,7 @@ export async function editSyncJob(
       : job.next_run_at);
   if (
     !(await updateSyncJob(db, connectorId, scope, {
+      disabledBankItems: input.disabledBankItems,
       enabled: input.enabled,
       nextRunAt,
       intervalMinutes,

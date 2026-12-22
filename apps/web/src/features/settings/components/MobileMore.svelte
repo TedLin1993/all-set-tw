@@ -231,7 +231,11 @@
               onclick={() => openConnector(source.id)}
             >
               <span class="font-semibold">{source.title}</span><span
-                class="text-coral">需要處理 ›</span
+                class="text-coral"
+                >{unhealthy.find((job) => job.connectorId === source.id)
+                  ?.lastErrorCode === "SYNC_PARTIAL"
+                  ? "部分成功"
+                  : "需要處理"} ›</span
               >
             </button>{/each}
         </div></Card

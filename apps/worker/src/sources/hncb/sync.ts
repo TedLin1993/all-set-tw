@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
@@ -145,6 +146,7 @@ export async function syncHncb(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -192,22 +194,21 @@ export async function syncHncb(
     );
   }
 
-  const prepared = await prepareUnbilledCardWrite(
-    env.DB,
-    connectorId,
-    records,
-    {
-      sourcePattern: "hncb:card:tx:v2:%",
-      cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
-      // 未出帳頁抓取或解析未確認完整時，僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
-      mergeAcrossIds: result.cardUnbilledComplete === true,
-    },
-  );
+  const prepared = shouldWriteItem("credit")
+    ? await prepareUnbilledCardWrite(env.DB, connectorId, records, {
+        sourcePattern: "hncb:card:tx:v2:%",
+        cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+        // 未出帳頁抓取或解析未確認完整時，僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
+        mergeAcrossIds: result.cardUnbilledComplete === true,
+      })
+    : { records, afterPromoteStatements: [] };
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,
     afterPromoteStatements: [
       ...prepared.afterPromoteStatements,
-      ...reconcileHncbSingleCardSummaryAccountStatements(env.DB),
+      ...(shouldWriteItem("credit")
+        ? reconcileHncbSingleCardSummaryAccountStatements(env.DB)
+        : []),
       ...(bankAccounts.length > 0
         ? [linkCanonicalBankAccountsStatement(env.DB)]
         : []),

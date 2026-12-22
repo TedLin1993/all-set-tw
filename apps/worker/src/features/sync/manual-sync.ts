@@ -1,3 +1,4 @@
+import { runWithBankItems } from "./bank-items";
 import type { Env } from "../../platform/env";
 import {
   connectorCatalog,
@@ -96,7 +97,9 @@ async function runLockedManualSync(
           ? await findLatestRecoverableScheduledBatchId(env.DB, connectorId)
           : null;
       await beginActivityRun(syncEnv.DB, runId, recoveryBatchId, connectorId);
-      const outcome = await task(syncEnv);
+      const outcome = await runWithBankItems(syncEnv.DB, connectorId, () =>
+        task(syncEnv),
+      );
       await markManualSyncSuccess(syncEnv.DB, connectorId, scope, runId);
       if (connectorId !== "tdcc" || scope === SYNC_SCOPE_ALL) {
         await recoverLatestScheduledSyncSource(syncEnv.DB, {
@@ -220,6 +223,7 @@ export async function processQueuedManualSync(
     return { status: "done" };
   }
 
+  let partialDetail: string | undefined;
   let notification: SyncNotificationStatus | null = null;
   try {
     if (!(await claimManualSyncRun(env.DB, run.id))) return { status: "done" };
@@ -249,6 +253,8 @@ export async function processQueuedManualSync(
       return { status: "done" };
     } catch (error) {
       const classified = classifySyncError(error);
+      if (classified.code === "SYNC_PARTIAL")
+        partialDetail = classified.message;
       if (
         isCapacityRetry(error) &&
         (await requeueManualSyncRun(env.DB, run.id))
@@ -274,6 +280,7 @@ export async function processQueuedManualSync(
       await safelySendSyncNotification(env, {
         connectorId: owner.connectorId,
         status: notification,
+        ...(partialDetail ? { partialDetail } : {}),
         trigger: "manual",
       });
   }

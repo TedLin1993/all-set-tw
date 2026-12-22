@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard, failedItem } from "../bank-items";
 import { loanAccountName } from "../loan-account-name";
 import { depositAccountName } from "../deposit-account-name";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
@@ -441,24 +442,53 @@ async function scrapeWithBrowser(
     const retryStep = <T>(step: string, run: () => Promise<T>) =>
       retryPostLoginStep({ connectorId: "cathaybk", step }, run);
     phase = "deposits";
-    const deposits = await retryStep("deposits", () =>
-      scrapeDeposits(activePage, syncWindowDays),
+    const deposits = await queryItem(
+      "deposit",
+      () =>
+        retryStep("deposits", () => scrapeDeposits(activePage, syncWindowDays)),
+      {
+        bankAccounts: [],
+        bankBalanceSnapshots: [],
+        bankTransactions: [],
+        creditCardBills: [],
+      },
     );
 
     phase = "foreign_deposits";
-    const foreignDeposits = await retryStep("foreign_deposits", () =>
-      scrapeForeignDeposits(activePage),
+    const foreignDeposits = await queryItem(
+      "foreign",
+      () =>
+        retryStep("foreign_deposits", () => scrapeForeignDeposits(activePage)),
+      { bankAccounts: [], bankBalanceSnapshots: [] },
     );
 
     console.log("[cathaybk] collecting credit cards");
     phase = "credit_cards";
-    const cards = await retryStep("credit_cards", () =>
-      scrapeCreditCards(activePage),
+    const cards = await queryItem(
+      "credit",
+      () => retryStep("credit_cards", () => scrapeCreditCards(activePage)),
+      {
+        bankAccounts: [],
+        bankBalanceSnapshots: [],
+        bankTransactions: [],
+        creditCardBills: [],
+      },
     );
 
     phase = "loans";
-    const loans = await retryStep("loans", () => scrapeLoans(activePage));
+    const loans = await queryItem(
+      "loan",
+      () => retryStep("loans", () => scrapeLoans(activePage)),
+      {
+        bankAccounts: [],
+        bankBalanceSnapshots: [],
+        loanOverviewComplete: false,
+        bankTransactions: [],
+        creditCardBills: [],
+      },
+    );
 
+    if (!loans.loanOverviewComplete) failedItem("loan");
     phase = "logout";
     const trustedState = await captureCathayTrustedState(page);
     await logoutCathay(page);
@@ -2716,6 +2746,7 @@ export async function scrapeCreditCards(page: Page): Promise<Scraped> {
   console.log(JSON.stringify({ event: "cathaybk_card_status", cardStatus }));
   // The bank's C0101 frontend treats Invalid as no credit card.
   if (cardStatus === "Invalid") {
+    confirmedNoCard();
     return {
       bankAccounts,
       bankBalanceSnapshots,
@@ -2988,6 +3019,7 @@ export async function scrapeCreditCards(page: Page): Promise<Scraped> {
   } | null;
 
   if (!apiResult) {
+    failedItem("credit", "帳單查詢失敗");
     console.log("[cathaybk] credit card API failed — no bill data");
     return {
       bankAccounts,

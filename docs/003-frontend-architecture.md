@@ -289,6 +289,8 @@ NT$10（`INVESTMENT_DUST_THRESHOLD_TWD`，與後端加密貨幣同步共用）�
 
 ### 同步狀態與排程
 
+銀行詳情依共用 `bankSyncItems` 顯示同步項目。以 PATCH 更新 `disabledBankItems` 並重讀工作設定。同步中禁止編輯，至少保留一項。收到 `SYNC_PARTIAL` 仍需刷新已更新資料並顯示原因。排程報告使用當次的 `partialDetail`。
+
 所有來源的 `ConnectorPanel` 在首次成功同步前提示會自動開啟排程；之後手動關閉的設定會保留。
 
 銀行同步失敗時，來源詳情保留錯誤原因與手動驗證入口，提供銀行官方公告連結供使用者自行查閱，不額外查詢公告。

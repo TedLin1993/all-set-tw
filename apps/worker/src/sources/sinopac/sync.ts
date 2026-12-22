@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
@@ -167,6 +168,7 @@ export async function syncSinopac(
     }
     throw error;
   }
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -225,15 +227,16 @@ export async function syncSinopac(
       ),
     );
   }
-  const authorizationWrite = result.pendingSnapshotComplete
-    ? await prepareSinopacAuthorizationWrite(
-        env.DB,
-        records,
-        (result.cardAuthorizations ?? []).map((transaction) =>
-          bankTransactionRecord(connectorId, transaction, now),
-        ),
-      )
-    : undefined;
+  const authorizationWrite =
+    shouldWriteItem("credit") && result.pendingSnapshotComplete
+      ? await prepareSinopacAuthorizationWrite(
+          env.DB,
+          records,
+          (result.cardAuthorizations ?? []).map((transaction) =>
+            bankTransactionRecord(connectorId, transaction, now),
+          ),
+        )
+      : undefined;
   if (authorizationWrite) records = authorizationWrite.records;
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records,
@@ -241,7 +244,9 @@ export async function syncSinopac(
       ...(authorizationWrite?.afterPromoteStatements ?? []),
       // 以下合併會刪除舊列，必須在授權寫入之後：授權寫入沿用同步前讀到的交易 ID，
       // 合併再把這些配對改指向留下的列，否則會引用已刪除的列而讓整次同步回滾。
-      ...reconcileSinopacCardStaleStatements(env.DB, now),
+      ...(!shouldWriteItem("credit") || result.cardQuerySkipped
+        ? []
+        : reconcileSinopacCardStaleStatements(env.DB, now)),
       ...(bankAccounts.length > 0
         ? [linkCanonicalBankAccountsStatement(env.DB)]
         : []),

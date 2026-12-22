@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
@@ -291,6 +292,7 @@ export async function syncMegabank(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   // 舊 sourceId 含會隨當天交易變動的順序欄位；寫入前先對回既有列，避免重複寫入。
@@ -352,25 +354,22 @@ export async function syncMegabank(
       ),
     );
   }
-  const prepared = await prepareUnbilledCardWrite(
-    env.DB,
-    connectorId,
-    records,
-    {
-      sourcePattern: "megabank:card:tx:%",
-      encryptedConfig: tracking.encryptedConfig,
-      cardId: (row) => {
-        if (!row.source_id.startsWith("megabank:card:tx:")) return undefined;
-        const metadata = JSON.parse(row.raw_payload || "{}") as {
-          cardLast4?: string;
-        };
-        return typeof metadata.cardLast4 === "string" &&
-          /^\d{4}$/.test(metadata.cardLast4)
-          ? metadata.cardLast4
-          : undefined;
-      },
-    },
-  );
+  const prepared = shouldWriteItem("credit")
+    ? await prepareUnbilledCardWrite(env.DB, connectorId, records, {
+        sourcePattern: "megabank:card:tx:%",
+        encryptedConfig: tracking.encryptedConfig,
+        cardId: (row) => {
+          if (!row.source_id.startsWith("megabank:card:tx:")) return undefined;
+          const metadata = JSON.parse(row.raw_payload || "{}") as {
+            cardLast4?: string;
+          };
+          return typeof metadata.cardLast4 === "string" &&
+            /^\d{4}$/.test(metadata.cardLast4)
+            ? metadata.cardLast4
+            : undefined;
+        },
+      })
+    : { records, afterPromoteStatements: [] };
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,
     settingsGuard,

@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
 import type { SyncOutcome } from "../../features/sync/types";
@@ -73,6 +74,7 @@ export async function syncUbot(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -126,25 +128,22 @@ export async function syncUbot(
     );
   }
 
-  const prepared = await prepareCardAuthorizationWrite(
-    env.DB,
-    connectorId,
-    records,
-    {
-      sourcePattern: "ubot:card:tx:%",
-      encryptedConfig: settings.encrypted_config,
-      cardId: (row) => {
-        if (!row.source_id.startsWith("ubot:card:tx:")) return undefined;
-        const metadata = JSON.parse(row.raw_payload || "{}") as {
-          cardLast4?: string;
-        };
-        return typeof metadata.cardLast4 === "string" &&
-          /^\d{4}$/.test(metadata.cardLast4)
-          ? metadata.cardLast4
-          : undefined;
-      },
-    },
-  );
+  const prepared = shouldWriteItem("credit")
+    ? await prepareCardAuthorizationWrite(env.DB, connectorId, records, {
+        sourcePattern: "ubot:card:tx:%",
+        encryptedConfig: settings.encrypted_config,
+        cardId: (row) => {
+          if (!row.source_id.startsWith("ubot:card:tx:")) return undefined;
+          const metadata = JSON.parse(row.raw_payload || "{}") as {
+            cardLast4?: string;
+          };
+          return typeof metadata.cardLast4 === "string" &&
+            /^\d{4}$/.test(metadata.cardLast4)
+            ? metadata.cardLast4
+            : undefined;
+        },
+      })
+    : { records, afterPromoteStatements: [] };
 
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,

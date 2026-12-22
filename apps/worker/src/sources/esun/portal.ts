@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard, failedItem } from "../bank-items";
 import { type Browser, type Page } from "@cloudflare/puppeteer";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 import {
@@ -226,56 +227,70 @@ export async function collectEsunBrowserSnapshot(
 export async function collectEsunSnapshot(
   api: EsunPortalApi,
 ): Promise<EsunSnapshot> {
-  const hasCreditCard = await loadCreditCardholder(api);
-  if (!hasCreditCard) {
-    logEsunStep("credit-card-not-held");
-    return {
-      hasCreditCard,
+  const cards = await queryItem(
+    "credit",
+    async () => {
+      const hasCreditCard = await loadCreditCardholder(api);
+      if (!hasCreditCard) {
+        confirmedNoCard();
+        logEsunStep("credit-card-not-held");
+        return {
+          hasCreditCard,
+          cardOverview: null,
+          realtime: null,
+          creditHistory: [],
+          billSummary: null,
+          billPeriod: null,
+        };
+      }
+      const realtimeRead = await api.readRealtime();
+      const realtime = realtimeRead.payload;
+      assertIescOk(realtime, "realtime");
+      const otherCardsRealtime = await loadOtherCardsRealtime(
+        api,
+        realtime,
+        realtimeRead.body,
+      );
+      const creditHistory = await loadCreditHistory(api);
+      logEsunStep("credit-history-loaded");
+      const { billPeriod, billSummary } = await loadLatestBill(api);
+
+      let cardOverview: unknown = null;
+      try {
+        await api.postPortal(CARD_OVERVIEW_INIT_PATH, {}, true);
+        cardOverview = await api.postPortal(CARD_OVERVIEW_PATH, {});
+      } catch (error) {
+        failedItem("credit", "卡片總覽查詢失敗");
+        console.log(
+          JSON.stringify({
+            event: "esun_card_overview_unavailable",
+            errorType: error instanceof Error ? error.name : "UNKNOWN_ERROR",
+          }),
+        );
+      }
+
+      logEsunStep("card-bill-loaded");
+
+      return {
+        hasCreditCard,
+        cardOverview,
+        realtime,
+        otherCardsRealtime,
+        creditHistory,
+        billSummary,
+        billPeriod,
+      };
+    },
+    {
+      hasCreditCard: false,
       cardOverview: null,
       realtime: null,
       creditHistory: [],
       billSummary: null,
       billPeriod: null,
-      ...(await loadAllDeposits(api)),
-    };
-  }
-  const realtimeRead = await api.readRealtime();
-  const realtime = realtimeRead.payload;
-  assertIescOk(realtime, "realtime");
-  const otherCardsRealtime = await loadOtherCardsRealtime(
-    api,
-    realtime,
-    realtimeRead.body,
+    },
   );
-  const creditHistory = await loadCreditHistory(api);
-  logEsunStep("credit-history-loaded");
-  const { billPeriod, billSummary } = await loadLatestBill(api);
-
-  let cardOverview: unknown = null;
-  try {
-    await api.postPortal(CARD_OVERVIEW_INIT_PATH, {}, true);
-    cardOverview = await api.postPortal(CARD_OVERVIEW_PATH, {});
-  } catch (error) {
-    console.log(
-      JSON.stringify({
-        event: "esun_card_overview_unavailable",
-        errorType: error instanceof Error ? error.name : "UNKNOWN_ERROR",
-      }),
-    );
-  }
-
-  logEsunStep("card-bill-loaded");
-
-  return {
-    hasCreditCard,
-    cardOverview,
-    realtime,
-    otherCardsRealtime,
-    creditHistory,
-    billSummary,
-    billPeriod,
-    ...(await loadAllDeposits(api)),
-  };
+  return { ...cards, ...(await loadAllDeposits(api)) };
 }
 
 /** Only an explicit `credit: false` skips cards; anything else keeps the card flow. */
@@ -296,18 +311,28 @@ async function loadCreditCardholder(api: EsunPortalApi) {
 
 async function loadAllDeposits(api: EsunPortalApi) {
   const range = depositSearchRange();
-  const twDeposits = await loadDeposits(api, {
-    prequeryPath: TW_DEPOSIT_PREQUERY_PATH,
-    searchPath: TW_DEPOSIT_SEARCH_PATH,
-    kind: "tw",
-    ...range,
-  });
-  const frDeposits = await loadDeposits(api, {
-    prequeryPath: FR_DEPOSIT_PREQUERY_PATH,
-    searchPath: FR_DEPOSIT_SEARCH_PATH,
-    kind: "fr",
-    ...range,
-  });
+  const twDeposits = await queryItem(
+    "deposit",
+    () =>
+      loadDeposits(api, {
+        prequeryPath: TW_DEPOSIT_PREQUERY_PATH,
+        searchPath: TW_DEPOSIT_SEARCH_PATH,
+        kind: "tw",
+        ...range,
+      }),
+    [],
+  );
+  const frDeposits = await queryItem(
+    "foreign",
+    () =>
+      loadDeposits(api, {
+        prequeryPath: FR_DEPOSIT_PREQUERY_PATH,
+        searchPath: FR_DEPOSIT_SEARCH_PATH,
+        kind: "fr",
+        ...range,
+      }),
+    [],
+  );
   logEsunStep("deposits-loaded");
   return { twDeposits, frDeposits };
 }

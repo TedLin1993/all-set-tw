@@ -1,3 +1,4 @@
+import { selectBankItems } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
@@ -236,6 +237,7 @@ export async function syncNextbank(
       bankTransactionRecord(connectorId, transaction, now),
     ),
   ];
+  selectBankItems(result);
   const depositWrite = await prepareNextbankDepositWrite(env.DB, result, now);
   records.push(...depositWrite.records);
   const transactionWrite = await prepareNextbankTransactionWrite(

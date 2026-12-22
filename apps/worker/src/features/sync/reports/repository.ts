@@ -60,6 +60,7 @@ type CompletedBatchRow = {
 
 type CompletedBatchResultRow = {
   connectorId: ConnectorId;
+  partialDetail: string | null;
   status: SyncNotificationStatus;
   completedAt: string;
   recoveredAt: string | null;
@@ -142,7 +143,7 @@ export async function recoverLatestScheduledSyncSource(
     db
       .prepare(
         `UPDATE scheduled_sync_batch_results
-         SET status = 'success',
+         SET status = 'success', partial_detail=NULL,
              recovered_at = ?,
              new_invoices = new_invoices + ?,
              new_bank_transactions = new_bank_transactions + ?,
@@ -441,6 +442,7 @@ export async function getLatestScheduledSyncReport(
       connectorId: sql<
         CompletedBatchResultRow["connectorId"]
       >`${scheduledSyncBatchResults.connectorId}`,
+      partialDetail: scheduledSyncBatchResults.partialDetail,
       status: sql<
         CompletedBatchResultRow["status"]
       >`${scheduledSyncBatchResults.status}`,
@@ -523,6 +525,7 @@ function mapSourceReport(
 ): ScheduledSyncSourceReport {
   return {
     connectorId: row.connectorId,
+    ...(row.partialDetail ? { partialDetail: row.partialDetail } : {}),
     status: row.status,
     completedAt: row.completedAt,
     recoveredAt: row.recoveredAt,

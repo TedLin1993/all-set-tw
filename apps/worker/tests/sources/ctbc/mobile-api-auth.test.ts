@@ -1,3 +1,7 @@
+import {
+  withBankItems,
+  selectBankItems,
+} from "../../../src/sources/bank-items";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createCtbcConnector,
@@ -871,6 +875,27 @@ describe("沒有信用卡的使用者", () => {
     expect(cardResources(fetcher)).toEqual(["/twrbm-card/qu002/010"]);
   });
 
+  it("登入確認持卡且卡片清單為空時保留存款並回報部分成功", async () => {
+    const fetcher = bankApi([
+      loginResponse({
+        code: "0000",
+        rsData: { isTwoStageLogin: false, haveCC: "1" },
+      }),
+      ...depositResponses(),
+      Response.json({
+        code: "0000",
+        rsData: { cardDataList: [], billData: {} },
+      }),
+      Response.json({ code: "0000" }),
+    ]);
+    await expect(
+      withBankItems("ctbc", ["foreign", "loan"], async () => {
+        const data = await createCtbcConnector(fetcher).sync(credentials);
+        selectBankItems(data);
+        expect(data.bankAccounts).toHaveLength(1);
+      }),
+    ).rejects.toThrow(/部分成功.*信用卡.*登入顯示持卡/);
+  });
   it("登入回應 haveCC 為 1 時，帳單查詢回 SVC 9902 仍視為失敗", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
     vi.spyOn(console, "error").mockImplementation(() => undefined);

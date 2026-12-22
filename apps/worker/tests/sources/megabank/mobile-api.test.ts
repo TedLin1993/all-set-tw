@@ -1,3 +1,7 @@
+import {
+  withBankItems,
+  selectBankItems,
+} from "../../../src/sources/bank-items";
 import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import {
@@ -315,6 +319,17 @@ describe("兆豐信用卡消費查詢", () => {
     );
   };
 
+  it("帳單總覽空白且卡片清單查詢失敗時不判定無卡", async () => {
+    const bank = createFakeBank();
+    bank.state.noCards = true;
+    const config = await freshSyncConfig(bank.fetcher);
+    await expect(
+      withBankItems("megabank", [], async () => {
+        const data = await createMegabankConnector(bank.fetcher).sync(config);
+        selectBankItems(data);
+      }),
+    ).rejects.toThrow(/部分成功.*信用卡/);
+  });
   it("有卡但查詢期間沒有消費（1120 查無資料）時視為 0 筆，信用卡與存款照常同步", async () => {
     const baseline = createFakeBank();
     const expected = await createMegabankConnector(baseline.fetcher).sync(

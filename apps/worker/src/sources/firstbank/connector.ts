@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -1360,37 +1361,61 @@ async function collectFirstbankPayloads(
     const transactionHistoryHtml: string[] = [];
     let queryFrame = depositFrame;
     let accountCount = 1;
-    for (let accountIndex = 0; accountIndex < accountCount; accountIndex += 1) {
-      if (accountIndex > 0) {
-        // Requests already sent stay bound to the previous capture (see
-        // transactionRequestCaptures), so their late events cannot settle
-        // the next account's capture.
-        await withActionTimeout(
-          Promise.allSettled(Array.from(transactionResponse.pending)),
-          RESULT_CAPTURE_WAIT_MS,
-        ).catch(() => undefined);
-        transactionResponse = createTransactionResponseCapture();
-      }
-      await navigateFrame(depositFrame, TRANSACTION_URL);
-      queryFrame = await waitForLiveTransactionQueryFrame(page, depositFrame);
-      const query = await submitTransactionQuery(
-        page,
-        queryFrame,
-        transactionResponse,
-        accountIndex,
-      );
-      transactionHistoryHtml.push(query.html);
-      accountCount = Math.min(
-        query.accountCount,
-        MAX_TRANSACTION_QUERY_ACCOUNTS,
-      );
-      logFirstbankStage("0101-account-complete", {
-        detail: `${accountIndex + 1}/${accountCount}`,
-      });
-    }
+    await queryItem(
+      "deposit",
+      async () => {
+        for (
+          let accountIndex = 0;
+          accountIndex < accountCount;
+          accountIndex += 1
+        ) {
+          if (accountIndex > 0) {
+            // Requests already sent stay bound to the previous capture (see
+            // transactionRequestCaptures), so their late events cannot settle
+            // the next account's capture.
+            await withActionTimeout(
+              Promise.allSettled(Array.from(transactionResponse.pending)),
+              RESULT_CAPTURE_WAIT_MS,
+            ).catch(() => undefined);
+            transactionResponse = createTransactionResponseCapture();
+          }
+          await navigateFrame(depositFrame, TRANSACTION_URL);
+          queryFrame = await waitForLiveTransactionQueryFrame(
+            page,
+            depositFrame,
+          );
+          const query = await submitTransactionQuery(
+            page,
+            queryFrame,
+            transactionResponse,
+            accountIndex,
+          );
+          transactionHistoryHtml.push(query.html);
+          accountCount = Math.min(
+            query.accountCount,
+            MAX_TRANSACTION_QUERY_ACCOUNTS,
+          );
+          logFirstbankStage("0101-account-complete", {
+            detail: `${accountIndex + 1}/${accountCount}`,
+          });
+        }
+      },
+      undefined,
+    );
     const cardFrame = pickCardNavigationFrame(page, depositFrame) ?? queryFrame;
     collectingCards = true;
-    await collectCardPayloads(page, cardFrame, captured);
+    if (
+      !(await queryItem(
+        "credit",
+        async () => {
+          await collectCardPayloads(page, cardFrame, captured);
+          if (captured.noCreditCard) confirmedNoCard();
+          return true;
+        },
+        false,
+      ))
+    )
+      captured.noCreditCard = true;
     await Promise.allSettled(responseTasks);
 
     return {

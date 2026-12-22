@@ -3,6 +3,7 @@
  * 前端依此接續驗證碼、OTP 等互動流程；新增或改名時前後端會同時在型別檢查失敗。
  */
 export type SyncErrorCode =
+  | "SYNC_PARTIAL"
   | "SYNC_FAILED"
   | "SYNC_ALREADY_RUNNING"
   | "SYNC_ENQUEUE_FAILED"

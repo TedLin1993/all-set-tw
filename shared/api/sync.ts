@@ -61,6 +61,7 @@ export interface ManualSyncRunSummary {
 
 /** `GET /api/sync-jobs` 的單一來源排程與執行狀態。 */
 export interface SyncJobResponse {
+  disabledBankItems?: import("../bank-sync-items").BankSyncItem[];
   id: string;
   connectorId: ConnectorId;
   configured: boolean;

@@ -1,3 +1,8 @@
+import {
+  sinopacDepositAccounts,
+  sinopacDepositTransactions,
+  sinopacDepositNoTransactions,
+} from "./fixtures/deposits";
 import { describe, expect, it, vi } from "vitest";
 import {
   createSinopacConnector,
@@ -5,6 +10,23 @@ import {
   SinopacVerificationRequiredError,
 } from "../../../src/sources/sinopac/connector";
 import { parseSinopacConfig } from "../../../src/sources/sinopac/protocol";
+
+function syntheticConfig() {
+  return parseSinopacConfig({
+    userId: "SYNTHETIC_USER_ID",
+    account: "SYNTHETIC_ACCOUNT",
+    password: "SYNTHETIC_PASSWORD",
+    sessionCookies: JSON.stringify([
+      {
+        name: "SESSION",
+        value: "SYNTHETIC_COOKIE",
+        domain: "m.sinopac.com",
+        expires: -1,
+      },
+    ]),
+    protocol: SINOPAC_SESSION_PROTOCOL,
+  });
+}
 
 describe("永豐 connector 安全錯誤處理", () => {
   it("HTTP 200 登入頁不進入帳戶 parser，也不記錄 response、session 或憑證", async () => {
@@ -48,6 +70,37 @@ describe("永豐 connector 安全錯誤處理", () => {
     }
   });
 
+  it("存款成功後信用卡忙碌時保留明細，不清理授權，驗證失敗仍中止", async () => {
+    let message = "系統忙碌";
+    const fetchImpl = vi.fn(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input)).pathname;
+        if (path.includes("/bankbal/"))
+          return Response.json(sinopacDepositAccounts);
+        if (path.includes("/transdetail/"))
+          return Response.json(
+            String(init?.body).includes("Curr=TWD")
+              ? sinopacDepositTransactions
+              : sinopacDepositNoTransactions,
+          );
+        if (path.includes("/cardqry/"))
+          return Response.json([{ Header: "FAIL", Message: message }]);
+        return Response.json([{ Header: "SUCCESS", SubInfo: [] }]);
+      },
+    );
+    const connector = createSinopacConnector(undefined, fetchImpl);
+    const result = await connector.sync(syntheticConfig());
+    expect(result.cardQuerySkipped).toBe(true);
+    expect(result.pendingSnapshotComplete).toBeFalsy();
+    expect(result.bankBalanceSnapshots).toHaveLength(2);
+    expect(result.bankTransactions).toHaveLength(2);
+    expect(result.creditCardBills).toEqual([]);
+    message = "登入逾時，系統忙碌";
+    await expect(connector.sync(syntheticConfig())).rejects.toBeInstanceOf(
+      SinopacVerificationRequiredError,
+    );
+  });
+
   it("在貸款 fetch 階段重新拋出驗證錯誤，不把已取回資料當成成功同步", async () => {
     const paths: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
@@ -78,20 +131,7 @@ describe("永豐 connector 安全錯誤處理", () => {
       }
       throw new Error("unexpected synthetic endpoint");
     });
-    const config = parseSinopacConfig({
-      userId: "SYNTHETIC_USER_ID",
-      account: "SYNTHETIC_ACCOUNT",
-      password: "SYNTHETIC_PASSWORD",
-      sessionCookies: JSON.stringify([
-        {
-          name: "SESSION",
-          value: "SYNTHETIC_COOKIE",
-          domain: "m.sinopac.com",
-          expires: -1,
-        },
-      ]),
-      protocol: SINOPAC_SESSION_PROTOCOL,
-    });
+    const config = syntheticConfig();
 
     await expect(
       createSinopacConnector(undefined, fetchImpl).sync(config),

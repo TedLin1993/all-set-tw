@@ -84,6 +84,7 @@ function bankApi(
       ],
     },
     "/fco/fco10007/home": { creditCardBillInfoList: [] },
+    "/fao/fao01010/home": { cardNumbers: [] },
     [TRANSACTIONS]: { list: [] },
   };
   const fetcher = vi.fn(

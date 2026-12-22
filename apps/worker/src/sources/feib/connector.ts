@@ -1,3 +1,4 @@
+import { enabledItem, confirmedNoCard } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -1075,6 +1076,12 @@ async function fetchFeibPayloads(
     }
   }
 
+  if (!enabledItem("credit"))
+    return {
+      depositOverviewHtml: overview?.html,
+      depositTransactions,
+      card: { hasCreditCard: false },
+    };
   const statusHtml = await steps.run("cardStatus", "fetch", () =>
     navigate(page, FEIB_URLS.cardStatus),
   );
@@ -1086,6 +1093,7 @@ async function fetchFeibPayloads(
       noCard = false;
     }
     if (noCard) {
+      confirmedNoCard();
       logFeibEvent("feib_no_credit_card", {});
       return {
         depositOverviewHtml: overview?.html,
