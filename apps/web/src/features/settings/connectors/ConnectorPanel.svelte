@@ -1555,6 +1555,16 @@
     />
   {:else if captchaBank}
     {#if connectorId === "nextbank"}
+      {#if !demoMode && jobs.isSuccess && (!job?.lastStatus || job.lastStatus === "failed")}
+        <p
+          role="note"
+          class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
+        >
+          銀行網頁版目前暫停服務，暫時無法同步{job?.lastStatus === "failed"
+            ? "，並非帳密錯誤"
+            : ""}。恢復時間請留意銀行官方公告，期間可先使用官方 App 查看帳戶。
+        </p>
+      {/if}
       <section
         aria-label="同步進度"
         aria-live="polite"
@@ -1723,9 +1733,19 @@
   <div
     class={`mt-3 rounded-xl border border-ink/10 bg-paper p-3 text-sm ${hideUnconfiguredSyncStatus || (connectorId === "tdcc" && !tdccConnectionReady && !job?.running) || (connectorId === "cathaybk" && !cathayConnectionReady && cathayVerificationStep !== "complete") || sinotradeSetup ? "hidden" : ""}`}
   >
-    <div class="flex flex-wrap items-start justify-between gap-3">
+    <div
+      class={connectorId === "nextbank"
+        ? "flex items-center justify-between gap-3"
+        : "flex flex-wrap items-start justify-between gap-3"}
+    >
       <div>
-        {#if syncStatusLabel && connectorId !== "nextbank"}
+        {#if connectorId === "nextbank"}
+          <p class="text-sm text-muted-foreground">
+            {job?.enabled
+              ? "依下方排程自動嘗試同步；結果請看同步進度。"
+              : "目前只會在你手動操作時同步。"}
+          </p>
+        {:else if syncStatusLabel}
           <p class="flex flex-wrap items-center gap-x-2 text-ink/70">
             <span class="font-semibold text-ink">狀態：{syncStatusLabel}</span>
             {#if captchaBank}<span aria-hidden="true">·</span><span
@@ -1779,14 +1799,6 @@
     {#if job && !job.lastSuccessAt}
       <p class="mt-2 text-sm text-muted-foreground">
         首次同步成功後會自動開啟排程；若之後手動關閉，後續同步會保留此設定。
-      </p>
-    {/if}
-
-    {#if connectorId === "nextbank"}
-      <p class="mt-2 text-sm text-muted-foreground">
-        {job?.enabled
-          ? "依下方排程自動嘗試同步；結果請看同步進度。"
-          : "目前只會在你手動操作時同步。"}
       </p>
     {/if}
     {#if job?.enabled}

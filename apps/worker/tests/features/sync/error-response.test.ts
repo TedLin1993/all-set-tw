@@ -612,6 +612,10 @@ it.each([
     "銀行回報系統忙碌中",
   ],
   [new Response("private-password", { status: 502 }), "銀行回傳 HTTP 502"],
+  [
+    new Response("Forbidden", { status: 403 }),
+    "銀行網頁版目前暫停服務，暫時無法同步，並非帳密錯誤（HTTP 403）",
+  ],
 ] as const)(
   "將來銀行保留銀行狀態且不外洩原始回應 %s",
   async (response, reason) => {

@@ -282,6 +282,8 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
       /最近失敗原因：將來銀行同步失敗，銀行回報系統正在維護（HTTP 503）/,
     ),
   ).toBeVisible();
+  const suspended = page.getByText(/銀行網頁版目前暫停服務/);
+  await expect(suspended).toContainText("並非帳密錯誤");
   await page.getByRole("button", { name: "改用手動驗證", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("無法取得驗證碼");
   await expect(page.getByRole("alert")).toContainText(
@@ -294,12 +296,14 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
   ).toBeVisible();
   const submit = page.getByRole("button", { name: "驗證並同步", exact: true });
   await expect(notice).toHaveCount(0);
+  await expect(suspended).toHaveCount(0);
   await expect(submit).toBeDisabled();
   await page.getByRole("textbox", { name: /驗證碼/ }).fill("A1234");
   await submit.click();
   await expect(
     page.getByRole("status").filter({ hasText: "同步成功，帳戶資料已更新" }),
   ).toBeVisible();
+  await expect(suspended).toHaveCount(0);
   await expect(
     page.getByRole("img", { name: "將來銀行圖形驗證碼" }),
   ).toHaveCount(0);
