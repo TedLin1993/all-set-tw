@@ -147,6 +147,12 @@ export class NextbankApiClient {
         signal.aborted ? "等待銀行回應逾時" : undefined,
       );
     }
+    // 取得驗證碼時尚未送出帳密，此時的 403 是銀行關閉網頁版入口，不是帳密錯誤。
+    if (response.status === 403 && path === CAPTCHA_PATH)
+      throw new NextbankApiError(
+        "transport",
+        "銀行網頁版目前暫停服務，暫時無法同步，並非帳密錯誤（HTTP 403）",
+      );
     if (!response.ok)
       throw new NextbankApiError(
         response.status === 429 ? "rate_limit" : "transport",
