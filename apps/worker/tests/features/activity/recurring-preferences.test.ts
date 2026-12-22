@@ -1,4 +1,5 @@
-import { claimCompletedDefaultScheduleBatch } from "../../../src/features/sync/scheduling/batch-repository";
+import { finalizeDefaultScheduleBatch } from "../../../src/features/sync/scheduling/batch-finalization";
+import type { Env } from "../../../src/platform/env";
 import {
   bankAccountRecord,
   bankTransactionRecord,
@@ -244,11 +245,11 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
         )
         .bind(now),
     ]);
-    await claimCompletedDefaultScheduleBatch(db, "batch");
+    expect(await finalizeDefaultScheduleBatch({ DB: db } as Env)).toBe(true);
     const completed = await readRecurringSnapshot(db);
     expect(completed?.items).toEqual([]);
     await db.prepare("DELETE FROM bank_transaction_preferences").run();
-    await claimCompletedDefaultScheduleBatch(db, "batch");
+    expect(await finalizeDefaultScheduleBatch({ DB: db } as Env)).toBe(false);
     expect(await report()).toMatchObject({ active: [], excluded: [] });
     expect((await readRecurringSnapshot(db))?.token).toBe(completed!.token);
     expect(await report(true)).toMatchObject({ excluded: [{ key: item.key }] });

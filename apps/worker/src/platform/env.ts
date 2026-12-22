@@ -2,6 +2,7 @@ import type { ConnectorId } from "@taiwan-fin-hub/shared";
 
 export type SyncQueueMessage =
   | { type: "run-next-scheduled-sync" }
+  | { type: "finalize-scheduled-batch" }
   | { type: "run-einvoice-chunk"; runId: string }
   | { type: "run-tdcc-chunk"; runId: string }
   | { type: "run-manual-sync"; runId: string }

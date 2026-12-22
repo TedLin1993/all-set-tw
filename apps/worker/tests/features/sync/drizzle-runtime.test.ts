@@ -25,6 +25,7 @@ import {
   claimCompletedDefaultScheduleBatch,
   ensureDefaultScheduleBatch,
   findNextDefaultScheduleBatchJob,
+  findOpenDefaultScheduleBatchId,
 } from "../../../src/features/sync/scheduling/batch-repository";
 import { syncScheduleRoutes } from "../../../src/features/sync/scheduling/route";
 import { recoverStalledSyncRuns } from "../../../src/features/sync/scheduling/recovery";
@@ -35,7 +36,8 @@ import {
   SyncLockLostError,
   SyncTimeoutError,
 } from "../../../src/features/sync/execution";
-import type { Env } from "../../../src/platform/env";
+import type { Env, SyncQueueMessage } from "../../../src/platform/env";
+import worker from "../../../src/index";
 import {
   acquireEinvoiceRunChunkLease,
   renewEinvoiceRunChunkLease,
@@ -62,6 +64,8 @@ import {
   processTdccSyncChunk,
 } from "../../../src/sources/tdcc/sync";
 import { encryptJson } from "../../../src/platform/crypto";
+
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 
 const now = "2026-09-13T00:00:00.000Z";
 
@@ -1141,6 +1145,166 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
 
     await db.prepare("DELETE FROM scheduled_sync_batches").run();
   });
+
+  it.each(["run-next-scheduled-sync", "finalize-scheduled-batch"] as const)(
+    "預設批次進行中不重算交易，全部完成後由 %s 結案並只重算一次",
+    async (closingMessage) => {
+      const db = harness.binding;
+      const due = "2026-01-01T00:00:00.000Z";
+      await db.batch([
+        db.prepare("DELETE FROM scheduled_sync_batches"),
+        ...(["esun", "tdcc"] as const).flatMap((connector) => [
+          db
+            .prepare(
+              `INSERT INTO sync_jobs (id, connector_id, scope, enabled, schedule_mode, interval_minutes, next_run_at, created_at, updated_at)
+             VALUES (?, ?, 'all', 1, 'inherit', 1440, ?, ?, ?)`,
+            )
+            .bind(`${connector}:all`, connector, due, now, now),
+          // 無法解密的設定讓來源在連線前就失敗，不會啟動瀏覽器或對外連線。
+          db
+            .prepare(
+              "INSERT INTO connector_settings (id, connector_id, encrypted_config, created_at, updated_at) VALUES (?, ?, 'invalid', ?, ?)",
+            )
+            .bind(connector, connector, now, now),
+        ]),
+      ]);
+      const batchId = (await ensureDefaultScheduleBatch(db))!;
+      const { run } = await createOrGetActiveTdccRun(db, {
+        id: "tdcc-batch-run",
+        trigger: "scheduled",
+        scheduledBatchId: batchId,
+      });
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO bank_accounts (id, connector_id, source_id, account_type, currency, created_at, updated_at)
+           VALUES ('batch-account', 'esun', 'batch-account', 'savings', 'TWD', ?, ?)`,
+          )
+          .bind(now, now),
+        db
+          .prepare(
+            `INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date, amount, currency, description, created_at, updated_at)
+           VALUES ('batch-tx', 'esun', 'batch-account', 'batch-tx', '2026-09-01', -100, 'TWD', '測試商店', ?, ?)`,
+          )
+          .bind(now, now),
+      ]);
+
+      const steps: string[] = [];
+      const publishes = () => steps.filter((step) => step === "publish").length;
+      const trackedDb = new Proxy(db, {
+        get(target, prop) {
+          if (prop === "prepare")
+            return (query: string) => {
+              if (query.includes("notification_preferences"))
+                steps.push("notify");
+              if (query.includes("SET published=revision"))
+                steps.push("publish");
+              if (query.includes("recurring_expense_snapshot"))
+                steps.push("recurring");
+              return target.prepare(query);
+            };
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const send = vi.fn().mockResolvedValue(undefined);
+      const env = { DB: trackedDb, SYNC_QUEUE: { send } } as unknown as Env;
+      const deliver = async (body: SyncQueueMessage) => {
+        send.mockClear();
+        const ack = vi.fn();
+        await worker.queue(
+          {
+            queue: "sync",
+            messages: [{ id: "m", body, attempts: 1, ack, retry: vi.fn() }],
+          } as unknown as MessageBatch<SyncQueueMessage>,
+          env,
+        );
+        expect(ack).toHaveBeenCalledOnce();
+      };
+      const completedAt = () =>
+        db
+          .prepare(
+            "SELECT completed_at FROM scheduled_sync_batches WHERE id = ?",
+          )
+          .bind(batchId)
+          .first("completed_at");
+      const chained = [
+        { type: "run-next-scheduled-sync" },
+        { delaySeconds: 20 },
+      ] as const;
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      try {
+        // 集保仍在執行：這則訊息只同步玉山，不結案也不重算。
+        await deliver({ type: "run-next-scheduled-sync" });
+        expect(send.mock.calls).toEqual([chained]);
+        expect(await completedAt()).toBeNull();
+        expect(publishes()).toBe(0);
+
+        // 還有成員未完成時，結案訊息不做任何事，也不延長串接。
+        await deliver({ type: "finalize-scheduled-batch" });
+        expect(send).not.toHaveBeenCalled();
+        expect(await completedAt()).toBeNull();
+
+        // 集保完成後只送出結案訊息，不在同一次執行內結案。
+        expect(
+          await failTdccSyncRun(env, run.id, new Error("synthetic"), true),
+        ).toBe(true);
+        expect(send.mock.calls).toEqual([
+          [{ type: "finalize-scheduled-batch" }],
+        ]);
+        expect(await completedAt()).toBeNull();
+        expect(publishes()).toBe(0);
+
+        // 結案獨佔一次執行：scheduler 訊息把到期工作留給下一則，結案訊息不另開串接。
+        await db
+          .prepare("UPDATE sync_jobs SET next_run_at = ?")
+          .bind(due)
+          .run();
+        await deliver({ type: closingMessage });
+        expect(send.mock.calls).toEqual(
+          closingMessage === "run-next-scheduled-sync" ? [chained] : [],
+        );
+        expect(await completedAt()).toEqual(expect.any(String));
+        expect(await findOpenDefaultScheduleBatchId(db)).toBeNull();
+        // 先推播才不會被重算超限中斷；先發布再分析定期支出，分析才不會自己重算一次。
+        expect(steps.slice(0, 3)).toEqual(["notify", "publish", "recurring"]);
+        expect(publishes()).toBe(1);
+        expect(
+          await db
+            .prepare(
+              `SELECT (SELECT published = revision FROM bank_result_state) AS published,
+                    (SELECT COUNT(*) FROM bank_transaction_results WHERE transaction_id = 'batch-tx') AS results,
+                    (SELECT analyzed_at IS NOT NULL FROM recurring_expense_snapshot) AS analyzed`,
+            )
+            .first(),
+        ).toEqual({ published: 1, results: 1, analyzed: 1 });
+
+        // 結案後的下一則訊息沒有到期工作，串接結束且不再重算。
+        await db
+          .prepare("UPDATE sync_jobs SET next_run_at = '2999-01-01T00:00:00Z'")
+          .run();
+        await deliver({ type: "run-next-scheduled-sync" });
+        expect(send).not.toHaveBeenCalled();
+        expect(publishes()).toBe(1);
+
+        // 沒有進行中的批次時，維持每次執行後重算。
+        await db
+          .prepare(
+            "UPDATE bank_transactions SET amount = -120 WHERE id = 'batch-tx'",
+          )
+          .run();
+        await deliver({ type: "run-next-scheduled-sync" });
+        expect(publishes()).toBe(2);
+      } finally {
+        vi.restoreAllMocks();
+        await db.batch([
+          db.prepare("DELETE FROM bank_transactions"),
+          db.prepare("DELETE FROM bank_accounts"),
+          db.prepare("DELETE FROM scheduled_sync_batches"),
+        ]);
+      }
+    },
+  );
 
   it("recoverStalledSyncRuns 清除超過保留期的已結案分段同步 run 並級聯刪除 items", async () => {
     const db = harness.binding;

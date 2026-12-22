@@ -19,10 +19,7 @@ import {
 import { safeErrorLogDetails } from "../errors";
 import { type SyncScope } from "../types";
 import { runConnectorSync } from "../registry";
-import {
-  safelySendScheduledSyncSummary,
-  safelySendSyncNotification,
-} from "../../notifications/service";
+import { safelySendSyncNotification } from "../../notifications/service";
 import type { SyncNotificationEvent } from "../../notifications/payload";
 import {
   cancelQueuedEinvoiceSyncRun,
@@ -32,10 +29,9 @@ import {
   cancelQueuedTdccSyncRun,
   startTdccSyncRun,
 } from "../../../sources/tdcc/sync";
+import { finalizeDefaultScheduleBatch } from "./batch-finalization";
 import {
-  claimCompletedDefaultScheduleBatch,
   ensureDefaultScheduleBatch,
-  finalizeOpenDefaultScheduleBatch,
   findNextDefaultScheduleBatchJob,
   findOpenDefaultScheduleBatchId,
   recordDefaultScheduleBatchResult,
@@ -45,10 +41,8 @@ export async function runSchedulerTick(
   env: Env,
   controller: ScheduledController,
 ): Promise<boolean> {
-  const pendingSummary = await finalizeOpenDefaultScheduleBatch(env.DB);
-  if (pendingSummary) {
-    await safelySendScheduledSyncSummary(env, pendingSummary);
-  }
+  // 結案獨佔一次 invocation，其餘到期工作由下一則訊息處理。
+  if (await finalizeDefaultScheduleBatch(env)) return true;
 
   const openBatchId = await findOpenDefaultScheduleBatchId(env.DB);
   if (openBatchId) {
@@ -189,13 +183,7 @@ async function runDefaultScheduleBatchJob(
     },
     batchId,
   );
-  if (!notification) return false;
-
-  const summary = await claimCompletedDefaultScheduleBatch(env.DB, batchId);
-  if (summary) {
-    await safelySendScheduledSyncSummary(env, summary);
-  }
-  return true;
+  return notification !== undefined;
 }
 
 async function runScheduledJob(

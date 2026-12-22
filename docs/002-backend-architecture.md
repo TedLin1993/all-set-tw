@@ -488,11 +488,11 @@ ATM 提款因此不會和之後的現金支出重複計算：現金轉入與銀�
 
 - `bank_transaction_results` 保存每筆可見交易的最終分類、規則來源、退款、過期授權與收支排除結果，分類名稱由分類表取得。`bank_transaction_matches` 保存互轉、年費沖銷、退款、同日抵銷及卡費的交易或帳單依據。單邊辨識沒有對手時只保存結果。原始偏好、手動分類與 AI 判斷仍是重建依據，發票配對仍在組裝活動時處理。
 - Migration 0090 首次標記全量重建。來源表觸發器在同一交易更新 `bank_result_state`。交易、分類覆寫、AI 判斷與計算偏好由最早異動日往後重算，涵蓋跨日卡費、相關帳期與未入帳授權，載入區間外的原始消費等配對候選。規則、帳戶、扣款設定或帳單異動時全量重算。純備註不影響判斷。
-- 非 Demo 的成功 API 寫入在回應後透過 `waitUntil` 背景檢查待算版號，Queue 消費結束後也會檢查，Cron 負責補算。重算沿用銀行查詢的判斷順序，任何必要輸入載入失敗都不發布。D1 batch 只在來源版號仍相符時一併更新結果、關聯與發布版號，保留未改變的結果。調整配對或分類演算法時須在同版 migration 將 `revision` 加一並設 `dirty_from = ''`，使既有結果失效。
+- 非 Demo 的成功 API 寫入在回應後透過 `waitUntil` 背景檢查待算版號，Queue 消費結束後也會檢查。預設排程批次進行中時略過，由結案統一重算一次，期間的讀取改用即時計算。Cron 負責補算。重算沿用銀行查詢的判斷順序，任何必要輸入載入失敗都不發布。D1 batch 只在來源版號仍相符時一併更新結果、關聯與發布版號，保留未改變的結果。調整配對或分類演算法時須在同版 migration 將 `revision` 加一並設 `dirty_from = ''`，使既有結果失效。
 
 ### 定期支出辨識與追蹤設定
 
-預設排程整批結案時，只有成功取得結案權的執行個體會觸發一次分析。即使有部分工作失敗，仍由 `activity/recurring-service.ts` 讀取截至台北當月的 12 個月銀行交易，沿用交易去重、分類與收支排除設定，不另計發票。至少三期且其中兩期已入帳才推估每月、雙月或季繳支出。依幣別與正規化商家跨帳戶辨識，轉帳優先採收款對象，缺少對象時限同帳戶。不同帳戶在至少兩個月份並存扣款時，優先依金額辨認不同方案，再針對各金額檢查同額跨帳戶並存的扣款。每筆保留實際扣款帳戶，最近一期帳戶用於判斷資料時效。同一期相近的扣款全部保留，每期採一筆作為預估及追蹤依據，其餘存入 `additionalCharges` 供明細顯示，浮動金額取最近最多四期平均。新舊固定金額各至少兩期、無同期重疊且最近兩期連續扣新價時，以新價預估。分析日與帳戶資料均超過預計扣款日三天才認定漏扣。連續兩期漏扣時暫停預估，三期時移出辨識結果。相隔三個完整週期未扣款時，重新以中斷後的紀錄判斷是否符合偵測條件。辨識項目、扣款歷程與下次預估存入 D1 的 `recurring_expense_snapshot`，空清單也是有效結果。
+預設排程整批結案時，只有成功取得結案權的執行個體會觸發一次分析，並先發布交易計算結果供分析直接讀取。即使有部分工作失敗，仍由 `activity/recurring-service.ts` 讀取截至台北當月的 12 個月銀行交易，沿用交易去重、分類與收支排除設定，不另計發票。至少三期且其中兩期已入帳才推估每月、雙月或季繳支出。依幣別與正規化商家跨帳戶辨識，轉帳優先採收款對象，缺少對象時限同帳戶。不同帳戶在至少兩個月份並存扣款時，優先依金額辨認不同方案，再針對各金額檢查同額跨帳戶並存的扣款。每筆保留實際扣款帳戶，最近一期帳戶用於判斷資料時效。同一期相近的扣款全部保留，每期採一筆作為預估及追蹤依據，其餘存入 `additionalCharges` 供明細顯示，浮動金額取最近最多四期平均。新舊固定金額各至少兩期、無同期重疊且最近兩期連續扣新價時，以新價預估。分析日與帳戶資料均超過預計扣款日三天才認定漏扣。連續兩期漏扣時暫停預估，三期時移出辨識結果。相隔三個完整週期未扣款時，重新以中斷後的紀錄判斷是否符合偵測條件。辨識項目、扣款歷程與下次預估存入 D1 的 `recurring_expense_snapshot`，空清單也是有效結果。
 
 `GET /api/activity/recurring-expenses` 讀取快照，依台北當日、最新匯率和追蹤設定加總。首次沒有結果、舊快照扣款缺少交易或帳戶識別碼或快照中的交易已換號或刪除時，讀取會重建快照。手動同步、自訂排程、跨月、修改分類或交易排除設定都沿用上次結果，直到下一輪預設排程結案或使用者呼叫 `POST /api/activity/recurring-expenses/analyze`。分析期間仍保留上次結果與時間，成功後比對 token 並一併更新，失敗不影響批次結案與推播。解除連結時由 D1 觸發器立即移除已刪帳戶的紀錄。
 
@@ -602,13 +602,14 @@ CAPTCHA preparation 的 lease 與期限都是 3 分鐘；來源既有的較短�
 flowchart LR
     Cron["Cron（每 10 分鐘）"] --> Recover["恢復停滯的工作"]
     Recover --> Kick["送出 scheduler 訊息"]
-    Kick --> Consumer["Queue consumer<br/>處理一個到期工作"]
+    Kick --> Consumer["Queue consumer<br/>結案或處理一個到期工作"]
     Consumer -->|有處理工作| Delay["延遲 20 秒<br/>送出下一個訊息"]
     Delay --> Consumer
     Consumer -->|沒有到期工作| Stop["結束本次串接"]
 ```
 
 - Queue consumer 使用 batch size 1 與 concurrency 1，每次 invocation 最多處理一個 connector，讓每個 connector 擁有獨立的 Worker CPU、subrequest 與執行時間額度。是否到期由 D1 的 sync job 狀態判斷。
+- 預設批次結案獨佔一次 invocation，不與 connector 同步共用 CPU 額度。Scheduler 訊息先檢查能否結案，結案後延遲 20 秒再處理其他到期工作。電子發票與集保不經過 scheduler 串接，完成後另送 `finalize-scheduled-batch`，只負責結案，不延長串接，避免同時出現兩條串接而縮短 Browser session 的間隔。
 - 20 秒間隔避免連續啟動 Browser session 撞上 Browser Run 的取得頻率限制，也讓下一個工作不必等到下一次 Cron。初始的 Cron kick 不延遲。同一個工作內的瀏覽器取得與重試另見[連接器開發規範](004-connector-development.md#瀏覽器與重試)。
 - 每個工作使用獨立的 run ID，log 為結構化 JSON，包含 connector、scope、trigger、status 與 duration。
 
@@ -632,7 +633,7 @@ flowchart LR
 
 ### Demo 模式
 
-Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊息，Queue consumer 不處理任何訊息，避免以啟用 Demo 前已儲存的憑證登入外部服務。scheduler 與 AI 分類訊息直接 ack；電子發票、集保分段訊息與背景手動同步訊息以 1 小時延遲重新送出，保留 continuation。關閉 Demo 後會重新檢查進行中的 run，已超過整體期限的會結案，需要重新啟動同步；期間 session 過期或設定變更時可能需要重新驗證。
+Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊息，Queue consumer 不處理任何訊息，避免以啟用 Demo 前已儲存的憑證登入外部服務。scheduler、批次結案與 AI 分類訊息直接 ack；電子發票、集保分段訊息與背景手動同步訊息以 1 小時延遲重新送出，保留 continuation。關閉 Demo 後會重新檢查進行中的 run，已超過整體期限的會結案，需要重新啟動同步；期間 session 過期或設定變更時可能需要重新驗證。
 
 ### 預設排程批次
 
@@ -641,7 +642,7 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 1. 沒有進行中的批次，且至少一個繼承工作到期時，以單一 D1 batch 建立批次，固定快照當下所有啟用且不需使用者處理的繼承工作。
 2. 每次 invocation 從尚未完成的固定成員中挑選一個未鎖定、不需使用者處理的工作。同一輪已完成的成員不再執行，新啟用的工作等下一輪。
 3. 結果在釋放 connector lock 前寫入成員，避免重複的 Queue 訊息遺漏結果。停用、改為自訂排程或進入 `needs_user_action` 的非執行中成員會被略過。
-4. 所有成員都有結果或被略過時，以條件式更新取得一次推播發送權並關閉批次，下一輪才能建立。建立新一輪時，清理超過 30 天的已結案批次。
+4. 所有成員都有結果或被略過後，由下一則 scheduler 訊息或 `finalize-scheduled-batch` 以條件式更新取得一次推播發送權並關閉批次，下一輪才能建立，再依序整理活動明細、推播、重算交易結果與分析定期支出。重算排在取得結案權與推播之後，避免重算超限時批次無法關閉或漏送推播；此時由 Cron 補算交易結果，定期支出沿用上次結果。結案訊息送出失敗時由 Cron 接手。建立新一輪時，清理超過 30 天的已結案批次。
 
 總覽從 `GET /api/sync-reports/latest` 的 `previousMonthNetWorth` 取得台北時間上月最後一筆完整快照的日期與淨資產。只採用所有成員成功、匯率及資產與兩類負債金額齊全、且每個有效信用卡與貸款帳戶皆有餘額快照（`debt_balances_complete_after = 1`；未標記完整性的舊批次為 `NULL`，不採用）的批次，按最後修復或完成時間歸月。沿用 30 天保留期限，無可用快照時回傳 `null`。
 
@@ -655,7 +656,7 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 
 - 手動或排程建立 run 後 enqueue `run-einvoice-chunk`。每段最多 claim 35 張發票明細並以 set-based 寫入完成，仍有工作就 enqueue 下一段。
 - 每次 delivery 以獨立 UUID 作為 chunk owner。處理明細時每五張也續租一次；續租不更新業務進度時間。
-- 全部 item 成功後，才把 items 當作 staging，以固定五個 set-based statements promotion 並更新 cursor。這個 batch 以設定版本 CAS 防止憑證更新的競態，`promoted_at` 讓 promotion 前後的重送都冪等。之後的 finalize 更新 `sync_jobs`、排程批次結果與通知。
+- 全部 item 成功後，才把 items 當作 staging，以固定五個 set-based statements promotion 並更新 cursor。這個 batch 以設定版本 CAS 防止憑證更新的競態，`promoted_at` 讓 promotion 前後的重送都冪等。之後的 finalize 更新 `sync_jobs` 與排程批次結果；預設批次送出結案訊息，其餘直接通知。
 - 暫時錯誤交給 Queue retry；session 失效時清除後重新初始化。需要使用者處理或重試耗盡時，結案為 `needs_user_action` 或 `failed`，不寫入部分明細。
 - 建立 run 後的初始寫入或首次 enqueue 失敗時，補償結案並清鎖。重試既有 run 會重新 enqueue；手動重試可補送既有的排程 run，保留原 trigger 與批次。逾時且沒有有效 chunk lease 的舊 run 先結案，再建立新 run。
 - 成功與失敗的 finalize 同時核對 canonical owner 與 chunk owner，並在同一個 batch 更新結果與釋放鎖。
@@ -678,7 +679,7 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 - 手動 run 在 Queue 中可主動寄送 OTP，需要互動時以 `needs_user_action` 與 `last_error_code` 結案；排程不主動寄送。帶 OTP 的手動請求在 request 內初始化，讓驗證碼錯誤立即回報，並取得獨立的 run lease，避免與同一 run 的 Queue delivery 同時登入。排入同步的回應不代表資料已經完成，前端須追蹤 sync job 狀態。
 - 每段取得 owner-scoped run lease、更新 connector lock，最多 claim 一個分頁 item 並以 claim token 更新；仍有 pending 或 processing 工作時 enqueue 下一段。`finally` 只釋放該 owner 的 run lease。重試與停滯恢復沿用電子發票的判斷。
 - 分頁結果完成後彙整，透過 `sync_write_staging` 寫入正式表。寫入前檢查設定版本，並在 promotion batch 更新 connector 狀態、cursor 與 sync job；`promoting`、`promoted_at` 標記 promotion 與 finalize 的進度。
-- Connector lock 保留到報告結果寫入與 run 成功結案。失敗結案、sync job、排程結果、staging 清理與清鎖使用同一個 owner guard batch。非預設批次的電子發票與集保 run 結案時，依推播偏好送出通知。
+- Connector lock 保留到報告結果寫入與 run 成功結案。失敗結案、sync job、排程結果、staging 清理與清鎖使用同一個 owner guard batch。預設批次的電子發票與集保 run 結案時送出 `finalize-scheduled-batch`，其餘依推播偏好送出通知。
 
 ### 同步進度與狀態
 

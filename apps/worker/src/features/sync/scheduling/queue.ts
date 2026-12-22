@@ -1,5 +1,6 @@
 import type { Env, SyncQueueMessage } from "../../../platform/env";
 import { isDemoMode } from "../../../platform/http";
+import { finalizeDefaultScheduleBatch } from "./batch-finalization";
 import { runSchedulerTick } from "./scheduler";
 import { processQueuedManualSync } from "../manual-sync";
 import {
@@ -116,6 +117,11 @@ export async function consumeScheduledSyncQueue(
     }
     if (message.body.type === "run-ai-classification") {
       await consumeAiClassificationMessage(message, env);
+      continue;
+    }
+    if (message.body.type === "finalize-scheduled-batch") {
+      await finalizeDefaultScheduleBatch(env);
+      message.ack();
       continue;
     }
     if (message.body.type !== "run-next-scheduled-sync") {

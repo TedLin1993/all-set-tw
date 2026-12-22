@@ -24,11 +24,8 @@ import {
 import { configEncryptionKey } from "../../platform/config";
 import { decryptJson, encryptJson } from "../../platform/crypto";
 import type { Env } from "../../platform/env";
-import {
-  safelySendScheduledSyncSummary,
-  safelySendSyncNotification,
-} from "../../features/notifications/service";
-import { claimCompletedDefaultScheduleBatch } from "../../features/sync/scheduling/batch-repository";
+import { safelySendSyncNotification } from "../../features/notifications/service";
+import { safelyEnqueueBatchFinalization } from "../../features/sync/scheduling/batch-finalization";
 import { classifySyncError } from "../../features/sync/error-response";
 import {
   acquireEinvoiceRunChunkLease,
@@ -645,11 +642,7 @@ async function finalizeEinvoiceRun(
   }
 
   if (run.scheduled_batch_id) {
-    const summary = await claimCompletedDefaultScheduleBatch(
-      env.DB,
-      run.scheduled_batch_id,
-    );
-    if (summary) await safelySendScheduledSyncSummary(env, summary);
+    await safelyEnqueueBatchFinalization(env);
   } else {
     await safelySendSyncNotification(env, {
       connectorId: "einvoice",
