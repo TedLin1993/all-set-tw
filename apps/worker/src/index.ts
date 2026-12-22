@@ -16,6 +16,7 @@ import { notificationRoutes } from "./features/notifications/route";
 import { ocrRoutes } from "./features/ocr/route";
 import { syncRoutes } from "./features/sync/route";
 import { syncReportRoutes } from "./features/sync/reports/route";
+import { refreshBankResultsAfterQueue } from "./features/sync/scheduling/batch-finalization";
 import { syncScheduleRoutes } from "./features/sync/scheduling/route";
 import {
   consumeScheduledSyncQueue,
@@ -95,6 +96,6 @@ export default {
   },
   async queue(batch: MessageBatch<SyncQueueMessage>, env) {
     await consumeScheduledSyncQueue(batch, env);
-    if (!isDemoMode(env)) await safelyRefreshBankResults(env.DB);
+    if (!isDemoMode(env)) await refreshBankResultsAfterQueue(env.DB);
   },
 } satisfies ExportedHandler<Env, SyncQueueMessage>;

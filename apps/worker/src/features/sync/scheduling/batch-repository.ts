@@ -1,4 +1,5 @@
 import { refreshRecurringAfterBatch } from "../../activity/recurring-service";
+import { safelyRefreshBankResults } from "../../bank/service";
 import {
   publishActivityRunStatement,
   findUnfinishedActivityReport,
@@ -322,6 +323,8 @@ export async function claimCompletedDefaultScheduleBatch(
     return null;
   }
   await safelyMaterializeActivityReport(db, batchId);
+  // 先發布整輪的交易計算結果，定期支出分析才能直接讀取，不必再算一次。
+  await safelyRefreshBankResults(db);
   await refreshRecurringAfterBatch(db);
 
   const results = await createDrizzle(db)

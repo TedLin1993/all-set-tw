@@ -35,11 +35,8 @@ import {
   rebuildBankDepositHistory,
   dateFromIso,
 } from "../../features/net-worth/service";
-import {
-  safelySendScheduledSyncSummary,
-  safelySendSyncNotification,
-} from "../../features/notifications/service";
-import { claimCompletedDefaultScheduleBatch } from "../../features/sync/scheduling/batch-repository";
+import { safelySendSyncNotification } from "../../features/notifications/service";
+import { safelyEnqueueBatchFinalization } from "../../features/sync/scheduling/batch-finalization";
 import {
   acquireTdccRunLease,
   claimTdccRunItems,
@@ -761,11 +758,7 @@ async function finishTdccJobAfterPromotion(
         ),
       ]);
     }
-    const summary = await claimCompletedDefaultScheduleBatch(
-      env.DB,
-      run.scheduled_batch_id,
-    );
-    if (summary) await safelySendScheduledSyncSummary(env, summary);
+    await safelyEnqueueBatchFinalization(env);
   } else {
     await safelySendSyncNotification(env, {
       connectorId: "tdcc",
@@ -856,11 +849,7 @@ async function finishTdccJob(
   const results = await env.DB.batch(statements);
   if (results.at(-1)?.meta.changes !== 1) return false;
   if (run.scheduled_batch_id) {
-    const summary = await claimCompletedDefaultScheduleBatch(
-      env.DB,
-      run.scheduled_batch_id,
-    );
-    if (summary) await safelySendScheduledSyncSummary(env, summary);
+    await safelyEnqueueBatchFinalization(env);
   } else {
     await safelySendSyncNotification(env, {
       connectorId: "tdcc",
