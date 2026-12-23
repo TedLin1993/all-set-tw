@@ -4,6 +4,10 @@ import {
   parseSinopacLoanAccountList,
   parseSinopacLoanInfo,
 } from "../../../src/sources/sinopac/loan-protocol";
+import {
+  createSinopacConnector,
+  SINOPAC_SESSION_PROTOCOL,
+} from "../../../src/sources/sinopac/connector";
 import { SinopacVerificationRequiredError } from "../../../src/sources/sinopac/verification-error";
 
 // Synthetic only: the captured loan-list HAR omits RecordCount.
@@ -454,6 +458,42 @@ describe("Sinopac loan protocol", () => {
     expect(result.accountListFailures).toBe(1);
     expect(result.loanOverviewComplete).toBe(false);
   });
+
+  it.each([
+    ["<p>您尚未與本行往來此業務，<br>如欲申請貸款</p>", null, 0],
+    ["<p>您尚未與本行往來此業務，<br>如欲申請貸款</p>", [{}], 1],
+    ["系統忙碌", null, 1],
+  ])(
+    "through connector post(), FAIL %s with SubInfo %j counts %s list failures",
+    async (Message, SubInfo, failures) => {
+      const responses: Record<string, unknown> = {
+        "/ws/bank/bankbal/ws_bankbal.ashx": success({ Message: undefined }),
+        "/ws/card/cardqry/ws_cardsum.ashx": success({
+          Message: "尚未持有本行信用卡",
+        }),
+        [listPath]: [{ Header: "FAIL", Message, SubInfo }],
+      };
+      const { loanSummary } = await createSinopacConnector(
+        undefined,
+        async (input) =>
+          new Response(
+            JSON.stringify(responses[new URL(String(input)).pathname]),
+          ),
+      ).sync({
+        userId: "SYNTHETIC_USER_ID",
+        sessionCookies: JSON.stringify([
+          { name: "SESSION", value: "SYNTHETIC", domain: "m.sinopac.com" },
+        ]),
+        protocol: SINOPAC_SESSION_PROTOCOL,
+      });
+
+      expect(loanSummary).toMatchObject({
+        overviewComplete: false,
+        accountListFailures: failures,
+        accountCount: 0,
+      });
+    },
+  );
 
   it("does not claim a complete overview when a loan payment API request fails", async () => {
     const result = await fetchSinopacLoans(async (path) => {

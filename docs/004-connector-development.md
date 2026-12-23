@@ -339,6 +339,7 @@ npm run build
 
 - 依序 POST `/ws/bank/loan/ws_loanaccount.ashx` 列出帳戶，再對每筆呼叫 `ws_loaninfo.ashx` 與 `ws_paydetail.ashx`。`ws_loaninfo` 使用 `AcctValue`、`AcctValueFormat`；`ws_paydetail` 的 `LNMAINACNO` 對應 `AcctValue`、`LNALTNO` 對應 `Sub1_Sub2`，其餘參數取自該筆貸款資料。
 - **清單完整性**：回應通過 HTTP、JSON 與 `Header=SUCCESS` 驗證後，處理所有有效的 `SubInfo` 列。有 `RecordCount` 時必須等於末列索引（空清單為 0），不符或有無效列時計為清單錯誤，但仍處理其他有效列。沒有 `RecordCount` 表示完整性未知：不算錯誤，但不得據此停用或刪除舊貸款。
+- **沒有貸款**：清單端點回 `Header=FAIL`、`SubInfo=null`，且 `Message` 去除 HTML 後以「您尚未與本行往來此業務」開頭時，視為沒有貸款；其他 `FAIL` 仍算清單錯誤。
 - **欄位**：`LoanKind` 依房屋貸款、信用貸款與其他映射為 `housing`、`personal`、`other`；`BeginLoanDate` 為 `opened_date`；`LoanBalance` 以負值保存；`Currency` 用於帳戶與快照；`LoanRate` 已是百分點，不再乘除 100。`ws_paydetail.TopInfo` 中明確「應繳金額」標籤後的總計值為 `loan_payment_amount`，無法唯一解析時留空；`HeadInfo` 的 `DataValue3`（計息起日／止日）第二個日期為 `payment_due_date`。「繳息金額」與「現有本金餘額」只保留在 raw。
 - 單筆失敗只略過無法確認的欄位或帳戶，其他貸款、存款與信用卡照常同步；缺值不以 NULL 覆蓋既有的非空欄位。`Currency` 無法解析時幣別留空、不建立本次快照。
 

@@ -169,6 +169,18 @@ function envelope(payload: unknown) {
   return response;
 }
 
+// 沒有貸款時，銀行以 FAIL 與 HTML 訊息回覆尚未往來此業務，而不是空清單。
+export function isSinopacNoLoansResponse(payload: unknown) {
+  const parsed = envelopeSchema.length(1).safeParse(payload);
+  return (
+    parsed.success &&
+    parsed.data[0]!.Header === "FAIL" &&
+    parsed.data[0]!.SubInfo === null &&
+    plainText(parsed.data[0]!.Message)?.startsWith("您尚未與本行往來此業務") ===
+      true
+  );
+}
+
 function accountReference(value: unknown): LoanAccountReference | undefined {
   const parsed = accountReferenceSchema.safeParse(value);
   if (!parsed.success) return undefined;
@@ -206,6 +218,8 @@ export function parseSinopacLoanAccountList(payload: unknown): {
   complete: boolean;
   failureCount: number;
 } {
+  if (isSinopacNoLoansResponse(payload))
+    return { accounts: [], complete: false, failureCount: 0 };
   const response = envelope(payload);
   if (!response || !Array.isArray(response.SubInfo))
     return { accounts: [], complete: false, failureCount: 1 };

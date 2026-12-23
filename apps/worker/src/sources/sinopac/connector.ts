@@ -26,7 +26,11 @@ import {
   fetchSinopacDeposits,
   isSinopacDepositEmptyTransactions,
 } from "./deposit-protocol";
-import { fetchSinopacLoans, type SinopacLoanSyncResult } from "./loan-protocol";
+import {
+  fetchSinopacLoans,
+  isSinopacNoLoansResponse,
+  type SinopacLoanSyncResult,
+} from "./loan-protocol";
 import { isNoCreditCardMessage } from "../credit-card-status";
 import { creditCardLiabilityBalance } from "../credit-card-liability";
 import { type SinopacConfig } from "./protocol";
@@ -405,6 +409,11 @@ class SinopacAppClient {
     if (
       path === "/ws/bank/transdetail/ws_transdetailMerge.ashx" &&
       isSinopacDepositEmptyTransactions(payload)
+    )
+      return payload;
+    if (
+      path === "/ws/bank/loan/ws_loanaccount.ashx" &&
+      isSinopacNoLoansResponse(payload)
     )
       return payload;
     assertSinopacApiSuccess(payload, label, creditCardStage);
