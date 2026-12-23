@@ -73,7 +73,13 @@ export function formatUnrealizedPnlPercent(
 }
 
 export function positionAssetTypeLabel(assetType: InvestmentRow["assetType"]) {
-  return assetType === "crypto" ? "加密貨幣" : assetType.toUpperCase();
+  const labels: Record<string, string> = {
+    stock: "股票",
+    etf: "ETF",
+    fund: "基金",
+    crypto: "加密貨幣",
+  };
+  return labels[assetType] ?? assetType.toUpperCase();
 }
 
 type TradeLine = Pick<

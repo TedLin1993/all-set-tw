@@ -10,11 +10,14 @@
     rates,
     exchangeRates = [],
     detail = false,
+    inline = false,
   }: {
     item: ActivityItem;
     rates: Record<string, number>;
     exchangeRates?: ExchangeRateRow[];
     detail?: boolean;
+    /** 桌機表格寬度足夠時，原幣與台幣同一行。 */
+    inline?: boolean;
   } = $props();
   const original = $derived(activityDisplayAmount(item));
   const twd = $derived(activityAmountTwd(item, rates));
@@ -33,8 +36,9 @@
       : ""}{formatCurrency(twd)}{/if}
 </span>
 {#if foreign}
-  <span class="mt-1 block text-caption font-normal text-subtle"
-    >原幣 {formatCurrency(original!, item.currency)}</span
+  <span
+    class={`block text-caption font-normal text-subtle ${inline ? "" : "mt-1"}`}
+    >{inline ? "" : "原幣 "}{formatCurrency(original!, item.currency)}</span
   >
   {#if detail && twd != null && rate}
     <span

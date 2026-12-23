@@ -212,6 +212,15 @@
     );
   }
 
+  /** 紀錄還沒涵蓋整個期間時，改標示實際起始日，避免把較短的變化寫成「近一年」。 */
+  const TIMEFRAME_DAYS = { "1M": 28, "3M": 87, "6M": 178, "1Y": 360 };
+  const coversTimeframe = $derived(
+    timeframe === "ALL" ||
+      !chartData.length ||
+      (Date.now() - Date.parse(chartData[0]!.date)) / 86_400_000 >=
+        TIMEFRAME_DAYS[timeframe],
+  );
+
   function pointLabel(date: string | undefined) {
     return latestIsCurrent && date === latestDate
       ? "目前"
@@ -401,7 +410,9 @@
           >
             <span>
               {#if selected.date === latestDate}
-                {timeframeLabels[timeframe]}
+                {coversTimeframe
+                  ? timeframeLabels[timeframe]
+                  : `${pointLabel(comparison.previousDate)} 起`}
               {:else}
                 {pointLabel(comparison.previousDate)} → {pointLabel(
                   comparison.currentDate,

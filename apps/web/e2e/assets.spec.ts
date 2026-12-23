@@ -285,6 +285,8 @@ test.beforeEach(async ({ page }) => {
         { currency: "USD", rateTwd: 32, updatedAt: "2026-08-08" },
         { currency: "JPY", rateTwd: 0.2, updatedAt: "2026-08-08" },
       ];
+    else if (path === "/api/activity/recurring-expenses")
+      body = { active: [], paused: [], excluded: [], missing: [] };
     else throw new Error(`Unexpected assets E2E request: ${path}`);
 
     await route.fulfill({
