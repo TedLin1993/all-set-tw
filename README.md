@@ -20,17 +20,17 @@
 | ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
 | <a href="images/screenshots/01-dashboard.png"><img src="images/screenshots/01-dashboard.png" alt="桌面版總覽畫面" width="720"></a> | <a href="images/screenshots/02-overview-mobile.png"><img src="images/screenshots/02-overview-mobile.png" alt="手機版總覽畫面" width="260"></a> |
 
-### 每月的錢都花在哪裡？
+### 每一筆收支，都在同一頁
 
-在「活動 → 分析」比較近半年的收入、支出與淨流入。選一個月份，就能查看各類收支占比。已配對的刷卡交易與電子發票只算一次。
+銀行、信用卡、投資與發票依日期排在一起，刷卡和發票配對後只算一次。
 
 <table>
   <tr>
-    <th width="60%">活動分析</th>
-    <th width="40%">資產清冊</th>
+    <th width="65%">活動明細</th>
+    <th width="35%">資產清冊</th>
   </tr>
   <tr>
-    <td rowspan="3"><a href="images/screenshots/04-activity.png"><img src="images/screenshots/04-activity.png" alt="近半年現金流趨勢與當月收支分類占比"></a></td>
+    <td rowspan="3"><a href="images/screenshots/06-activity-list.png"><img src="images/screenshots/06-activity-list.png" alt="依日期列出銀行、信用卡、投資與發票活動，含分類、帳戶與金額"></a></td>
     <td><a href="images/screenshots/03-assets.png"><img src="images/screenshots/03-assets.png" alt="按金融機構查看帳戶餘額與投資持倉"></a></td>
   </tr>
   <tr>
@@ -38,12 +38,6 @@
   </tr>
   <tr>
     <td><a href="images/screenshots/05-settings.png"><img src="images/screenshots/05-settings.png" alt="設定總覽顯示資料來源同步狀態、每日排程與 AI 分類結果"></a></td>
-  </tr>
-  <tr>
-    <th colspan="2">活動明細</th>
-  </tr>
-  <tr>
-    <td colspan="2"><a href="images/screenshots/06-activity-list.png"><img src="images/screenshots/06-activity-list.png" alt="依日期列出銀行、信用卡、投資與發票活動，含分類、帳戶與金額"></a></td>
   </tr>
 </table>
 
