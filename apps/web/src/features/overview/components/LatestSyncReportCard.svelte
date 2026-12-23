@@ -251,8 +251,9 @@
               {#each issues as source (source.connectorId)}
                 <li class="flex items-center justify-between gap-3 py-2">
                   <span>{connectorCatalog[source.connectorId].title}</span>
-                  <span class="shrink-0 font-semibold"
-                    >{sourceStatusLabel(source.status)}</span
+                  <span class="min-w-0 text-right font-semibold"
+                    >{source.partialDetail ??
+                      sourceStatusLabel(source.status)}</span
                   >
                 </li>
               {/each}
@@ -360,7 +361,9 @@
                       <span
                         class={`text-caption font-semibold ${source.status === "success" ? "text-moss" : "text-amber-700"}`}
                       >
-                        {sourceStatusLabel(source.status)}
+                        {source.partialDetail
+                          ? "部分成功"
+                          : sourceStatusLabel(source.status)}
                       </span>
                     </div>
                     <SyncActivityDetails

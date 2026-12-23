@@ -1,3 +1,5 @@
+import type { UbotDepositPayloads } from "./protocol";
+import { queryItem } from "../bank-items";
 import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
@@ -165,144 +167,171 @@ export function createUbotConnector(
 
         // 1. 臺幣活存總覽與交易明細
         const twdSummary = await session.postRequired(TWD_SUMMARY_API, {});
-        const twdTransactions = await session.fetchTwdTransactions(
-          range.beginDate,
-          range.endDate,
-        );
-
-        // 2. 臺幣定存總覽
-        const twdTimeDeposit = await session.postOptional(
-          TWD_TIME_DEPOSIT_API,
-          {},
-        );
-
-        // 3. 外幣活存總覽、交易明細與外幣定存
-        const fxSummary = await session.postOptional(FX_SUMMARY_API, {}, [
-          "NS102",
-        ]);
-        const fxTransactions: UbotFxTransactionPayload[] = [];
-        if (fxSummary) {
-          const fxAccountNo = normalizeHalfWidth(
-            stringValue(fxSummary.Account),
-          ).replace(/\D/g, "");
-          const ftList = Array.isArray(fxSummary.FTList)
-            ? fxSummary.FTList
-            : [];
-          for (const item of ftList) {
-            if (!isRecord(item)) continue;
-            const currencyNum = stringValue(item.CurrencyNum).trim();
-            const currency = stringValue(item.CurrencyEnglish)
-              .trim()
-              .toUpperCase();
-            if (!fxAccountNo || !currencyNum || !/^[A-Z]{3}$/.test(currency)) {
-              continue;
-            }
-            const fxTxPayload = await session.postOptional(
-              FX_TX_API,
-              {
-                acctNo: fxAccountNo,
-                beginDate: range.beginDate,
-                endDate: range.endDate,
-                currency: currencyNum,
-              },
-              undefined,
-              true,
+        const tw = await queryItem<Partial<UbotDepositPayloads>>(
+          "deposit",
+          async () => {
+            const twdTransactions = await session.fetchTwdTransactions(
+              range.beginDate,
+              range.endDate,
             );
-            if (fxTxPayload) {
-              fxTransactions.push({
-                accountNumber: fxAccountNo,
-                currency,
-                payload: fxTxPayload,
-              });
-            }
-          }
-        }
-        const fxTimeDeposit = await session.postOptional(
-          FX_TIME_DEPOSIT_API,
-          {},
-          ["NS102"],
-        );
 
+            // 2. 臺幣定存總覽
+            const twdTimeDeposit = await session.postOptional(
+              TWD_TIME_DEPOSIT_API,
+              {},
+            );
+
+            return { twdTransactions, twdTimeDeposit };
+          },
+          {},
+        ); // 3. 外幣活存總覽、交易明細與外幣定存
+        const fx = await queryItem<Partial<UbotDepositPayloads>>(
+          "foreign",
+          async () => {
+            const fxSummary = await session.postOptional(FX_SUMMARY_API, {}, [
+              "NS102",
+            ]);
+            const fxTransactions: UbotFxTransactionPayload[] = [];
+            if (fxSummary) {
+              const fxAccountNo = normalizeHalfWidth(
+                stringValue(fxSummary.Account),
+              ).replace(/\D/g, "");
+              const ftList = Array.isArray(fxSummary.FTList)
+                ? fxSummary.FTList
+                : [];
+              for (const item of ftList) {
+                if (!isRecord(item)) continue;
+                const currencyNum = stringValue(item.CurrencyNum).trim();
+                const currency = stringValue(item.CurrencyEnglish)
+                  .trim()
+                  .toUpperCase();
+                if (
+                  !fxAccountNo ||
+                  !currencyNum ||
+                  !/^[A-Z]{3}$/.test(currency)
+                ) {
+                  continue;
+                }
+                const fxTxPayload = await session.postOptional(
+                  FX_TX_API,
+                  {
+                    acctNo: fxAccountNo,
+                    beginDate: range.beginDate,
+                    endDate: range.endDate,
+                    currency: currencyNum,
+                  },
+                  undefined,
+                  true,
+                );
+                if (fxTxPayload) {
+                  fxTransactions.push({
+                    accountNumber: fxAccountNo,
+                    currency,
+                    payload: fxTxPayload,
+                  });
+                }
+              }
+            }
+            const fxTimeDeposit = await session.postOptional(
+              FX_TIME_DEPOSIT_API,
+              {},
+              ["NS102"],
+            );
+
+            return { fxSummary, fxTransactions, fxTimeDeposit };
+          },
+          {},
+        );
         const depositData = parseUbotDepositData(
           {
             twdSummary,
-            twdTransactions,
-            twdTimeDeposit,
-            fxSummary,
-            fxTransactions,
-            fxTimeDeposit,
+            ...tw,
+            ...fx,
           },
           now,
         );
 
         // 4. 信用卡帳務、未出帳消費、近期帳單與即時消費授權
-        const cardList = await session.postRequired(CARD_LIST_API, {});
-        let creditCardData = parseUbotCreditCardData({ cardList: {} }, now);
-        if (hasUbotCreditCard(cardList)) {
-          const [
-            cardSummary,
-            cardUnbilled,
-            statementHeaders,
-            realtimeAuth,
-            autopay,
-          ] = await Promise.all([
-            session.postOptional(CARD_SUMMARY_API, {}),
-            session.postRequired(CARD_UNBILLED_API, {}),
-            session.postRequired(CARD_STATEMENT_HEADERS_API, {}),
-            session.postOptional(CARD_REALTIME_AUTH_API, {}, ["0002"]),
-            session.postOptional(CARD_AUTOPAY_API, {}),
-          ]);
+        const creditCardData = await queryItem(
+          "credit",
+          async () => {
+            const cardList = await session.postRequired(CARD_LIST_API, {});
+            let creditCardData = parseUbotCreditCardData({ cardList: {} }, now);
+            if (hasUbotCreditCard(cardList)) {
+              const [
+                cardSummary,
+                cardUnbilled,
+                statementHeaders,
+                realtimeAuth,
+                autopay,
+              ] = await Promise.all([
+                session.postOptional(CARD_SUMMARY_API, {}),
+                session.postRequired(CARD_UNBILLED_API, {}),
+                session.postRequired(CARD_STATEMENT_HEADERS_API, {}),
+                session.postOptional(CARD_REALTIME_AUTH_API, {}, ["0002"]),
+                session.postOptional(CARD_AUTOPAY_API, {}),
+              ]);
 
-          // occurrence 依完整的已出帳與未出帳清單計算，缺資料時不能回傳部分結果。
-          if (
-            !Array.isArray(cardUnbilled.UnbillList) ||
-            !Array.isArray(statementHeaders.HeaderInfo)
-          ) {
-            throw new UbotProtocolError();
-          }
-          const periods = statementHeaders.HeaderInfo.map((header) => {
-            const period = isRecord(header)
-              ? stringValue(header.Date).trim()
-              : "";
-            if (!/^\d{5,6}$/.test(period)) throw new UbotProtocolError();
-            return period;
-          }).slice(0, BANK_SYNC_MONTHS);
-          const statements: UbotStatementPayload[] = [];
-          for (const period of periods) {
-            // 已列於帳單清單的期別必須取得明細，B060 也不可當作空帳單略過。
-            const stmtPayload = await session.postRequired(
-              CARD_STATEMENT_DETAIL_API,
-              { date: period },
-            );
-            if (!Array.isArray(stmtPayload.BillList)) {
-              throw new UbotProtocolError();
+              // occurrence 依完整的已出帳與未出帳清單計算，缺資料時不能回傳部分結果。
+              if (
+                !Array.isArray(cardUnbilled.UnbillList) ||
+                !Array.isArray(statementHeaders.HeaderInfo)
+              ) {
+                throw new UbotProtocolError();
+              }
+              const periods = statementHeaders.HeaderInfo.map((header) => {
+                const period = isRecord(header)
+                  ? stringValue(header.Date).trim()
+                  : "";
+                if (!/^\d{5,6}$/.test(period)) throw new UbotProtocolError();
+                return period;
+              }).slice(0, BANK_SYNC_MONTHS);
+              const statements: UbotStatementPayload[] = [];
+              for (const period of periods) {
+                // 已列於帳單清單的期別必須取得明細，B060 也不可當作空帳單略過。
+                const stmtPayload = await session.postRequired(
+                  CARD_STATEMENT_DETAIL_API,
+                  { date: period },
+                );
+                if (!Array.isArray(stmtPayload.BillList)) {
+                  throw new UbotProtocolError();
+                }
+                statements.push({ period, payload: stmtPayload });
+              }
+
+              creditCardData = parseUbotCreditCardData(
+                {
+                  cardList,
+                  summary: cardSummary,
+                  unbilled: cardUnbilled,
+                  statementHeaders,
+                  statements,
+                  realtimeAuth,
+                  autopay,
+                },
+                now,
+              );
             }
-            statements.push({ period, payload: stmtPayload });
-          }
 
-          creditCardData = parseUbotCreditCardData(
-            {
-              cardList,
-              summary: cardSummary,
-              unbilled: cardUnbilled,
-              statementHeaders,
-              statements,
-              realtimeAuth,
-              autopay,
-            },
-            now,
-          );
-        }
+            return creditCardData;
+          },
+          parseUbotCreditCardData({ cardList: {} }, now),
+        ); // 5. 個人貸款總覽
+        const loanData = await queryItem(
+          "loan",
+          async () => {
+            const loanSummary = await session.postOptional(
+              LOAN_SUMMARY_API,
+              {},
+              ["NSLOND"],
+              true,
+            );
+            const loanData = parseUbotLoanData(loanSummary ?? {}, now);
 
-        // 5. 個人貸款總覽
-        const loanSummary = await session.postOptional(
-          LOAN_SUMMARY_API,
-          {},
-          ["NSLOND"],
-          true,
+            return loanData;
+          },
+          parseUbotLoanData({}, now),
         );
-        const loanData = parseUbotLoanData(loanSummary ?? {}, now);
-
         return {
           records: [],
           bankAccounts: [

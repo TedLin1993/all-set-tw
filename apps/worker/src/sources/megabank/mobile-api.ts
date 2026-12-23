@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard, failedItem } from "../bank-items";
 import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
@@ -440,85 +441,114 @@ async function fetchMegabankData(
   if (!Array.isArray(dataAt(deposits).depositInfoList)) {
     throw new MegabankProtocolError("兆豐存款清單格式已變更，未更新資料。");
   }
-  const cardOverview = await session.resource(
-    "megapmb",
-    "/fco/fco10007/home",
-    {},
-    "fco10007",
-    "home",
-  );
-  if (!Array.isArray(dataAt(cardOverview).creditCardBillInfoList)) {
-    throw new MegabankProtocolError("兆豐信用卡總覽格式已變更，未更新資料。");
-  }
-  // 總覽沒有任何卡片即視為無信用卡：無卡帳號的帳單與卡片清單可能不含這些欄位，只同步存款。
-  const hasCards =
-    arrayAt(dataAt(cardOverview), "creditCardBillInfoList").length > 0;
-  const cardBills = hasCards
-    ? await session.resource(
-        "megapmb",
-        "/fao/fao01009/home",
-        {},
-        "fao01009",
-        "home",
-      )
-    : { rsData: {} };
-  const billData = dataAt(cardBills);
-  if (
-    hasCards &&
-    !["generalRecordList", "fancyRecordList", "ridoRecordList"].some((key) =>
-      Array.isArray(billData[key]),
-    )
-  ) {
-    throw new MegabankProtocolError("兆豐信用卡帳單格式已變更，未更新資料。");
-  }
-  const cardHome = hasCards
-    ? await session.resource(
-        "megapmb",
-        "/fao/fao01010/home",
-        {},
-        "fao01010",
-        "home",
-      )
-    : { rsData: { cardNumbers: [] } };
-  if (!Array.isArray(dataAt(cardHome).cardNumbers)) {
-    throw new MegabankProtocolError("兆豐信用卡清單格式已變更，未更新資料。");
-  }
   const start = new Date();
   start.setMonth(start.getMonth() - BANK_SYNC_MONTHS);
   const startDate = localDate(start);
   const endDate = localDate(new Date());
-  const cardNumbers = arrayAt(dataAt(cardHome), "cardNumbers");
-  const cardTransactionResponse =
-    cardNumbers.length > 0
-      ? await session.resource(
+  const { cardOverview, cardHome, cardNumbers, cardBills, cardTransactions } =
+    await queryItem(
+      "credit",
+      async () => {
+        const cardOverview = await session.resource(
           "megapmb",
-          "/fao/fao01010/query",
-          { cardNo: "0", flag: "0", startDate, endDate },
+          "/fco/fco10007/home",
+          {},
+          "fco10007",
+          "home",
+        );
+        if (!Array.isArray(dataAt(cardOverview).creditCardBillInfoList)) {
+          throw new MegabankProtocolError(
+            "兆豐信用卡總覽格式已變更，未更新資料。",
+          );
+        }
+        // 帳單總覽沒有資料時仍要向卡片清單確認，不能用合成的空陣列判定無卡。
+        const hasCards =
+          arrayAt(dataAt(cardOverview), "creditCardBillInfoList").length > 0;
+        const cardBills = hasCards
+          ? await session.resource(
+              "megapmb",
+              "/fao/fao01009/home",
+              {},
+              "fao01009",
+              "home",
+            )
+          : { rsData: {} };
+        const billData = dataAt(cardBills);
+        if (
+          hasCards &&
+          !["generalRecordList", "fancyRecordList", "ridoRecordList"].some(
+            (key) => Array.isArray(billData[key]),
+          )
+        ) {
+          throw new MegabankProtocolError(
+            "兆豐信用卡帳單格式已變更，未更新資料。",
+          );
+        }
+        const cardHome = await session.resource(
+          "megapmb",
+          "/fao/fao01010/home",
+          {},
           "fao01010",
-          "query",
-        )
-      : { rsData: { detailList: [] } };
-  // 有卡但查詢期間沒有任何消費時，銀行不帶 detailList：可能回 1120（查無資料），
-  // 也可能回 0000 但 rsData 沒有任何清單。兩者都視為 0 筆；帶了其他非空清單才是格式變更。
-  const cardTransactionsEmpty = isEmptyCardTransactionResponse(
-    cardTransactionResponse,
-  );
-  const hasDetailList = Array.isArray(
-    dataAt(cardTransactionResponse).detailList,
-  );
-  // 沒有 detailList 卻被視為 0 筆的回應一律留下結構診斷，用來確認銀行的實際空回應。
-  if (cardTransactionsEmpty && !hasDetailList) {
-    logCardTransactionShape("treated_as_empty", cardTransactionResponse);
-  }
-  if (!cardTransactionsEmpty && !hasDetailList) {
-    logCardTransactionShape("format_changed", cardTransactionResponse);
-    throw new MegabankProtocolError(
-      "兆豐信用卡消費明細格式已變更，未更新資料。",
+          "home",
+        );
+        if (!Array.isArray(dataAt(cardHome).cardNumbers)) {
+          throw new MegabankProtocolError(
+            "兆豐信用卡清單格式已變更，未更新資料。",
+          );
+        }
+        const cardNumbers = arrayAt(dataAt(cardHome), "cardNumbers");
+        if (!hasCards && cardNumbers.length)
+          throw new MegabankProtocolError(
+            "兆豐卡片清單有資料，但缺少信用卡總覽。",
+          );
+        const cardTransactionResponse =
+          cardNumbers.length > 0
+            ? await session.resource(
+                "megapmb",
+                "/fao/fao01010/query",
+                { cardNo: "0", flag: "0", startDate, endDate },
+                "fao01010",
+                "query",
+              )
+            : { rsData: { detailList: [] } };
+        // 有卡但查詢期間沒有任何消費時，銀行不帶 detailList：可能回 1120（查無資料），
+        // 也可能回 0000 但 rsData 沒有任何清單。兩者都視為 0 筆；帶了其他非空清單才是格式變更。
+        const cardTransactionsEmpty = isEmptyCardTransactionResponse(
+          cardTransactionResponse,
+        );
+        const hasDetailList = Array.isArray(
+          dataAt(cardTransactionResponse).detailList,
+        );
+        // 沒有 detailList 卻被視為 0 筆的回應一律留下結構診斷，用來確認銀行的實際空回應。
+        if (cardTransactionsEmpty && !hasDetailList) {
+          logCardTransactionShape("treated_as_empty", cardTransactionResponse);
+        }
+        if (!cardTransactionsEmpty && !hasDetailList) {
+          logCardTransactionShape("format_changed", cardTransactionResponse);
+          throw new MegabankProtocolError(
+            "兆豐信用卡消費明細格式已變更，未更新資料。",
+          );
+        }
+        const cardTransactions = cardTransactionsEmpty
+          ? { rsData: { detailList: [] } }
+          : cardTransactionResponse;
+        if (!hasCards) confirmedNoCard();
+        return {
+          cardOverview,
+          cardHome,
+          cardNumbers,
+          cardBills,
+          cardTransactions,
+        };
+      },
+      {
+        cardOverview: { rsData: { creditCardBillInfoList: [] } },
+        cardHome: { rsData: { cardNumbers: [] } },
+        cardNumbers: [],
+        cardBills: { rsData: {} },
+        cardTransactions: { rsData: { detailList: [] } },
+      },
     );
-  }
-  const cardTransactions = cardTransactionsEmpty
-    ? { rsData: { detailList: [] } }
-    : cardTransactionResponse;
   const depositTransactions: MegabankPayloads["depositTransactions"] = [];
   const queriedAccounts = new Set<string>();
   for (const item of arrayAt(dataAt(deposits), "depositInfoList")) {
@@ -585,7 +615,11 @@ async function fetchMegabankData(
   ) {
     throw new MegabankProtocolError("兆豐信用卡資料無法辨識，未更新資料。");
   }
-  const loans = await fetchMegabankLoans(session, deposits);
+  const loans = await queryItem(
+    "loan",
+    () => fetchMegabankLoans(session, deposits),
+    { bankAccounts: [], bankBalanceSnapshots: [] },
+  );
   return {
     records: [],
     ...parsed,
@@ -631,6 +665,7 @@ async function fetchMegabankLoans(
 
 /** 只記事件名稱與原因，不含帳號、金額或回應內容。 */
 function logLoansSkipped(reason: string) {
+  failedItem("loan");
   console.warn(JSON.stringify({ event: "megabank_loans_skipped", reason }));
 }
 

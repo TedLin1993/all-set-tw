@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
@@ -204,6 +205,7 @@ export async function syncFubon(
       `[sync] ${connectorId}/${scope}: partial ${result.syncWarning}`,
     );
   }
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -246,19 +248,16 @@ export async function syncFubon(
     ),
   ];
 
-  const prepared = await prepareUnbilledCardWrite(
-    env.DB,
-    connectorId,
-    records,
-    {
-      sourcePattern: "fubon:card:tx:v1:%",
-      encryptedConfig: settings.encrypted_config,
-      cardId: (row) => row.source_id.match(/^fubon:card:tx:v1:(\d{4}):/)?.[1],
-      // 富邦的 sourceId 不含店名且帳單／未出帳共用序號，同筆消費天生同 ID；
-      // 不同序號代表同日多筆不同消費，不做跨 ID 合併。
-      mergeAcrossIds: false,
-    },
-  );
+  const prepared = shouldWriteItem("credit")
+    ? await prepareUnbilledCardWrite(env.DB, connectorId, records, {
+        sourcePattern: "fubon:card:tx:v1:%",
+        encryptedConfig: settings.encrypted_config,
+        cardId: (row) => row.source_id.match(/^fubon:card:tx:v1:(\d{4}):/)?.[1],
+        // 富邦的 sourceId 不含店名且帳單／未出帳共用序號，同筆消費天生同 ID；
+        // 不同序號代表同日多筆不同消費，不做跨 ID 合併。
+        mergeAcrossIds: false,
+      })
+    : { records, afterPromoteStatements: [] };
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,
     settingsGuard,

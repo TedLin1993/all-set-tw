@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { bankSyncItems, bankItemLabel } from "@taiwan-fin-hub/shared";
   import { onDestroy, onMount, tick, untrack } from "svelte";
   import {
     createMutation,
@@ -199,7 +200,8 @@
     if (job.phase === "stalled") return "同步停滯，可重試";
     if (job.running) return SYNC_PHASE_LABELS[job.phase ?? ""] ?? "同步中";
     if (job.lastStatus === "success") return "正常";
-    if (job.lastStatus === "failed") return "失敗";
+    if (job.lastStatus === "failed")
+      return job.lastErrorCode === "SYNC_PARTIAL" ? "部分成功" : "失敗";
     if (job.lastStatus === "needs_user_action") return "需要處理";
     return "尚未同步";
   });
@@ -515,6 +517,11 @@
   }
   /** 同步失敗或需要使用者操作；背景 run 的錯誤代碼也走這裡接續驗證流程。 */
   function handleSyncFailure(e: unknown, megabankOtpExpiresAt?: number) {
+    if (e instanceof ApiRequestError && e.code === "SYNC_PARTIAL") {
+      refreshAfterManualSync();
+      error = e.message;
+      return;
+    }
     if (handleTdccVerificationRequired(e)) return;
     if (handleCathayVerificationRequired(e)) return;
     if (connectorId === "ctbc") {
@@ -698,6 +705,8 @@
         });
         return;
       }
+      if (e instanceof ApiRequestError && e.code === "SYNC_PARTIAL")
+        refreshAfterVerification();
       error = captchaBankFailureMessage(e);
       if (bankVerificationSubmitted) {
         bankCaptcha = "";
@@ -738,6 +747,8 @@
         return;
       }
       resetMegabankOtp();
+      if (e instanceof ApiRequestError && e.code === "SYNC_PARTIAL")
+        refreshAfterVerification();
       error = captchaBankFailureMessage(e);
       qc.invalidateQueries({
         queryKey: queryKeys.connectorSettings(connectorId),
@@ -1668,11 +1679,15 @@
             最近同步結果：{bankOperation === "success"
               ? "成功"
               : bankOperation === "sync" && error
-                ? "失敗"
+                ? job?.lastErrorCode === "SYNC_PARTIAL"
+                  ? "部分成功"
+                  : "失敗"
                 : job?.lastStatus === "success"
                   ? "成功"
                   : job?.lastStatus === "failed"
-                    ? "失敗"
+                    ? job?.lastErrorCode === "SYNC_PARTIAL"
+                      ? "部分成功"
+                      : "失敗"
                     : job?.lastStatus === "needs_user_action"
                       ? "未完成，需要驗證"
                       : "尚未同步"}
@@ -1688,7 +1703,9 @@
           {#if !error && bankOperation === "idle" && job?.lastStatus !== "success" && job?.lastError}<p
               class="mt-1 text-sm text-coral"
             >
-              最近失敗原因：{job.lastError.includes("transport")
+              {job.lastErrorCode === "SYNC_PARTIAL"
+                ? ""
+                : "最近失敗原因："}{job.lastError.includes("transport")
                 ? "無法連線到銀行，請稍後再試。"
                 : job.lastError}
             </p>{/if}{/if}
@@ -1796,6 +1813,45 @@
       >
     {/if}
 
+    {#if job && bankSyncItems(connectorId).length > 0}
+      {@const items = bankSyncItems(connectorId)}
+      {@const off = job.disabledBankItems ?? []}
+      <fieldset class="mt-4 border-t pt-3">
+        <legend class="font-semibold text-sm">同步項目</legend
+        >{#if updateJob.isError}<p role="alert" class="text-sm text-coral">
+            設定未儲存，請再試一次。
+          </p>{/if}
+        {#each items as item (item)}
+          {@const active = !off.includes(item)}
+          <label class="flex min-h-11 items-center gap-2 text-sm">
+            <span class="flex-1">{bankItemLabel[item]}</span>
+            <span class="text-muted-foreground"
+              >{active ? "自動偵測" : "關閉"}</span
+            >
+            <input
+              type="checkbox"
+              class="size-5 accent-steel"
+              checked={active}
+              disabled={demoMode ||
+                job.running ||
+                updateJob.isPending ||
+                (active && items.length - off.length === 1)}
+              onchange={(event) => {
+                event.currentTarget.checked = active;
+                updateJob.mutate({
+                  disabledBankItems: active
+                    ? [...off, item]
+                    : off.filter((x) => x !== item),
+                });
+              }}
+            />
+          </label>
+        {/each}
+        <p class="text-xs text-muted-foreground">
+          至少保留一項。手動與排程同步共用設定，關閉後保留原有資料，銀行總覽仍可能包含該項目。
+        </p>
+      </fieldset>
+    {/if}
     {#if job && !job.lastSuccessAt}
       <p class="mt-2 text-sm text-muted-foreground">
         首次同步成功後會自動開啟排程；若之後手動關閉，後續同步會保留此設定。

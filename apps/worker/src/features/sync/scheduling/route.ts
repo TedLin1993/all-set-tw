@@ -1,3 +1,4 @@
+import { BANK_SYNC_ITEMS, bankSyncItems } from "@taiwan-fin-hub/shared";
 import {
   isConnectorId,
   isSyncIntervalMinutes,
@@ -51,6 +52,7 @@ const syncScheduleUpdateSchema = z
   }));
 const syncJobUpdateSchema = z
   .object({
+    disabledBankItems: z.array(z.enum(BANK_SYNC_ITEMS)).max(4).optional(),
     enabled: z.boolean().optional(),
     nextRunAt: z.iso.datetime().optional(),
     intervalMinutes: syncIntervalSchema.optional(),
@@ -130,6 +132,19 @@ function registerSyncScheduleRoutes(api: Hono<AppBindings>) {
           404,
         );
       }
+      const items = c.req.valid("json").disabledBankItems;
+      const supported = bankSyncItems(connectorId);
+      if (
+        items &&
+        (new Set(items).size !== items.length ||
+          items.some((i) => !supported.includes(i)) ||
+          items.length >= supported.length)
+      )
+        return jsonError(
+          "INVALID_REQUEST_BODY",
+          "至少保留一個支援的同步項目。",
+          400,
+        );
       try {
         return c.json(
           await editSyncJob(c.env.DB, connectorId, scope, c.req.valid("json")),

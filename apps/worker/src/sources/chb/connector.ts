@@ -1,3 +1,4 @@
+import { enabledItem, failedItem } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -1184,19 +1185,20 @@ export async function fetchChbExtras(
   const extras: Pick<ChbPayloads, "loans" | "card"> = {};
   try {
     // 貸款：View 一次回傳全部貸款，不需要 Action。查無資料是沒有貸款。
-    await steps.run("loans", "fetch", async () => {
-      const loans = await chbUnlessNoData(() =>
-        limited({
-          url: "LO01001/lo01001_1_View",
-          method: "GET",
-          taskID: "lo01001",
-          data: {},
-        }),
-      );
-      // 查無資料的回應 `data` 是空字串；成功但沒有內容時也當成沒有貸款。
-      extras.loans = loans === null || loans === "" ? {} : loans;
-    });
-    extras.card = await fetchChbCard(steps, limited);
+    if (enabledItem("loan"))
+      await steps.run("loans", "fetch", async () => {
+        const loans = await chbUnlessNoData(() =>
+          limited({
+            url: "LO01001/lo01001_1_View",
+            method: "GET",
+            taskID: "lo01001",
+            data: {},
+          }),
+        );
+        // 查無資料的回應 `data` 是空字串；成功但沒有內容時也當成沒有貸款。
+        extras.loans = loans === null || loans === "" ? {} : loans;
+      });
+    if (enabledItem("credit")) extras.card = await fetchChbCard(steps, limited);
   } catch (error) {
     if (
       !isChbFatalFetchError(error) ||
@@ -1282,8 +1284,8 @@ export async function fetchChbCard(
     });
   }
   if (!found) {
-    // 三個 View 都回查無資料才是沒有信用卡；有查詢失敗時只是這次沒有取得。
-    if (empty === 3) logChbEvent("chb_no_credit_card", {});
+    if (empty === 3)
+      failedItem("credit", "繳款、額度和帳單均無資料，無法確認是否持卡");
     return undefined;
   }
   return card;

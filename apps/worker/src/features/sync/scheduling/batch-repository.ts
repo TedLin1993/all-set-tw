@@ -39,6 +39,7 @@ type BatchMemberRow = {
 
 type BatchResultRow = {
   connector_id: ConnectorId;
+  partialDetail: string | null;
   status: SyncNotificationStatus;
 };
 
@@ -182,7 +183,7 @@ export async function recordDefaultScheduleBatchResult(
   const statement = db
     .prepare(
       `UPDATE scheduled_sync_batch_results
-       SET connector_id = ?, status = ?, completed_at = ?,
+       SET connector_id = ?, status = ?, partial_detail=?,completed_at = ?,
            new_invoices = ?,
            new_bank_transactions = ?,
            new_investment_transactions = ?
@@ -191,6 +192,7 @@ export async function recordDefaultScheduleBatchResult(
     .bind(
       input.notification.connectorId,
       input.notification.status,
+      input.notification.partialDetail ?? null,
       new Date().toISOString(),
       input.newRecords.invoices,
       input.newRecords.bankTransactions,
@@ -327,6 +329,7 @@ export async function claimCompletedDefaultScheduleBatch(
       connector_id: sql<
         BatchResultRow["connector_id"]
       >`${scheduledSyncBatchResults.connectorId}`,
+      partialDetail: scheduledSyncBatchResults.partialDetail,
       status: sql<
         BatchResultRow["status"]
       >`${scheduledSyncBatchResults.status}`,
@@ -345,6 +348,7 @@ export async function claimCompletedDefaultScheduleBatch(
     });
   return results.map((row) => ({
     connectorId: row.connector_id,
+    ...(row.partialDetail ? { partialDetail: row.partialDetail } : {}),
     status: row.status,
   }));
 }

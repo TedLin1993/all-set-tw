@@ -1,3 +1,4 @@
+import { queryItem } from "../bank-items";
 import { depositAccountName } from "../deposit-account-name";
 import forge from "node-forge";
 import { z } from "zod";
@@ -320,7 +321,11 @@ export async function fetchSinopacDeposits(
   }
   for (const account of accounts(payload)) {
     result.bankTransactions.push(
-      ...(await transactions(account, startDay, endDay)),
+      ...(await queryItem(
+        account.Curr === "TWD" ? "deposit" : "foreign",
+        () => transactions(account, startDay, endDay),
+        [],
+      )),
     );
   }
   return result;

@@ -11,6 +11,7 @@ for (const method of ["app", "email"] as const) {
     const expiresAt = new Date(Date.now() + 120_000).toISOString();
     const job = {
       id: "ctbc:all",
+      disabledBankItems: [] as string[],
       connectorId: "ctbc",
       scope: "all",
       configured: true,
@@ -30,6 +31,15 @@ for (const method of ["app", "email"] as const) {
     await page.route("**/api/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
       if (!path.startsWith("/api/")) return route.continue();
+      if (
+        path === "/api/sync-jobs/ctbc/all" &&
+        route.request().method() === "PATCH"
+      ) {
+        job.disabledBankItems = route
+          .request()
+          .postDataJSON().disabledBankItems;
+        return route.fulfill({ json: { success: true } });
+      }
       if (path === "/api/connectors/ctbc/sync") {
         const body = route.request().postDataJSON();
         requests.push(body);
@@ -118,6 +128,16 @@ for (const method of ["app", "email"] as const) {
       .getByRole("button", { name: "管理中國信託銀行", exact: true })
       .click();
     const details = page.getByRole("region", { name: "連接器詳情" });
+    if (method === "app") {
+      const checkbox = details.getByRole("checkbox", { name: /信用卡/ });
+      await expect(checkbox).toBeChecked();
+      await checkbox.click();
+      await expect(checkbox).not.toBeChecked();
+      expect(job.disabledBankItems).toEqual(["credit"]);
+      await checkbox.click();
+      await expect(checkbox).toBeChecked();
+      expect(job.disabledBankItems).toEqual([]);
+    }
     const sync = details.getByRole("button", { name: "同步", exact: true });
     await sync.click();
     const verification = page.getByRole("region", {

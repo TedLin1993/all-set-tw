@@ -574,6 +574,10 @@ sequenceDiagram
 
 ## 同步鎖與排程
 
+### 銀行分項同步
+
+手動與排程取得鎖後，由 `runWithBankItems` 讀取該銀行的 `sync_jobs.disabled_bank_items`，透過 AsyncLocalStorage 隔離每次執行。分項過濾在建立寫入紀錄前進行。成功項目完成寫入後才回報 `SYNC_PARTIAL`。無可寫入的成功項目時回報失敗。沿用 `failed` 狀態，避免更新完整成功時間或把不完整批次列入完整歷史快照。排程批次另存 `partial_detail` 與新增筆數，手動補齊後清除說明。驗證、鎖或寫入失敗沿用原處理。
+
 ### 同步鎖
 
 同一個 connector 的所有同步共用一把 canonical connector lock，因此手動與排程、全部與部分 scope、CAPTCHA preparation 與正式同步都不會重疊。取得失敗時回報「已有同步執行中」。

@@ -1,3 +1,9 @@
+import {
+  queryItem,
+  confirmedNoCard,
+  failedItem,
+  enabledItem,
+} from "../bank-items";
 import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import { CtbcVerificationRequiredError } from "./errors";
@@ -254,39 +260,56 @@ export function createCtbcConnector(
           DEPOSIT_OVERVIEW_RESOURCE,
           {},
         );
-        const depositTransactions = await fetchDepositTransactions(
-          session,
-          depositOverview,
+        const depositTransactions = await queryItem(
+          "deposit",
+          () => fetchDepositTransactions(session, depositOverview),
+          { rsData: { detailList: [] } },
         );
         // Like the official App, skip every card query when login haveCC is
         // "0". creditCards stays undefined for users without a credit card.
-        const creditCardBills =
-          session.haveCC === "0"
-            ? undefined
-            : await session.resource(CREDIT_CARD_BILLS_RESOURCE, {});
-        const creditCards =
-          creditCardBills && !hasNoCtbcCreditCard(creditCardBills)
-            ? await fetchCtbcCardStatements(
-                (resource, data) => session.resource(resource, data),
-                creditCardBills,
-              )
-            : undefined;
-        // The summary call refreshes the same session data used by the official
-        // App (available credit and billed/unbilled totals). Its raw response is
-        // intentionally not persisted until those fields have a stable mapping.
-        if (creditCards)
-          await session.resource(CREDIT_CARD_SUMMARY_RESOURCE, {});
-        const unbilled = creditCards
-          ? await fetchUnbilledTransactions(session)
-          : undefined;
-        const realtime = creditCards
-          ? await fetchPagedCardItems(
-              session,
-              REALTIME_RESOURCE,
-              REALTIME_PAGE_RESOURCE,
-              {},
+        const { creditCards, unbilled, realtime } = await queryItem<
+          Partial<CtbcPayloads>
+        >(
+          "credit",
+          async () => {
+            const creditCardBills =
+              session.haveCC === "0"
+                ? undefined
+                : await session.resource(CREDIT_CARD_BILLS_RESOURCE, {});
+            const creditCards =
+              creditCardBills && !hasNoCtbcCreditCard(creditCardBills)
+                ? await fetchCtbcCardStatements(
+                    (resource, data) => session.resource(resource, data),
+                    creditCardBills,
+                  )
+                : undefined;
+            // The summary call refreshes the same session data used by the official
+            // App (available credit and billed/unbilled totals). Its raw response is
+            // intentionally not persisted until those fields have a stable mapping.
+            if (creditCards)
+              await session.resource(CREDIT_CARD_SUMMARY_RESOURCE, {});
+            const unbilled = creditCards
+              ? await fetchUnbilledTransactions(session)
+              : undefined;
+            const realtime = creditCards
+              ? await fetchPagedCardItems(
+                  session,
+                  REALTIME_RESOURCE,
+                  REALTIME_PAGE_RESOURCE,
+                  {},
+                )
+              : undefined;
+            if (session.haveCC === "1" && !creditCards)
+              failedItem("credit", "登入顯示持卡，但未取得卡片資料");
+            else if (
+              session.haveCC === "0" ||
+              (creditCardBills && hasNoCtbcCreditCard(creditCardBills))
             )
-          : undefined;
+              confirmedNoCard();
+            return { creditCards, unbilled, realtime };
+          },
+          {},
+        );
         const payloads: CtbcPayloads = {
           depositOverview,
           depositTransactions,
@@ -296,40 +319,44 @@ export function createCtbcConnector(
         };
         const now = new Date();
         const parsed = parseCtbcData(payloads, now);
-        try {
-          const foreign = await fetchCtbcForeignDeposits(
-            (resource, data) => session.resource(resource, data),
-            depositOverview,
-            now,
-          );
-          // Publish the FX block only after every account/month has succeeded.
-          parsed.bankAccounts.push(...foreign.bankAccounts);
-          parsed.bankBalanceSnapshots.push(...foreign.bankBalanceSnapshots);
-          parsed.bankTransactions.push(...foreign.bankTransactions);
-        } catch (error) {
-          if (error instanceof CtbcVerificationRequiredError) throw error;
-          // An unknown failure is not a confirmed empty account. Omit all new
-          // FX records; persistence upserts leave the previous FX data intact.
-          // Never log provider errors, account identifiers or wire payloads.
-          console.warn(
-            "[ctbc] foreign_deposits_skipped: foreign deposit sync incomplete; previous foreign data retained",
-          );
-        }
+        if (enabledItem("foreign"))
+          try {
+            const foreign = await fetchCtbcForeignDeposits(
+              (resource, data) => session.resource(resource, data),
+              depositOverview,
+              now,
+            );
+            // Publish the FX block only after every account/month has succeeded.
+            parsed.bankAccounts.push(...foreign.bankAccounts);
+            parsed.bankBalanceSnapshots.push(...foreign.bankBalanceSnapshots);
+            parsed.bankTransactions.push(...foreign.bankTransactions);
+          } catch (error) {
+            if (error instanceof CtbcVerificationRequiredError) throw error;
+            failedItem("foreign"); // An unknown failure is not a confirmed empty account. Omit all new
+            // FX records; persistence upserts leave the previous FX data intact.
+            // Never log provider errors, account identifiers or wire payloads.
+            console.warn(
+              "[ctbc] foreign_deposits_skipped: foreign deposit sync incomplete; previous foreign data retained",
+            );
+          }
         // Loans are supplementary: a failed query or unknown shape skips only
         // loans, and persistence keeps the previous loan rows untouched.
-        const loans = await fetchCtbcLoans(
-          (resource, data) => session.resource(resource, data),
-          now,
-        );
-        if (loans.issue)
-          console.warn(
-            JSON.stringify({
-              event: "ctbc_loans_skipped",
-              reason: loans.issue,
-            }),
+        if (enabledItem("loan")) {
+          const loans = await fetchCtbcLoans(
+            (resource, data) => session.resource(resource, data),
+            now,
           );
-        parsed.bankAccounts.push(...loans.bankAccounts);
-        parsed.bankBalanceSnapshots.push(...loans.bankBalanceSnapshots);
+          if (loans.issue) failedItem("loan");
+          if (loans.issue)
+            console.warn(
+              JSON.stringify({
+                event: "ctbc_loans_skipped",
+                reason: loans.issue,
+              }),
+            );
+          parsed.bankAccounts.push(...loans.bankAccounts);
+          parsed.bankBalanceSnapshots.push(...loans.bankBalanceSnapshots);
+        }
         return {
           records: [],
           ...parsed,

@@ -1,3 +1,4 @@
+import { queryItem, confirmedNoCard } from "../bank-items";
 import { bankHttpFailure, bankServiceReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
@@ -209,11 +210,17 @@ export function createSkbankConnector(
         reportSyncProgress("fetching");
         await session.get(USER_INFORMATION_PATH);
         await session.get(MEGA_MENU_PATH);
-        const accountSummary = await session.get(ACCOUNT_SUMMARY_PATH);
-        const foreignCurrencySummary = await session.get(
-          FOREIGN_ACCOUNT_SUMMARY_PATH,
+        const accountSummary = await queryItem(
+          "deposit",
+          () => session.get(ACCOUNT_SUMMARY_PATH),
+          { AccountList: [] },
         );
-        const assetsOverview = await session.get(ASSETS_OVERVIEW_PATH);
+        const foreignCurrencySummary = await queryItem(
+          "foreign",
+          () => session.get(FOREIGN_ACCOUNT_SUMMARY_PATH),
+          { AccountList: [] },
+        );
+
         const accountQueries = getSkbankAccountQueries(
           accountSummary,
           foreignCurrencySummary,
@@ -222,17 +229,23 @@ export function createSkbankConnector(
         const range = transactionDateRange(now);
         const transactionPayloads: SkbankTransactionPayload[] = [];
         for (const account of accountQueries) {
-          const pages = await session.fetchTransactionPages(
-            account.accountNumber,
-            account.currency,
-            range,
-          );
-          transactionPayloads.push(
-            ...pages.map((payload) => ({
-              accountNumber: account.accountNumber,
-              currency: account.currency,
-              payload,
-            })),
+          await queryItem(
+            account.currency === "TWD" ? "deposit" : "foreign",
+            async () => {
+              const pages = await session.fetchTransactionPages(
+                account.accountNumber,
+                account.currency,
+                range,
+              );
+              transactionPayloads.push(
+                ...pages.map((payload) => ({
+                  accountNumber: account.accountNumber,
+                  currency: account.currency,
+                  payload,
+                })),
+              );
+            },
+            undefined,
           );
         }
         const parsed = parseSkbankData(
@@ -241,20 +254,30 @@ export function createSkbankConnector(
           transactionPayloads,
           now,
         );
-        const creditCard = hasSkbankCreditCard(assetsOverview)
-          ? parseSkbankCreditCardData(
-              {
-                assetsOverview,
-                summary: await session.get(CREDIT_CARD_SUMMARY_PATH),
-                cards: await session.get(CREDIT_CARD_INFORMATION_PATH),
-                billingHistory: await session.get(
-                  CREDIT_CARD_BILLING_HISTORY_PATH,
-                ),
-                remainingDue: await session.get(CREDIT_CARD_REMAINING_DUE_PATH),
-              },
-              now,
-            )
-          : parseSkbankCreditCardData({ assetsOverview }, now);
+        const creditCard = await queryItem(
+          "credit",
+          async () => {
+            const assetsOverview = await session.get(ASSETS_OVERVIEW_PATH);
+            if (!hasSkbankCreditCard(assetsOverview)) confirmedNoCard();
+            return hasSkbankCreditCard(assetsOverview)
+              ? parseSkbankCreditCardData(
+                  {
+                    assetsOverview,
+                    summary: await session.get(CREDIT_CARD_SUMMARY_PATH),
+                    cards: await session.get(CREDIT_CARD_INFORMATION_PATH),
+                    billingHistory: await session.get(
+                      CREDIT_CARD_BILLING_HISTORY_PATH,
+                    ),
+                    remainingDue: await session.get(
+                      CREDIT_CARD_REMAINING_DUE_PATH,
+                    ),
+                  },
+                  now,
+                )
+              : parseSkbankCreditCardData({ assetsOverview }, now);
+          },
+          { bankAccounts: [], bankBalanceSnapshots: [], creditCardBills: [] },
+        );
         return {
           records: [],
           bankAccounts: [...parsed.bankAccounts, ...creditCard.bankAccounts],

@@ -11,7 +11,7 @@
 - Tables：42
 - Explicit indexes：57
 - Other objects：33
-- Migrations：89
+- Migrations：90
 
 ## Tables
 
@@ -49,12 +49,12 @@
 | [`push_subscriptions`](#push_subscriptions) | 瀏覽器 Web Push 裝置訂閱資料。 | 6 | 0 | 0 |
 | [`recurring_expense_preferences`](#recurring_expense_preferences) | 定期支出的自訂名稱及追蹤決定。 | 8 | 3 | 1 |
 | [`recurring_expense_snapshot`](#recurring_expense_snapshot) | 全站近十二個月的定期支出辨識結果。 | 4 | 0 | 0 |
-| [`scheduled_sync_batch_results`](#scheduled_sync_batch_results) | 預設排程同步批次中各工作的完成結果。 | 9 | 1 | 0 |
+| [`scheduled_sync_batch_results`](#scheduled_sync_batch_results) | 預設排程同步批次中各工作的完成結果。 | 10 | 1 | 0 |
 | [`scheduled_sync_batches`](#scheduled_sync_batches) | 各排程同步批次的狀態與同步前後資產、信用卡及貸款負債快照。 | 15 | 0 | 2 |
 | [`sync_activity_changes`](#sync_activity_changes) | 與金融資料 promotion 同一 transaction 保存的新增紀錄與入帳事件。 | 5 | 1 | 0 |
 | [`sync_activity_details`](#sync_activity_details) | 報告完成時沿用活動配對規則產生的活動展示快照。 | 3 | 1 | 0 |
 | [`sync_activity_runs`](#sync_activity_runs) | 同步執行與排程報告的明確關聯，涵蓋原始同步及成功的手動補救。 | 7 | 1 | 1 |
-| [`sync_jobs`](#sync_jobs) | 每個連接器與同步範圍的排程、鎖定狀態與最近執行結果。 | 22 | 0 | 1 |
+| [`sync_jobs`](#sync_jobs) | 每個連接器與同步範圍的排程、鎖定狀態與最近執行結果。 | 23 | 0 | 1 |
 | [`sync_schedule_settings`](#sync_schedule_settings) | 所有使用 inherit 模式之同步工作的全域預設排程。 | 7 | 0 | 0 |
 | [`sync_write_staging`](#sync_write_staging) | 同步流程寫入正式資料表前的暫存資料。 | 5 | 0 | 1 |
 | [`tdcc_sync_run_items`](#tdcc_sync_run_items) | 集保持久化同步中，依帳戶、任務與分頁拆分的工作及取得結果。 | 18 | 1 | 2 |
@@ -1666,6 +1666,7 @@ CREATE TABLE recurring_expense_snapshot (
 | 7 | `new_bank_transactions` | 此次工作真正新增的銀行或信用卡交易筆數，不包含更新既有交易。 | INTEGER | NO | 0 | — | — |
 | 8 | `new_investment_transactions` | 此次工作真正新增的投資交易筆數，不包含更新既有交易。 | INTEGER | NO | 0 | — | — |
 | 9 | `recovered_at` | 後續手動同步成功補救此排程來源的時間；NULL 表示尚未補救。 | TEXT | YES | — | — | — |
+| 10 | `partial_detail` | 部分成功時的同步項目說明，不包含帳號或金額。 | TEXT | YES | — | — | — |
 
 #### Foreign keys
 
@@ -1685,7 +1686,7 @@ CREATE TABLE scheduled_sync_batch_results (
   job_id TEXT NOT NULL,
   connector_id TEXT NOT NULL,
   status TEXT CHECK (status IN ('success', 'failed', 'needs_user_action')),
-  completed_at TEXT, new_invoices INTEGER NOT NULL DEFAULT 0, new_bank_transactions INTEGER NOT NULL DEFAULT 0, new_investment_transactions INTEGER NOT NULL DEFAULT 0, recovered_at TEXT,
+  completed_at TEXT, new_invoices INTEGER NOT NULL DEFAULT 0, new_bank_transactions INTEGER NOT NULL DEFAULT 0, new_investment_transactions INTEGER NOT NULL DEFAULT 0, recovered_at TEXT, partial_detail TEXT,
   PRIMARY KEY (batch_id, job_id),
   FOREIGN KEY (batch_id) REFERENCES scheduled_sync_batches(id) ON DELETE CASCADE
 )
@@ -1884,6 +1885,7 @@ CREATE TABLE sync_activity_runs (
 | 20 | `preferred_weekdays` | 每週執行日的 JSON 陣列，0 代表週日、6 代表週六；NULL 沿用 preferred_weekday 單日設定。 | TEXT | YES | — | — | — |
 | 21 | `last_error_code` | 最近一次失敗或需要使用者處理的 API 錯誤代碼，供前端接續驗證流程；成功時清空。 | TEXT | YES | — | — | — |
 | 22 | `lock_phase` | 持有同步鎖的一般同步目前階段：login 登入、fetching 取得資料、saving 儲存結果；取得或釋放鎖時清空。 | TEXT | YES | — | — | — |
+| 23 | `disabled_bank_items` | 銀行手動關閉的同步項目，預設空陣列為全部自動偵測。 | TEXT | NO | '[]' | — | — |
 
 #### Foreign keys
 
@@ -1916,7 +1918,7 @@ CREATE TABLE "sync_jobs" (
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL, schedule_mode TEXT NOT NULL DEFAULT 'inherit'
   CHECK (schedule_mode IN ('inherit', 'custom')), preferred_time TEXT NOT NULL DEFAULT '06:00', preferred_weekday INTEGER NOT NULL DEFAULT 1
-  CHECK (preferred_weekday BETWEEN 0 AND 6), preferred_weekdays TEXT, last_error_code TEXT, lock_phase TEXT,
+  CHECK (preferred_weekday BETWEEN 0 AND 6), preferred_weekdays TEXT, last_error_code TEXT, lock_phase TEXT, disabled_bank_items TEXT NOT NULL DEFAULT '[]' CHECK(json_valid(disabled_bank_items)),
   UNIQUE (connector_id, scope)
 )
 ```
@@ -2288,6 +2290,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0089_recurring_source_reconciliation.sql`](../apps/worker/migrations/0089_recurring_source_reconciliation.sql)
 - [`0090_bank_transaction_results.sql`](../apps/worker/migrations/0090_bank_transaction_results.sql)
 - [`0091_merge_legacy_card_transactions.sql`](../apps/worker/migrations/0091_merge_legacy_card_transactions.sql)
+- [`0092_bank_sync_items.sql`](../apps/worker/migrations/0092_bank_sync_items.sql)
 
 ## 程式碼導覽
 

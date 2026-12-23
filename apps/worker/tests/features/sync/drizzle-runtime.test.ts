@@ -1,3 +1,12 @@
+import { recordDefaultScheduleBatchResult } from "../../../src/features/sync/scheduling/batch-repository";
+import {
+  selectBankItems,
+  withBankItems,
+  failedItem,
+  queryItem,
+} from "../../../src/sources/bank-items";
+import { syncFailureInput } from "../../../src/features/sync/error-response";
+import { bankSyncItems, connectorCatalog } from "@taiwan-fin-hub/shared";
 import {
   afterAll,
   beforeAll,
@@ -94,6 +103,95 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
     ]);
   });
 
+  it("銀行不得把空白卡片回應當作無卡，部分成功排程保留原因和新增筆數", async () => {
+    const ids = (
+      Object.keys(connectorCatalog) as (keyof typeof connectorCatalog)[]
+    ).filter((id) => bankSyncItems(id).length);
+    expect(ids).toHaveLength(17);
+    const deposit = { sourceId: "twd", currency: "TWD" };
+    const card = {
+      sourceId: "cc",
+      currency: "TWD",
+      accountType: "credit" as const,
+    };
+    for (const id of ids.filter((id) => bankSyncItems(id).includes("credit"))) {
+      await expect(
+        withBankItems(id, [], async () =>
+          selectBankItems({ bankAccounts: [deposit] }),
+        ),
+      ).rejects.toThrow(/部分成功.*無法確認是否持卡/);
+      await withBankItems(id, ["credit"], async () => {
+        const result = { bankAccounts: [deposit, card] };
+        selectBankItems(result);
+        expect(result.bankAccounts).toEqual([deposit]);
+      });
+    }
+    await expect(
+      withBankItems("taishin", [], async () => {
+        failedItem("credit");
+        selectBankItems({ bankAccounts: [card] });
+      }),
+    ).rejects.toMatchObject({ partial: false });
+    await expect(
+      withBankItems("taishin", [], () =>
+        queryItem(
+          "credit",
+          async () => {
+            throw new Error("登入驗證失敗");
+          },
+          null,
+        ),
+      ),
+    ).rejects.toThrow("登入驗證失敗");
+    const failure = await withBankItems("taishin", [], async () => {
+      failedItem("deposit");
+      const result = { bankAccounts: [deposit, card] };
+      selectBankItems(result);
+      expect(result.bankAccounts).toEqual([card]);
+    }).then(() => {
+      throw new Error("預期部分成功");
+    }, syncFailureInput);
+    expect(failure).toMatchObject({
+      status: "failed",
+      errorCode: "SYNC_PARTIAL",
+    });
+    const db = harness.binding;
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO scheduled_sync_batches (id,schedule_key,created_at,is_baseline) VALUES ('part','default',?,0)",
+        )
+        .bind(new Date().toISOString()),
+      db.prepare(
+        "INSERT INTO scheduled_sync_batch_results (batch_id,job_id,connector_id) VALUES ('part','taishin:all','taishin')",
+      ),
+    ]);
+    const notification = {
+      connectorId: "taishin" as const,
+      status: "failed" as const,
+      partialDetail: failure.errorMessage,
+    };
+    await recordDefaultScheduleBatchResult(db, {
+      batchId: "part",
+      jobId: "taishin:all",
+      notification,
+      newRecords: {
+        invoices: 0,
+        bankTransactions: 2,
+        investmentTransactions: 0,
+      },
+    });
+    expect(await claimCompletedDefaultScheduleBatch(db, "part")).toEqual([
+      notification,
+    ]);
+    expect(
+      await db
+        .prepare(
+          "SELECT new_bank_transactions FROM scheduled_sync_batch_results WHERE batch_id='part'",
+        )
+        .first("new_bank_transactions"),
+    ).toBe(2);
+  });
   it("每週複選保留舊單日設定，預設更新只影響繼承來源", async () => {
     const db = harness.binding;
     await db.batch([
@@ -154,6 +252,26 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
           }),
         ]),
       );
+      const changeItems = (disabledBankItems: string[]) =>
+        syncScheduleRoutes.request(
+          "/sync-jobs/sinopac/all",
+          {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ disabledBankItems }),
+          },
+          env,
+        );
+      const off = async () =>
+        (await getSyncJobs(db)).find((job) => job.connectorId === "sinopac")
+          ?.disabledBankItems;
+      expect(await off()).toEqual([]);
+      expect((await changeItems(["credit"])).status).toBe(200);
+      expect((await changeItems(["credit", "credit"])).status).toBe(400);
+      expect(
+        (await changeItems(["deposit", "foreign", "credit", "loan"])).status,
+      ).toBe(400);
+      expect(await off()).toEqual(["credit"]);
       const custom = await syncScheduleRoutes.request(
         "/sync-jobs/sinopac/all",
         {

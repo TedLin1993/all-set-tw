@@ -10,6 +10,7 @@ import type { MaturityReminder } from "./deposit-maturity";
 export type SyncNotificationEvent = {
   connectorId: ConnectorId;
   status: SyncNotificationStatus;
+  partialDetail?: string;
   trigger?: "manual" | "scheduled";
 };
 
@@ -43,8 +44,10 @@ export function syncNotificationPayload(
   }
 
   return {
-    title: "同步失敗",
-    body: `${connector}同步失敗，請開啟 App 查看狀態。`,
+    title: event.partialDetail ? "同步部分成功" : "同步失敗",
+    body: event.partialDetail
+      ? connector + event.partialDetail
+      : `${connector}同步失敗，請開啟 App 查看狀態。`,
     url: "/#/data-sources",
     tag: `sync-${event.connectorId}-failed`,
   };
@@ -56,7 +59,10 @@ export function scheduledSyncSummaryPayload(
   maturities: MaturityReminder[] = [],
 ): PushNotificationPayload {
   const success = events.filter((event) => event.status === "success").length;
-  const failed = events.filter((event) => event.status === "failed").length;
+  const partial = events.filter((e) => e.partialDetail);
+  const failed = events.filter(
+    (event) => event.status === "failed" && !event.partialDetail,
+  ).length;
   const needsUserAction = events.filter(
     (event) => event.status === "needs_user_action",
   ).length;
@@ -81,6 +87,9 @@ export function scheduledSyncSummaryPayload(
 
   const counts = [
     success > 0 ? `成功 ${success}` : null,
+    ...partial.map(
+      (e) => connectorCatalog[e.connectorId].title + e.partialDetail,
+    ),
     failed > 0 ? `失敗 ${failed}` : null,
     needsUserAction > 0 ? `需處理 ${needsUserAction}` : null,
   ].filter((count): count is string => count !== null);

@@ -1,3 +1,4 @@
+import { enabledItem, failedItem, confirmedNoCard } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -279,13 +280,16 @@ export function createHncbConnector(
             await waitForMainFrame(page);
             reportSyncProgress("fetching");
 
-            const depositOverviewHtml = await fetchDepositOverview(page);
+            const depositOverviewHtml = enabledItem("deposit")
+              ? await fetchDepositOverview(page)
+              : "";
             const unbilledHtml = await fetchCreditCardBill(page, "0");
             const billsHtml: string[] = [];
             const noCreditCard = isNoCreditCardMessage(
               unbilledHtml.replace(/<[^>]*>/g, " "),
             );
-            for (const range of noCreditCard
+            if (noCreditCard) confirmedNoCard();
+            for (const range of noCreditCard || !enabledItem("credit")
               ? []
               : CREDIT_CARD_BILL_RANGES.slice(1)) {
               const billHtml = await fetchCreditCardBill(page, range);
@@ -743,12 +747,14 @@ async function fetchDepositOverview(page: Page): Promise<string> {
       state: "result",
     });
   } catch (error) {
+    failedItem("deposit");
     console.warn("[hncb] fetchDepositOverview failed:", error);
     return "";
   }
 }
 
 async function fetchCreditCardBill(page: Page, range: string): Promise<string> {
+  if (!enabledItem("credit")) return "";
   try {
     return await postTrx(page, {
       trx: "com.lb.wibc.trx.CrdDetailInq",
@@ -757,6 +763,7 @@ async function fetchCreditCardBill(page: Page, range: string): Promise<string> {
       RANGE: range,
     });
   } catch (error) {
+    failedItem("credit");
     console.warn(`[hncb] fetchCreditCardBill range=${range} failed:`, error);
     return "";
   }

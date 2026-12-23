@@ -1,3 +1,7 @@
+import {
+  withBankItems,
+  selectBankItems,
+} from "../../../src/sources/bank-items";
 import { describe, expect, it, vi } from "vitest";
 import puppeteer, {
   type Browser,
@@ -915,7 +919,7 @@ describe("台新必要金融查詢", () => {
     expect(timeoutOf("/rb0760/getCardOverviewData")).toEqual([4_000]);
   });
 
-  it("即時消費忙碌重試耗盡時整次失敗，不能以空清單成功", async () => {
+  it("即時消費忙碌重試耗盡且無法確認登入狀態時不能成功", async () => {
     const busy = responsePage((input) =>
       input.path.endsWith("/queryRealTime")
         ? { error: "系統忙碌，無法取得資料" }
@@ -929,6 +933,124 @@ describe("台新必要金融查詢", () => {
         input.path.endsWith("/queryRealTime"),
       ),
     ).toHaveLength(3);
+  });
+
+  it.each(["queryRealTime", "qryUnposted"])(
+    "%s 忙碌但登入有效時保留完整存款，略過全部信用卡資料",
+    async (endpoint) => {
+      const busy = responsePage(({ path }) => {
+        if (path.endsWith("/sessioncheck"))
+          return { RESULT: "NORMAL", DBSESSIONID: "synthetic" };
+        if (path.endsWith("/" + endpoint))
+          return { error: "系統忙碌中，無法取得資料" };
+      });
+      const result = await fetchTaishinBankData(busy.page, () => {}, bankNow);
+      const noCard = responsePage(({ path }) =>
+        path.endsWith("/doXTPA")
+          ? { error: "您尚未持有本行信用卡" }
+          : undefined,
+      );
+      expect(result).toEqual(
+        await fetchTaishinBankData(noCard.page, () => {}, bankNow),
+      );
+      expect(result.bankTransactions).toHaveLength(5);
+      expect(result.bankBalanceSnapshots).toHaveLength(3);
+      expect(result.creditCardBills).toEqual([]);
+    },
+  );
+
+  it("台新同步區分查詢失敗、明確無卡及關閉信用卡，保留成功的帳戶明細", async () => {
+    const run = (
+      mock: ReturnType<typeof responsePage>,
+      disabled: ("credit" | "deposit" | "foreign")[] = [],
+    ) =>
+      withBankItems("taishin", disabled, async () => {
+        const result = await fetchTaishinBankData(mock.page, () => {}, bankNow);
+        selectBankItems(result);
+        return result;
+      });
+    const busy = responsePage(({ path }) =>
+      path.endsWith("/sessioncheck")
+        ? { RESULT: "NORMAL", DBSESSIONID: "synthetic" }
+        : path.endsWith("/qryUnposted")
+          ? { error: "系統忙碌中，無法取得資料" }
+          : undefined,
+    );
+    await expect(run(busy)).rejects.toThrow(/部分成功.*存款.*信用卡/);
+    const noCard = responsePage(({ path }) =>
+      path.endsWith("/doXTPA") ? { error: "您尚未持有本行信用卡" } : undefined,
+    );
+    expect((await run(noCard)).bankTransactions).toHaveLength(5);
+    const fallback = responsePage(({ path }) => {
+      if (path.endsWith("/doXTPA")) return { error: "系統忙碌" };
+      if (path.endsWith("/getCardOverviewData"))
+        return { RESULT: "ERROR", ERRORMSG: "(ABC123)您尚未持有本行信用卡" };
+    });
+    expect((await run(fallback)).bankTransactions).toHaveLength(5);
+    const unknown = responsePage(({ path }) =>
+      path.endsWith("/init") ? { error: "系統忙碌" } : undefined,
+    );
+    await expect(run(unknown)).rejects.toThrow(
+      /部分成功.*信用卡.*帳單查詢失敗/,
+    );
+    const empty = responsePage(({ path }) =>
+      path.includes("/web4/") &&
+      !path.endsWith("/qryUnposted") &&
+      !path.endsWith("/queryRealTime")
+        ? { value: {} }
+        : path.endsWith("/queryRealTime")
+          ? { value: { fmtRealTxListMap: [] } }
+          : undefined,
+    );
+    await expect(run(empty)).rejects.toThrow(
+      /部分成功.*信用卡.*無法確認是否持卡/,
+    );
+    const conflict = responsePage(({ path }) =>
+      path.endsWith("/doXTPA")
+        ? { value: { "001": { "OUT-CRLIMIT-PERM": "10000" } } }
+        : path.endsWith("/getCardOverviewData")
+          ? { error: "您尚未持有本行信用卡" }
+          : undefined,
+    );
+    await expect(run(conflict)).rejects.toThrow(/部分成功.*信用卡/);
+    const lateNoCard = responsePage(({ path }) =>
+      path.endsWith("/doXTPA")
+        ? { error: "系統忙碌" }
+        : path.endsWith("/queryRealTime")
+          ? { error: { message: "您尚未持有本行信用卡" } }
+          : undefined,
+    );
+    expect((await run(lateNoCard)).bankTransactions).toHaveLength(5);
+    const calls: string[] = [];
+    const off = responsePage(({ path }) => {
+      calls.push(path);
+      return undefined;
+    });
+    expect((await run(off, ["credit"])).bankBalanceSnapshots).toHaveLength(3);
+    expect(
+      calls.some((path) => path.includes("/web4/") || path.endsWith("/doXTPA")),
+    ).toBe(false);
+  });
+  it("沒有存款時仍回報卡片錯誤，驗證失效不得當成卡片忙碌", async () => {
+    const empty = responsePage(({ path }) => {
+      if (path.endsWith("/rb0100/query"))
+        return { RESULT: "NORMAL", OUTPUTDATA: { SavingAccount: [] } };
+      if (path.endsWith("/getRB08000100Data"))
+        return { error: null, data: { FCS_ACCOUNT: [] } };
+      if (path.endsWith("/sessioncheck")) return { DBSESSIONID: "synthetic" };
+      if (path.endsWith("/qryUnposted")) return { error: "系統忙碌" };
+    });
+    await expect(
+      fetchTaishinBankData(empty.page, () => {}, bankNow),
+    ).rejects.toThrow("系統忙碌");
+    const expired = responsePage(({ path }) =>
+      path.endsWith("/qryUnposted")
+        ? { error: "登入逾時，無法取得資料" }
+        : undefined,
+    );
+    await expect(
+      fetchTaishinBankData(expired.page, () => {}, bankNow),
+    ).rejects.toBeInstanceOf(TaishinVerificationRequiredError);
   });
 
   it("必要未出帳缺少清單不能被可選帳單降級吞掉，途中 session 失效須重新登入", async () => {

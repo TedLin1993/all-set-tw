@@ -1,3 +1,10 @@
+import {
+  queryItem,
+  confirmedNoCard,
+  failedItem,
+  shouldWriteItem,
+  enabledItem,
+} from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -78,6 +85,8 @@ type SinopacApiPayloads = {
   accountingInfo?: unknown;
   unbilled?: unknown;
 };
+class SinopacCardBusyError extends Error {}
+
 type Scraped = {
   pendingSnapshotComplete?: boolean;
   cardAuthorizations?: Array<Omit<BankTransaction, "id" | "connectorId">>;
@@ -136,6 +145,7 @@ export function createSinopacConnector(
     ): Promise<
       SyncResult<never> &
         Pick<Scraped, "pendingSnapshotComplete" | "cardAuthorizations"> & {
+          cardQuerySkipped?: boolean;
           loanSummary: {
             overviewComplete: boolean;
             accountListFailures: number;
@@ -215,30 +225,86 @@ export function createSinopacConnector(
       const now = new Date();
 
       reportSyncProgress("fetching");
-      const deposits = await client.fetchDeposits(now);
+      const deposits =
+        enabledItem("deposit") || enabledItem("foreign")
+          ? await queryItem(
+              enabledItem("deposit") ? "deposit" : "foreign",
+              () => client.fetchDeposits(now),
+              {
+                bankAccounts: [],
+                bankBalanceSnapshots: [],
+                bankTransactions: [],
+              },
+            )
+          : {
+              bankAccounts: [],
+              bankBalanceSnapshots: [],
+              bankTransactions: [],
+            };
 
-      const payloads = await client.fetchCreditCards();
-      const cards = parseSinopacCardData(payloads);
-
-      let loans: SinopacLoanSyncResult;
-
-      try {
-        loans = await client.fetchLoans(now);
-      } catch (error) {
-        if (error instanceof SinopacVerificationRequiredError) throw error;
-        loans = {
+      let busy = false;
+      const cards = await queryItem<Scraped>(
+        "credit",
+        async () => {
+          const data = await client
+            .fetchCreditCards()
+            .catch((error: unknown) => {
+              if (
+                !(error instanceof SinopacCardBusyError) ||
+                !deposits.bankBalanceSnapshots.length
+              )
+                throw error;
+              busy = true;
+              failedItem("credit", "銀行暫時無法提供信用卡資料");
+              return null;
+            });
+          if (!data)
+            return {
+              bankAccounts: [],
+              bankBalanceSnapshots: [],
+              bankTransactions: [],
+              creditCardBills: [],
+            };
+          if (
+            data.hasValidCard === false &&
+            Array.isArray(data.bills) &&
+            !data.bills.length
+          )
+            confirmedNoCard();
+          return parseSinopacCardData(data);
+        },
+        {
+          bankAccounts: [],
+          bankBalanceSnapshots: [],
+          bankTransactions: [],
+          creditCardBills: [],
+        },
+      );
+      const cardQuerySkipped = busy || !shouldWriteItem("credit");
+      const loans = await queryItem<SinopacLoanSyncResult>(
+        "loan",
+        () => client.fetchLoans(now),
+        {
           bankAccounts: [],
           bankBalanceSnapshots: [],
           loanOverviewComplete: false,
-          accountListFailures: 1,
+          accountListFailures: 0,
           accountDetailFailures: 0,
           paymentDetailFailures: 0,
           skippedAccounts: 0,
-        };
-      }
+        },
+      );
+      if (
+        !loans.loanOverviewComplete ||
+        loans.accountListFailures ||
+        loans.accountDetailFailures ||
+        loans.paymentDetailFailures
+      )
+        failedItem("loan");
       return {
         records: [],
         ...cards,
+        cardQuerySkipped,
         loanSummary: {
           overviewComplete: loans.loanOverviewComplete,
           accountListFailures: loans.accountListFailures,
@@ -969,6 +1035,13 @@ function assertSinopacApiSuccess(
     (message === "查無消費紀錄" || isNoCreditCardMessage(message))
   )
     return;
+  if (
+    creditCardStage &&
+    header !== "SUCCESS" &&
+    /系統忙碌/.test(message) &&
+    !/登入|認證|驗證|授權/.test(message)
+  )
+    throw new SinopacCardBusyError("永豐信用卡系統忙碌。");
   if (header !== "SUCCESS")
     throw new Error(
       creditCardStage
@@ -993,6 +1066,8 @@ function assertSinoCardApiSuccess(payload: unknown, label: string) {
       "永豐銀行 session 已失效，請重新完成圖形驗證。",
     );
   }
+  if (/系統忙碌/.test(message) && !/認證/.test(message))
+    throw new SinopacCardBusyError("永豐信用卡系統忙碌。");
   throw new Error(`永豐${label} API 失敗：${message}`);
 }
 

@@ -1,3 +1,4 @@
+export * from "./bank-sync-items";
 export * from "./connector-catalog";
 export * from "./bank-notices";
 export * from "./exchange-rates";

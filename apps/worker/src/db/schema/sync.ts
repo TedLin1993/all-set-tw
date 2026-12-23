@@ -30,6 +30,7 @@ export const syncJobs = sqliteTable(
     lockScope: text("lock_scope"),
     lastRunAt: text("last_run_at"),
     lastSuccessAt: text("last_success_at"),
+    disabledBankItems: text("disabled_bank_items").notNull().default("[]"),
     lastStatus: text("last_status"),
     lastError: text("last_error"),
     createdAt: text("created_at").notNull(),
@@ -157,6 +158,7 @@ export const scheduledSyncBatchResults = sqliteTable(
     newInvestmentTransactions: integer("new_investment_transactions")
       .notNull()
       .default(sql`0`),
+    partialDetail: text("partial_detail"),
     recoveredAt: text("recovered_at"),
   },
   (table) => [

@@ -1,3 +1,4 @@
+import { selectBankItems, shouldWriteItem } from "../bank-items";
 import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
 import type { Env } from "../../platform/env";
@@ -150,6 +151,7 @@ export async function syncFirstbank(
     throw error;
   }
 
+  selectBankItems(result);
   const bankAccounts = result.bankAccounts ?? [];
   const bankBalanceSnapshots = result.bankBalanceSnapshots ?? [];
   const bankTransactions = result.bankTransactions ?? [];
@@ -189,19 +191,16 @@ export async function syncFirstbank(
       ),
     );
   }
-  const prepared = await prepareUnbilledCardWrite(
-    env.DB,
-    connectorId,
-    records,
-    {
-      sourcePattern: "firstbank:card:tx:%",
-      cardId: (row) =>
-        row.source_id.startsWith("firstbank:card:tx:")
-          ? row.account_id.match(/:credit:firstbank:(\d{4})$/)?.[1]
-          : undefined,
-      mergeAcrossIds: result.cardUnbilledComplete === true,
-    },
-  );
+  const prepared = shouldWriteItem("credit")
+    ? await prepareUnbilledCardWrite(env.DB, connectorId, records, {
+        sourcePattern: "firstbank:card:tx:%",
+        cardId: (row) =>
+          row.source_id.startsWith("firstbank:card:tx:")
+            ? row.account_id.match(/:credit:firstbank:(\d{4})$/)?.[1]
+            : undefined,
+        mergeAcrossIds: result.cardUnbilledComplete === true,
+      })
+    : { records, afterPromoteStatements: [] };
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,
     afterPromoteStatements: [

@@ -1,3 +1,4 @@
+import { enabledItem, failedItem } from "../bank-items";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 /**
@@ -484,59 +485,60 @@ export function createRakutenConnector(
           switchTimedStage("loanMs");
           let loanPayload: unknown;
           let loanPageText: string | undefined;
-          if (remainingMs(syncStartedAt, stage) > 2000) {
-            // 首頁登入時已呼叫過一次精簡版（只有名稱與剩餘金額），切頁時首頁
-            // 元件還會再送一次；只等點擊後貸款頁送出、帶有條件（利率、期數、
-            // 下次扣款）的完整版，等不到才退回最新一筆精簡版。
-            // 首頁唯一文字是「貸款總覽」的元素是「編輯常用功能」視窗裡的圖示，
-            // 點它拿不到完整版，所以改點頁首選單的「我的貸款」。
-            const { count: tappedBeforeClick } = await readTappedResponse(
-              page,
-              LOAN_TXN_PATH,
-            );
-            const clicked = await clickRakutenNav(page, { exact: "我的貸款" });
-            if (clicked) {
-              const fullLoanPayload = await waitForTappedResponse(
+          if (enabledItem("loan")) {
+            if (remainingMs(syncStartedAt, stage) > 2000) {
+              // 首頁登入時已呼叫過一次精簡版（只有名稱與剩餘金額），切頁時首頁
+              // 元件還會再送一次；只等點擊後貸款頁送出、帶有條件（利率、期數、
+              // 下次扣款）的完整版，等不到才退回最新一筆精簡版。
+              // 首頁唯一文字是「貸款總覽」的元素是「編輯常用功能」視窗裡的圖示，
+              // 點它拿不到完整版，所以改點頁首選單的「我的貸款」。
+              const { count: tappedBeforeClick } = await readTappedResponse(
                 page,
                 LOAN_TXN_PATH,
-                Math.min(LOAN_NAV_WAIT_MS, remainingMs(syncStartedAt, stage)),
-                tappedBeforeClick,
-                { requireLoanTerms: true },
               );
-              loanPayload =
-                fullLoanPayload ??
-                (await readTappedResponse(page, LOAN_TXN_PATH)).rsData;
-              if (fullLoanPayload !== undefined) {
-                // 完整版已帶條件，不必再讀畫面文字
-              } else if (rakutenPayloadHasLoans(loanPayload)) {
-                // API 只有名稱與剩餘金額；利率、期數、下次扣款從畫面文字補
-                loanPageText = await waitForLoanTermsText(
+              const clicked = await clickRakutenNav(page, {
+                exact: "我的貸款",
+              });
+              if (clicked) {
+                const fullLoanPayload = await waitForTappedResponse(
                   page,
-                  Math.min(
-                    LOAN_TERMS_WAIT_MS,
-                    remainingMs(syncStartedAt, stage),
-                  ),
+                  LOAN_TXN_PATH,
+                  Math.min(LOAN_NAV_WAIT_MS, remainingMs(syncStartedAt, stage)),
+                  tappedBeforeClick,
+                  { requireLoanTerms: true },
                 );
-              } else {
-                console.warn(
-                  JSON.stringify({
-                    event: "rakuten_fallback",
-                    target: "loan",
-                    step: "text",
-                  }),
-                );
-                loanPageText = await readBodyInnerText(page);
+                loanPayload =
+                  fullLoanPayload ??
+                  (await readTappedResponse(page, LOAN_TXN_PATH)).rsData;
+                if (fullLoanPayload !== undefined) {
+                  // 完整版已帶條件，不必再讀畫面文字
+                } else if (rakutenPayloadHasLoans(loanPayload)) {
+                  // API 只有名稱與剩餘金額；利率、期數、下次扣款從畫面文字補
+                  loanPageText = await waitForLoanTermsText(
+                    page,
+                    Math.min(
+                      LOAN_TERMS_WAIT_MS,
+                      remainingMs(syncStartedAt, stage),
+                    ),
+                  );
+                } else {
+                  console.warn(
+                    JSON.stringify({
+                      event: "rakuten_fallback",
+                      target: "loan",
+                      step: "text",
+                    }),
+                  );
+                  loanPageText = await readBodyInnerText(page);
+                }
               }
-            }
-          }
-
-          // --- 臺幣活存明細：存款 → 臺幣存款，當月加下拉選單往前的月份 ---
+            } else failedItem("loan", "查詢逾時");
+          } // --- 臺幣活存明細：存款 → 臺幣存款，當月加下拉選單往前的月份 ---
           stage = "fetch_deposit_transactions";
           switchTimedStage("depositTxnMs");
-          const depositTxnPayloads = await fetchDepositTransactionPayloads(
-            page,
-            syncStartedAt,
-          );
+          const depositTxnPayloads = enabledItem("deposit")
+            ? await fetchDepositTransactionPayloads(page, syncStartedAt)
+            : [];
           summary.depositTxnMonthsFetched = depositTxnPayloads.length;
 
           stage = "parse_payload";

@@ -475,6 +475,7 @@
       "description": "預設排程同步批次中各工作的完成結果。",
       "notes": "每個 batch_id 與 job_id 只保存一筆結果；completed_at 為 NULL 表示等待排程執行，status 為 NULL 且已完成表示成員被略過。",
       "columns": {
+        "partial_detail": "部分成功時的同步項目說明，不包含帳號或金額。",
         "batch_id": "所屬的預設排程同步批次。",
         "job_id": "批次成員的同步工作識別碼。",
         "connector_id": "此次結果所屬的連接器。",
@@ -511,6 +512,7 @@
       "description": "每個連接器與同步範圍的排程、鎖定狀態與最近執行結果。",
       "notes": "Worker Cron 會依 next_run_at 找到工作並取得 lease；locked_* 欄位用來避免同一工作重複執行。",
       "columns": {
+        "disabled_bank_items": "銀行手動關閉的同步項目，預設空陣列為全部自動偵測。",
         "id": "同步工作的系統識別碼，通常由 connector_id 與 scope 組成。",
         "connector_id": "要執行同步的連接器識別碼。",
         "scope": "同步範圍，例如 all 或特定帳戶範圍。",
