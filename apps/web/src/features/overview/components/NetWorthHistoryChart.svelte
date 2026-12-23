@@ -28,6 +28,7 @@
     NET_WORTH_ASSET_SERIES,
     NET_WORTH_DEFAULT_ASSETS,
     restoreIncludedNetWorthAssets,
+    startsAtTimeframeCutoff,
     type NetWorthAssetType,
     type NetWorthChartPoint,
     type NetWorthDisplayMode,
@@ -213,12 +214,8 @@
   }
 
   /** 紀錄還沒涵蓋整個期間時，改標示實際起始日，避免把較短的變化寫成「近一年」。 */
-  const TIMEFRAME_DAYS = { "1M": 28, "3M": 87, "6M": 178, "1Y": 360 };
   const coversTimeframe = $derived(
-    timeframe === "ALL" ||
-      !chartData.length ||
-      (Date.now() - Date.parse(chartData[0]!.date)) / 86_400_000 >=
-        TIMEFRAME_DAYS[timeframe],
+    startsAtTimeframeCutoff(chartData, timeframe),
   );
 
   function pointLabel(date: string | undefined) {
@@ -409,7 +406,7 @@
             title={`${pointLabel(comparison.previousDate)} → ${pointLabel(comparison.currentDate)}`}
           >
             <span>
-              {#if selected.date === latestDate}
+              {#if selected.date === latestDate && latestIsCurrent}
                 {coversTimeframe
                   ? timeframeLabels[timeframe]
                   : `${pointLabel(comparison.previousDate)} 起`}

@@ -457,12 +457,10 @@
       const dialogs = document.querySelectorAll("[role=dialog], dialog[open]");
       if (dialogs[dialogs.length - 1] !== node) return;
       if (event.key === "Escape") {
-        // 選字或編輯備註時不關閉，避免遺失草稿。
-        if (event.isComposing || event.target instanceof HTMLTextAreaElement)
-          return;
         // 底下的分類明細也監聽 Esc，一次只關一層。
         event.stopPropagation();
-        closeDetail();
+        // 備註編輯期間（輸入框存在時）不關閉，避免遺失草稿。
+        if (!node.querySelector("textarea")) closeDetail();
         return;
       }
       if (event.key !== "Tab") return;

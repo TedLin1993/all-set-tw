@@ -124,6 +124,16 @@ export function filterNetWorthTimeframe(
     : points.filter((point) => point.date >= cutoff);
 }
 
+/** 篩選後的首筆是否就在期間起點；不是時，區間變化不足以稱為「近一年」等完整期間。 */
+export function startsAtTimeframeCutoff(
+  points: NetWorthChartPoint[],
+  timeframe: NetWorthTimeframe,
+  now = new Date(),
+) {
+  const cutoff = cutoffDate(timeframe, now);
+  return cutoff === null || points[0]?.date === cutoff;
+}
+
 // 資料與查詢日期皆為升冪，每個來源只往前讀，同日沿用最後一筆。
 function createValueReader(rows: NetWorthHistoryRow[]) {
   let index = 0;
