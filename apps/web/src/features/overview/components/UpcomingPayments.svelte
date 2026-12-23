@@ -161,8 +161,7 @@
   <div class="mb-3 flex items-baseline gap-2">
     <h2 class="text-base font-semibold">即將付款</h2>
     <span class="text-caption text-subtle"
-      >{days} 天內{#if !loading && !failed}
-        · 共 {rows.length} 筆{/if}</span
+      >{days} 天內{loading || failed ? "" : ` · 共 ${rows.length} 筆`}</span
     >
   </div>
   <div

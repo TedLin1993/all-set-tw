@@ -171,29 +171,27 @@
           {group.hasUnknownCardBalance
             ? "資料不完整"
             : group.cards.length
-              ? formatCurrency(-group.debtTotalTwd)
+              ? formatCurrency(Math.abs(group.debtTotalTwd))
               : "—"}
         </p>
       </div>
     </div>
   {/if}
 
-  <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
-    <div class="flex items-center justify-between gap-3">
-      <h3
-        class={compact
-          ? "text-caption font-medium text-subtle"
-          : "text-sm font-semibold"}
-      >
-        銀行帳戶
-      </h3>
-      <span class="text-caption text-subtle">
-        {group.depositAccountCount} 個帳戶
-      </span>
-    </div>
-    {#if group.accounts.length === 0}
-      <p class="py-3 text-sm text-subtle">此機構沒有銀行帳戶。</p>
-    {:else}
+  {#if group.accounts.length}
+    <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
+      <div class="flex items-center justify-between gap-3">
+        <h3
+          class={compact
+            ? "text-caption font-medium text-subtle"
+            : "text-sm font-semibold"}
+        >
+          銀行帳戶
+        </h3>
+        <span class="text-caption text-subtle">
+          {group.depositAccountCount} 個帳戶
+        </span>
+      </div>
       <div class="mt-2 divide-y divide-border">
         {#each depositGroups as members (members[0]!.id)}
           {@const account = members[0]!}
@@ -245,23 +243,22 @@
           </div>
         {/each}
       </div>
-    {/if}
-  </section>
+    </section>
+  {/if}
 
-  <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
-    <div class="flex items-center justify-between gap-3">
-      <h3
-        class={compact
-          ? "text-caption font-medium text-subtle"
-          : "text-sm font-semibold"}
-      >
-        貸款帳戶
-      </h3>
-      <span class="text-caption text-subtle">{group.loans.length} 筆貸款</span>
-    </div>
-    {#if group.loans.length === 0}
-      <p class="py-3 text-sm text-subtle">此機構沒有貸款。</p>
-    {:else}
+  {#if group.loans.length}
+    <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
+      <div class="flex items-center justify-between gap-3">
+        <h3
+          class={compact
+            ? "text-caption font-medium text-subtle"
+            : "text-sm font-semibold"}
+        >
+          貸款帳戶
+        </h3>
+        <span class="text-caption text-subtle">{group.loans.length} 筆貸款</span
+        >
+      </div>
       <div class="mt-2 divide-y divide-border">
         {#each group.loans as loan (loan.id)}
           <div
@@ -293,25 +290,23 @@
           </div>
         {/each}
       </div>
-    {/if}
-  </section>
+    </section>
+  {/if}
 
-  <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
-    <div class="flex items-center justify-between gap-3">
-      <h3
-        class={compact
-          ? "text-caption font-medium text-subtle"
-          : "text-sm font-semibold"}
-      >
-        信用卡帳戶
-      </h3>
-      <span class="text-caption text-subtle">
-        {group.cardAccountCount} 個帳戶
-      </span>
-    </div>
-    {#if group.cards.length === 0}
-      <p class="py-3 text-sm text-subtle">此機構沒有信用卡。</p>
-    {:else}
+  {#if group.cards.length}
+    <section class={compact ? "" : "border-b border-ink/10 px-5 py-4"}>
+      <div class="flex items-center justify-between gap-3">
+        <h3
+          class={compact
+            ? "text-caption font-medium text-subtle"
+            : "text-sm font-semibold"}
+        >
+          信用卡帳戶
+        </h3>
+        <span class="text-caption text-subtle">
+          {group.cardAccountCount} 個帳戶
+        </span>
+      </div>
       <div class="mt-2 divide-y divide-border">
         {#each cardGroups as members (members[0]!.id)}
           {@const card = members[0]!}
@@ -368,8 +363,8 @@
           {/if}
         {/each}
       </div>
-    {/if}
-  </section>
+    </section>
+  {/if}
 
   {#if group.cards.length > 0}
     <details

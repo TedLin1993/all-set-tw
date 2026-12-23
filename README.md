@@ -39,6 +39,12 @@
   <tr>
     <td><a href="images/screenshots/05-settings.png"><img src="images/screenshots/05-settings.png" alt="設定總覽顯示資料來源同步狀態、每日排程與 AI 分類結果"></a></td>
   </tr>
+  <tr>
+    <th colspan="2">活動明細</th>
+  </tr>
+  <tr>
+    <td colspan="2"><a href="images/screenshots/06-activity-list.png"><img src="images/screenshots/06-activity-list.png" alt="依日期列出銀行、信用卡、投資與發票活動，含分類、帳戶與金額"></a></td>
+  </tr>
 </table>
 
 以上畫面使用匿名 Demo 資料，點選圖片可放大查看。

@@ -5,6 +5,7 @@ import {
   getNetWorthComparison,
   getStockUnrealizedPnl,
   restoreIncludedNetWorthAssets,
+  startsAtTimeframeCutoff,
 } from "./net-worth-chart";
 
 describe("淨資產走勢的加密貨幣系列", () => {
@@ -37,6 +38,13 @@ describe("淨資產走勢的加密貨幣系列", () => {
       new Date(2026, 10, 22),
     );
     expect(visible.map((point) => point.selectedTotal)).toEqual([1500, 1700]);
+    expect(startsAtTimeframeCutoff(visible, "1M", new Date(2026, 10, 22))).toBe(
+      true,
+    );
+    // 11/20 的起點是 10/20，首筆 10/21 晚一天就不算完整的一個月。
+    expect(startsAtTimeframeCutoff(points, "1M", new Date(2026, 10, 20))).toBe(
+      false,
+    );
     expect(getNetWorthComparison(visible, visible[0])).toEqual({
       previousDate: "2026-10-22",
       currentDate: "2026-10-23",

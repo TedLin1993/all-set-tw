@@ -438,6 +438,51 @@
       },
     };
   }
+  /** 一般狀態不佔版面，只標示待入帳、逾期未入帳與已配對發票。 */
+  function notableStatus(item: ActivityItem) {
+    const label = activityStatusLabel(item);
+    return ["已入帳", "已完成", "已開立"].includes(label) ? undefined : label;
+  }
+  /** 帳戶名稱過長時只截斷名稱，保留用來分辨帳戶的末碼。 */
+  function splitAccountName(value: string) {
+    const match = value.match(/^(.+) 末[四五]碼 (\d{4,5})$/);
+    return match ? { name: match[1], suffix: match[2] } : { name: value };
+  }
+  /** 開啟明細時把焦點移入並限制在面板內，Esc 關閉後回到原本的活動列。 */
+  function focusDetail(node: HTMLElement) {
+    const previous = document.activeElement as HTMLElement | null;
+    node.focus({ preventScroll: true });
+    function onKeydown(event: KeyboardEvent) {
+      // 上面還開著其他視窗時，交給該視窗處理。
+      const dialogs = document.querySelectorAll("[role=dialog], dialog[open]");
+      if (dialogs[dialogs.length - 1] !== node) return;
+      if (event.key === "Escape") {
+        // 底下的分類明細也監聽 Esc，一次只關一層。
+        event.stopPropagation();
+        // 備註編輯期間（輸入框存在時）不關閉，避免遺失草稿。
+        if (!node.querySelector("textarea")) closeDetail();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const targets = [
+        ...node.querySelectorAll<HTMLElement>(
+          "button:not(:disabled), select:not(:disabled), input:not(:disabled), textarea, a[href]",
+        ),
+      ];
+      const edge = event.shiftKey ? targets[0] : targets.at(-1);
+      if (document.activeElement !== edge && document.activeElement !== node)
+        return;
+      event.preventDefault();
+      (event.shiftKey ? targets.at(-1) : targets[0])?.focus();
+    }
+    window.addEventListener("keydown", onKeydown, true);
+    return {
+      destroy() {
+        window.removeEventListener("keydown", onKeydown, true);
+        previous?.focus({ preventScroll: true });
+      },
+    };
+  }
   function closeDetail() {
     if (window.history.state?.activityDetail) window.history.back();
     else detailKey = null;
@@ -1294,6 +1339,14 @@
   >
 {/snippet}
 
+{#snippet tableColumns()}
+  <colgroup
+    ><col class="w-14" /><col /><col class="w-[min(18cqw,9.5rem)]" /><col
+      class="w-[min(30cqw,24rem)]"
+    /><col class="w-40 @4xl:w-60" /></colgroup
+  >
+{/snippet}
+
 <div class="grid min-w-0 max-w-full grid-cols-1 gap-3 pt-3 md:gap-5 md:pt-2">
   <div class="flex min-w-0 gap-2">
     <form
@@ -1313,7 +1366,9 @@
         <Input
           type="search"
           aria-label="搜尋所有活動"
-          placeholder="搜尋交易、商家或發票品項"
+          placeholder={isDesktop.current
+            ? "搜尋交易、商家或發票品項"
+            : "搜尋商家或品項"}
           class="h-12 pl-10 pr-12 [&::-webkit-search-cancel-button]:appearance-none"
           value={search}
           oninput={changeSearch}
@@ -1329,7 +1384,11 @@
       </div>
     </form>
     <ActivityAmountFilter {minAmount} {maxAmount} apply={submitSearch} />
-    <Button form="activity-search" type="submit" class="h-12">搜尋</Button>
+    <Button
+      form="activity-search"
+      type="submit"
+      class={search.trim() ? "h-12" : "hidden h-12 md:inline-flex"}>搜尋</Button
+    >
   </div>
   {#if searching}
     <section class="grid min-w-0 gap-3" aria-label="活動搜尋">
@@ -1571,7 +1630,7 @@
                       aria-label={item.matchedInvoiceLines?.length
                         ? undefined
                         : `查看 ${item.title} 活動詳情`}
-                      class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3.5 text-left transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
+                      class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3 text-left transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
                       onclick={() => openDetail(item)}
                     >
                       {#if item.matchedInvoiceLines?.length}
@@ -1613,22 +1672,22 @@
                               /></span
                             >
                           </p>{/if}
-                        {#if time || item.category}<div
-                            class="mt-1 flex items-center gap-2 text-xs font-medium tabular-nums text-subtle"
+                        <div
+                          class="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium tabular-nums text-subtle"
+                        >
+                          {#if item.category}<CategoryBadge
+                              label={item.category}
+                              categoryId={item.categoryId}
+                              ai={item.classificationSource === "ai"}
+                              class="shrink-0 py-0 pr-2 font-medium"
+                            />{/if}
+                          <span class="truncate font-normal"
+                            >{time ? `${time} · ` : ""}{item.institutionName ??
+                              sourceLabel(item)}{item.accountName
+                              ? ` · ${item.accountName}`
+                              : ""}</span
                           >
-                            {#if time}<span class="shrink-0">{time}</span>{/if}
-                            {#if item.category}<CategoryBadge
-                                label={item.category}
-                                categoryId={item.categoryId}
-                                ai={item.classificationSource === "ai"}
-                                class="py-0 pr-2 font-medium"
-                              />{/if}
-                          </div>{/if}
-                        <p class="mt-1 truncate text-xs text-subtle">
-                          <span class="font-medium"
-                            >{item.institutionName ?? sourceLabel(item)}</span
-                          >{item.accountName ? ` · ${item.accountName}` : ""}
-                        </p>
+                        </div>
                       </div>
                       <div class="flex shrink-0 items-center gap-1.5">
                         <div class="max-w-[40vw] text-right">
@@ -1646,9 +1705,11 @@
                               exchangeRates={rates.data}
                             />
                           </p>
-                          <p class="mt-1 text-xs text-subtle">
-                            {activityStatusLabel(item)}
-                          </p>
+                          {#if notableStatus(item)}<p
+                              class={`mt-1 text-xs ${item.status === "pending" ? "font-medium text-amber-700" : "text-subtle"}`}
+                            >
+                              {notableStatus(item)}
+                            </p>{/if}
                         </div>
                         <ChevronRight class="size-4 text-subtle" />
                       </div>
@@ -1668,19 +1729,15 @@
                       ? "部分資料目前無法顯示，請重試後再查看。"
                       : "沒有符合條件的活動。"}
               </p>{:else}<table class="w-full table-fixed text-left text-sm">
-                <colgroup
-                  ><col /><col class="w-[min(27cqw,14rem)]" /><col
-                    class="w-[min(18cqw,9rem)]"
-                  /><col class="w-44" /></colgroup
-                >
+                {@render tableColumns()}
                 <thead
                   class="border-b border-ink/8 text-caption font-semibold text-subtle"
                   ><tr
-                    ><th class="py-2.5 pr-4">商家／說明</th><th
-                      class="px-4 py-2.5">銀行／帳戶</th
-                    ><th class="px-4 py-2.5">分類</th><th
-                      class="py-2.5 pl-4 text-right">金額</th
-                    ></tr
+                    ><th class="py-2.5">時間</th><th class="py-2.5 pr-4"
+                      >商家／說明</th
+                    ><th class="px-4 py-2.5">分類</th><th class="px-4 py-2.5"
+                      >帳戶</th
+                    ><th class="py-2.5 pl-4 text-right">金額</th></tr
                   ></thead
                 >
               </table>
@@ -1694,11 +1751,7 @@
                   ><span class="text-subtle">{group.items.length} 筆</span>
                 </div>
                 <table class="w-full table-fixed text-left text-sm">
-                  <colgroup
-                    ><col /><col class="w-[min(27cqw,14rem)]" /><col
-                      class="w-[min(18cqw,9rem)]"
-                    /><col class="w-44" /></colgroup
-                  >
+                  {@render tableColumns()}
                   <tbody class="divide-y divide-ink/8"
                     >{#each group.items as item (item.source + "-" + item.id)}{@const amount =
                         activityDisplayAmount(item)}{@const time =
@@ -1714,13 +1767,44 @@
                         }}
                         role="button"
                         tabindex="0"
-                        ><td class="min-w-0 py-3.5 pr-4"
-                          ><p class="truncate font-semibold">
-                            <SearchHighlight
-                              text={item.title}
-                              query={submittedSearch}
-                            />
-                          </p>
+                        ><td
+                          class="py-2.5 text-caption tabular-nums text-subtle"
+                          >{time ?? ""}</td
+                        ><td class="min-w-0 py-2.5 pr-4"
+                          ><div
+                            class="flex min-w-0 flex-col gap-x-2 @4xl:flex-row @4xl:items-center"
+                          >
+                            <div
+                              class="flex min-w-0 max-w-full items-center gap-2 @4xl:shrink-0"
+                            >
+                              <p
+                                class="truncate font-semibold"
+                                title={item.title}
+                              >
+                                <SearchHighlight
+                                  text={item.title}
+                                  query={submittedSearch}
+                                />
+                              </p>
+                              {#if notableStatus(item)}<span
+                                  class={`shrink-0 text-caption ${item.status === "pending" ? "font-medium text-amber-700" : "text-subtle"}`}
+                                  >{notableStatus(item)}</span
+                                >{/if}
+                            </div>
+                            {#if item.note}<p
+                                class="flex min-w-0 items-center gap-1 text-caption text-subtle"
+                              >
+                                <StickyNote
+                                  aria-label="備註"
+                                  class="size-3.5 shrink-0"
+                                /><span class="truncate"
+                                  ><SearchHighlight
+                                    text={item.note}
+                                    query={submittedSearch}
+                                  /></span
+                                >
+                              </p>{/if}
+                          </div>
                           {#if searching && item.searchText
                               ?.toLowerCase()
                               .includes(submittedSearch.toLowerCase()) && !item.title
@@ -1733,24 +1817,6 @@
                               />
                             </p>
                           {/if}
-                          {#if item.note}<p
-                              class="mt-1 flex min-w-0 items-center gap-1 text-caption text-subtle"
-                            >
-                              <StickyNote
-                                aria-label="備註"
-                                class="size-3.5 shrink-0"
-                              /><span class="truncate"
-                                ><SearchHighlight
-                                  text={item.note}
-                                  query={submittedSearch}
-                                /></span
-                              >
-                            </p>{/if}
-                          {#if time}<p
-                              class="mt-1 text-caption font-medium tabular-nums text-subtle"
-                            >
-                              {time}
-                            </p>{/if}
                           {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
                               variant="secondary"
                               class="mt-1 bg-amber-50 text-amber-800"
@@ -1758,35 +1824,43 @@
                                 itemMappingDifference(item),
                               )}</Badge
                             >{/if}</td
-                        ><td class="px-4 py-3.5"
-                          ><p class="truncate font-medium text-subtle">
-                            {item.institutionName ?? sourceLabel(item)}
-                          </p>
-                          {#if item.accountName}<p
-                              class="mt-1 truncate text-caption text-subtle"
-                            >
-                              {item.accountName}
-                            </p>{/if}</td
-                        ><td class="px-4 py-3.5"
+                        ><td class="px-4 py-2.5"
                           ><CategoryBadge
                             label={item.category}
                             categoryId={item.categoryId}
                             ai={item.classificationSource === "ai"}
                           /></td
-                        ><td class="py-3.5 pl-4"
+                        ><td class="px-4 py-2.5"
+                          ><div
+                            class="flex min-w-0 flex-col gap-x-2 text-caption text-subtle @4xl:flex-row @4xl:items-baseline"
+                            title={[item.institutionName, item.accountName]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          >
+                            <span class="shrink-0 truncate font-medium text-ink"
+                              >{item.institutionName ?? sourceLabel(item)}</span
+                            >{#if item.accountName}{@const account =
+                                splitAccountName(item.accountName)}<span
+                                class="flex min-w-0 gap-1.5"
+                                ><span class="truncate">{account.name}</span
+                                >{#if account.suffix}<span
+                                    class="shrink-0 tabular-nums"
+                                    >{account.suffix}</span
+                                  >{/if}</span
+                              >{/if}
+                          </div></td
+                        ><td class="py-2.5 pl-4"
                           ><div class="flex items-center justify-end gap-2">
                             <div class="min-w-0 text-right">
                               <p
-                                class={`truncate whitespace-nowrap font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                                class={`flex flex-col gap-x-2.5 whitespace-nowrap font-semibold tabular-nums @4xl:flex-row-reverse @4xl:items-baseline ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
                               >
                                 <ActivityAmount
+                                  inline
                                   {item}
                                   rates={rateValues}
                                   exchangeRates={rates.data}
                                 />
-                              </p>
-                              <p class="mt-1 text-caption text-subtle">
-                                {activityStatusLabel(item)}
                               </p>
                             </div>
                             <ChevronRight class="size-4 shrink-0 text-subtle" />
@@ -1892,7 +1966,9 @@
           aria-labelledby="activity-detail-title"
           aria-modal="true"
           data-detail-panel
-          class="relative flex h-full w-full flex-col overflow-hidden bg-card shadow-[-12px_0_32px_rgba(31,41,51,0.16)] md:max-w-[32rem] md:shadow-2xl"
+          tabindex="-1"
+          use:focusDetail
+          class="relative flex outline-none h-full w-full flex-col overflow-hidden bg-card shadow-[-12px_0_32px_rgba(31,41,51,0.16)] md:max-w-[32rem] md:shadow-2xl"
           role="dialog"
         >
           <header
