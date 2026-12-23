@@ -5,7 +5,10 @@ import {
 } from "../../db";
 import { eq } from "drizzle-orm";
 import type { ConnectorId } from "@taiwan-fin-hub/shared";
-import { bankConnectorIds } from "../../sources/deposit-source-registry";
+import {
+  balanceOnlyBankConnectorIds,
+  primaryBankConnectorIds,
+} from "../../sources/deposit-source-registry";
 
 export async function updateConnectorEncryptedConfig(
   db: D1Database,
@@ -140,40 +143,44 @@ export function connectorCursorStatement(
     .bind(cursor, now, connectorId);
 }
 
+/**
+ * 將同一實體帳戶連結到要顯示的那一份：集保等來源連結到直接存款帳戶；
+ * 只有餘額的直接存款來源則反過來連結到集保帳戶。
+ */
 export function linkCanonicalBankAccountsStatement(
   db: D1Database,
   settingsGuard?: { connectorId: ConnectorId; encryptedConfig: string },
 ) {
-  const directConnectorPlaceholders = bankConnectorIds
-    .map((_, index) => `?${index + 1}`)
-    .join(", ");
+  const params: string[] = [];
+  const bind = (value: string) => `?${params.push(value)}`;
+  const primaryIds = primaryBankConnectorIds.map(bind).join(", ");
+  const balanceOnlyIds = balanceOnlyBankConnectorIds.map(bind).join(", ");
   const settingsGuardSql = settingsGuard
     ? ` AND EXISTS (
         SELECT 1 FROM connector_settings
-        WHERE connector_id = ?${bankConnectorIds.length + 1}
-          AND encrypted_config = ?${bankConnectorIds.length + 2}
+        WHERE connector_id = ${bind(settingsGuard.connectorId)}
+          AND encrypted_config = ${bind(settingsGuard.encryptedConfig)}
       )`
     : "";
   return db
     .prepare(
       `UPDATE bank_accounts
     SET canonical_account_id = (
-      SELECT direct.id FROM bank_accounts direct
-      WHERE direct.connector_id IN (${directConnectorPlaceholders})
-        AND direct.bank_code = bank_accounts.bank_code
-        AND direct.account_last4 = bank_accounts.account_last4
-        AND direct.currency = bank_accounts.currency
-      ORDER BY direct.connector_id
+      SELECT preferred.id FROM bank_accounts preferred
+      WHERE CASE
+          WHEN bank_accounts.connector_id IN (${balanceOnlyIds})
+            THEN preferred.connector_id = 'tdcc'
+          ELSE preferred.connector_id IN (${primaryIds})
+        END
+        AND preferred.bank_code = bank_accounts.bank_code
+        AND preferred.account_last4 = bank_accounts.account_last4
+        AND preferred.currency = bank_accounts.currency
+      ORDER BY preferred.connector_id
       LIMIT 1
     )
-    WHERE connector_id NOT IN (${directConnectorPlaceholders})
+    WHERE connector_id NOT IN (${primaryIds})
       AND bank_code IS NOT NULL
       AND account_last4 IS NOT NULL${settingsGuardSql}`,
     )
-    .bind(
-      ...bankConnectorIds,
-      ...(settingsGuard
-        ? [settingsGuard.connectorId, settingsGuard.encryptedConfig]
-        : []),
-    );
+    .bind(...params);
 }

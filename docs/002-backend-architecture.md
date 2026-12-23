@@ -151,17 +151,17 @@ Protocol 與 client 不寫入資料庫。來源之間不引用彼此的內部實
 
 `sources/` 根目錄只放跨來源共用的能力，主要檔案如下：
 
-| 檔案                                                                 | 用途                                                                                           |
-| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `browser.ts`                                                         | 取得瀏覽器、容量錯誤、登入前頁面停滯復原與 session 清理                                        |
-| `post-login-retry.ts`、`captcha-retry.ts`                            | 登入後步驟在同一 session 內重試；API 型來源與國泰的自動驗證碼重試                              |
-| `types.ts`、`financial-types.ts`                                     | 後端 `SyncResult` 與正規化後的金融資料型別                                                     |
-| `sync-error.ts`                                                      | 來源錯誤宣告對外錯誤代碼的介面                                                                 |
-| `sync-window.ts`、`credit-card-status.ts`                            | 同步回溯期間與信用卡狀態判斷                                                                   |
-| `sync-progress.ts`                                                   | 同步階段回報                                                                                   |
-| `config-registry.ts`                                                 | 各來源的設定 schema、設定頁 session 狀態判斷與身分欄位重設規則                                 |
-| `deposit-source-registry.ts`                                         | 解析 `bank:<connectorId>:<帳號或末四碼>:...` 格式的存款 sourceId，供帳戶比對與集保交割帳戶連結 |
-| `crypto-holdings.ts`、`crypto-prices.ts`、`crypto-browser-egress.ts` | 交易所共用的持倉正規化與 HMAC 簽章、MAX 公開報價、Browser Run 代發的瀏覽器端                   |
+| 檔案                                                                 | 用途                                                                                                                     |
+| -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `browser.ts`                                                         | 取得瀏覽器、容量錯誤、登入前頁面停滯復原與 session 清理                                                                  |
+| `post-login-retry.ts`、`captcha-retry.ts`                            | 登入後步驟在同一 session 內重試；API 型來源與國泰的自動驗證碼重試                                                        |
+| `types.ts`、`financial-types.ts`                                     | 後端 `SyncResult` 與正規化後的金融資料型別                                                                               |
+| `sync-error.ts`                                                      | 來源錯誤宣告對外錯誤代碼的介面                                                                                           |
+| `sync-window.ts`、`credit-card-status.ts`                            | 同步回溯期間與信用卡狀態判斷                                                                                             |
+| `sync-progress.ts`                                                   | 同步階段回報                                                                                                             |
+| `config-registry.ts`                                                 | 各來源的設定 schema、設定頁 session 狀態判斷與身分欄位重設規則                                                           |
+| `deposit-source-registry.ts`                                         | 解析 `bank:<connectorId>:<帳號或末四碼>:...` 格式的存款 sourceId，供帳戶比對與集保交割帳戶連結，並登記改以集保為準的來源 |
+| `crypto-holdings.ts`、`crypto-prices.ts`、`crypto-browser-egress.ts` | 交易所共用的持倉正規化與 HMAC 簽章、MAX 公開報價、Browser Run 代發的瀏覽器端                                             |
 
 同步 handler 由 `features/sync/registry.ts` 組裝。瀏覽器重試的期限與停止條件見[連接器開發規範](004-connector-development.md#瀏覽器與重試)。
 

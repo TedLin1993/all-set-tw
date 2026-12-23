@@ -15,7 +15,7 @@ Connector 採三層 registry，直接提供自家存款帳戶的銀行另有存�
 
 `ConnectorId` 由 `connectorCatalog` 的 key 推得；catalog 每筆 `id` 必須與 key 相同。Config 與 Worker runtime registry 都必須以 `Record<ConnectorId, ...>` 宣告，新增 catalog 項目後，TypeScript 應立即指出尚未補齊的 config 或 runtime。
 
-Catalog 的 `bankCode` 是直接存款銀行代碼的唯一來源：前端資產依銀行分組、API 顯示的銀行名稱、跨來源帳戶比對，以及集保交割帳戶連結直接存款帳戶（`linkCanonicalBankAccountsStatement`）都由此推得；非銀行或尚未接入跨來源存款比對的來源填 `null`。同步通知的來源名稱直接使用 catalog 的 `title`。
+Catalog 的 `bankCode` 是直接存款銀行代碼的唯一來源：前端資產依銀行分組、API 顯示的銀行名稱、跨來源帳戶比對，以及集保交割帳戶連結直接存款帳戶（`linkCanonicalBankAccountsStatement`）都由此推得；非銀行或尚未接入跨來源存款比對的來源填 `null`。同一帳戶預設以直接存款來源為準；只抓餘額、沒有存款交易明細的來源（目前為華南）登記在 `deposit-source-registry.ts` 的 `balanceOnlyBankConnectorIds`，集保有同一帳戶時改以集保為準，否則集保的交易明細會跟著被隱藏。同步通知的來源名稱直接使用 catalog 的 `title`。
 
 宣告 `bankCode` 的來源，存款帳戶 sourceId 必須遵守 `bank:<connectorId>:<帳號或末四碼>:...` 約定：第三段是完整帳號或末四碼（可為 `unknown`），其後可接帳號雜湊、幣別等識別段。`deposit-source-registry.ts` 依此約定取出帳號段，用於推得 `bank_accounts.account_last4` 與顯示「末四碼／末五碼」。既有格式無法遵守時（例如王道多一段帳戶類型），在來源 `protocol.ts` 匯出解析函式並註冊於該 registry 的 `depositAccountOverrides`；第三段不是帳號或末四碼（例如將來銀行使用帳號雜湊）的來源不得宣告 `bankCode`。`features/bank/display.ts` 不逐一判斷來源。
 
@@ -482,6 +482,7 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 ### 華南銀行
 
+- **存款**：只抓餘額，沒有交易明細；集保有同一帳戶（銀行代碼、末四碼與幣別相同）時以集保的餘額與交易為準，集保沒有的帳戶仍顯示華南的餘額。帳務總覽頁首的查詢時間（`YYYYMMDDHHmmss`，14 位數）不可當成帳號；先前誤建的帳戶由 migration `0092` 清除。
 - **信用卡配對**：未出帳與帳單明細皆為 `posted`（未出帳標記 `raw.unbilled: true`），v2 交易由 `sync.ts` 提供 sourceId 的卡號末四碼，透過 `card-unbilled-write.ts` 在結帳後合併進帳單列；跨階段的明細序號或名稱不同不影響合併。未出帳頁抓取或解析未確認完整時（`cardUnbilledComplete: false`）僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
 - **帳單應繳**：依序取「累積應繳金額」「本期應繳總額」「本期應繳金額」，值為「-」視為 0；明細表第一列「上期應繳總額」不可當成本期應繳。只有缺少應繳欄位時，才以明細淨消費推算（扣除繳款與退款，最低為 0）。新臺幣正數為消費（存為負數），負數為繳款或退款（存為正數）；未出帳只有退款或繳款時淨額為 0，仍寫入 0 元快照。
 - **交易識別**：sourceId 以金額絕對值組成，沒有序號時，同卡同日等額的消費與退款會撞號：消費沿用原 ID，只有撞號的退款或繳款加上 `:credit`。
