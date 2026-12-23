@@ -447,7 +447,12 @@ export async function listPaymentAccountSources(db: D1Database) {
       autopayAccountLast4: account.autopayAccountLast4,
       autopayAccountSourceId: account.autopayAccountSourceId,
       overrideAccountId: paymentOverride.accountId,
-      overridePaymentAccountId: paymentOverride.paymentAccountId,
+      // 指定的帳戶已合併到其他來源的同一帳戶時，改用實際顯示的那一份。
+      overridePaymentAccountId: sql<string | null>`COALESCE(
+        (SELECT payer.canonical_account_id FROM bank_accounts payer
+         WHERE payer.id = ${paymentOverride.paymentAccountId}),
+        ${paymentOverride.paymentAccountId}
+      )`.as("overridePaymentAccountId"),
     })
     .from(account)
     .leftJoin(paymentOverride, eq(paymentOverride.accountId, account.id))

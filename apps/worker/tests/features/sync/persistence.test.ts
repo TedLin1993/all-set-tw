@@ -2026,6 +2026,117 @@ describe("同步資料完整性（隔離 D1）", () => {
     ).toEqual([]);
   });
 
+  it("華南存款以集保為準，保留交易與扣款設定，並由 migration 0092 清除誤建帳戶", async () => {
+    const hncbDeposit = "bank:hncb:000000001234:TWD";
+    const hncbOnly = "bank:hncb:000000005678:TWD";
+    const phantom = "bank:hncb:20261102230000:TWD";
+    const card = "credit:hncb:main";
+    const tdccDeposit = "bank:008:000000001234:TWD";
+    const deposit = (sourceId: string, balanceStr: string) => [
+      bankAccountRecord(
+        "hncb",
+        {
+          sourceId,
+          accountType: "savings",
+          currency: "TWD",
+          raw: { balanceStr },
+        },
+        now,
+      ),
+      bankBalanceSnapshotRecord(
+        "hncb",
+        {
+          accountId: sourceId,
+          sourceId: `snapshot:${sourceId}`,
+          balance: Number(balanceStr),
+          currency: "TWD",
+          asOfAt: now,
+        },
+        now,
+      ),
+    ];
+    const tdccAccount = bankAccountRecord(
+      "tdcc",
+      { sourceId: tdccDeposit, accountType: "checking", currency: "TWD" },
+      now,
+    );
+    tdccAccount.payload.bank_code = "008";
+    tdccAccount.payload.account_last4 = "1234";
+    await persistStagedSyncWrite(db, {
+      records: [
+        ...deposit(hncbDeposit, "1000"),
+        ...deposit(hncbOnly, "50"),
+        ...deposit(phantom, ""),
+        bankAccountRecord(
+          "hncb",
+          { sourceId: card, accountType: "credit", currency: "TWD" },
+          now,
+        ),
+        tdccAccount,
+        bankTransactionRecord(
+          "tdcc",
+          {
+            accountId: tdccDeposit,
+            sourceId: "deposit-transaction",
+            postedDate: "2026-08-31",
+            amount: -100,
+            currency: "TWD",
+          },
+          now,
+        ),
+      ],
+    });
+    // 舊版連結方向：集保指向華南，扣款帳戶也設定為華南存款帳戶。
+    await db.batch([
+      db
+        .prepare(
+          "UPDATE bank_accounts SET canonical_account_id = ? WHERE id = ?",
+        )
+        .bind(`hncb:${hncbDeposit}`, `tdcc:${tdccDeposit}`),
+      db
+        .prepare(
+          "INSERT INTO bank_account_payment_accounts (account_id, payment_account_id, created_at, updated_at) VALUES (?, ?, 't', 't')",
+        )
+        .bind(`hncb:${card}`, `hncb:${hncbDeposit}`),
+    ]);
+
+    const expectTdccPreferred = async () => {
+      const accounts = await getBankAccounts(db);
+      expect(accounts.map((item) => item.id).sort()).toEqual([
+        `hncb:${hncbOnly}`,
+        `hncb:${card}`,
+        `tdcc:${tdccDeposit}`,
+      ]);
+      expect(accounts.find((item) => item.id === `hncb:${card}`)).toMatchObject(
+        {
+          paymentAccountId: `tdcc:${tdccDeposit}`,
+          paymentAccountSource: "manual",
+        },
+      );
+      expect(
+        (await getBankPage(db, 20)).transactions.map((item) => item.accountId),
+      ).toEqual([`tdcc:${tdccDeposit}`]);
+    };
+
+    const sql = readFileSync(
+      resolve(
+        process.cwd(),
+        "migrations/0092_prefer_tdcc_for_hncb_deposits.sql",
+      ),
+      "utf8",
+    );
+    await db.batch(
+      unstable_splitSqlQuery(sql)
+        .filter((statement) => statement.trim())
+        .map((statement) => db.prepare(statement)),
+    );
+    await expectTdccPreferred();
+
+    // 之後任一來源同步都維持同樣的方向。
+    await linkCanonicalBankAccountsStatement(db).run();
+    await expectTdccPreferred();
+  });
+
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {
     const runMigration0085 = async () => {
       const sql = readFileSync(

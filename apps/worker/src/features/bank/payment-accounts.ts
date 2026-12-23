@@ -1,4 +1,5 @@
 import type { BankAccountResponse } from "@taiwan-fin-hub/shared";
+import { balanceOnlyBankCode } from "../../sources/deposit-source-registry";
 import type { listBankAccounts, listPaymentAccountSources } from "./repository";
 
 type AccountRow = Awaited<ReturnType<typeof listBankAccounts>>[number];
@@ -106,11 +107,16 @@ export function resolvePaymentAccounts(
     }
     // 銀行沒提供扣款資料時，以同一資料來源（同銀行）唯一的同幣別存款帳戶推測。
     // 銀行明確顯示未設定或扣款帳戶對不到時不推測，避免誤用其他帳戶的餘額。
+    // 只有餘額的來源，存款帳戶可能改由集保顯示，因此一併納入集保的同銀行帳戶。
+    const tdccBankCode = balanceOnlyBankCode(target.connectorId);
     const sameBank =
       source.autopayStatus === null
         ? candidates.filter(
             (item) =>
-              item.connectorId === target.connectorId &&
+              (item.connectorId === target.connectorId ||
+                (tdccBankCode !== undefined &&
+                  item.connectorId === "tdcc" &&
+                  item.bankCode === tdccBankCode)) &&
               item.currency === target.currency,
           )
         : [];
