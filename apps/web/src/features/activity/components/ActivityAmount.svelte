@@ -10,14 +10,16 @@
     rates,
     exchangeRates = [],
     detail = false,
-    inline = false,
+    status,
+    statusClass = "",
   }: {
     item: ActivityItem;
     rates: Record<string, number>;
     exchangeRates?: ExchangeRateRow[];
     detail?: boolean;
-    /** 桌機表格寬度足夠時，原幣與台幣同一行。 */
-    inline?: boolean;
+    /** 桌機列表用：狀態與原幣同一行，寬度不足才換行；沒有狀態時傳 null。 */
+    status?: string | null;
+    statusClass?: string;
   } = $props();
   const original = $derived(activityDisplayAmount(item));
   const twd = $derived(activityAmountTwd(item, rates));
@@ -35,10 +37,22 @@
       ? "+"
       : ""}{formatCurrency(twd)}{/if}
 </span>
-{#if foreign}
-  <span
-    class={`block text-caption font-normal text-subtle ${inline ? "" : "mt-1"}`}
-    >{inline ? "" : "原幣 "}{formatCurrency(original!, item.currency)}</span
+{#if status !== undefined}
+  {#if foreign || status}
+    <span
+      class="mt-0.5 block whitespace-normal text-caption font-normal text-subtle"
+      >{#if foreign}{formatCurrency(
+          original!,
+          item.currency,
+        )}{/if}{#if status}<span
+          class={`inline-block ${foreign ? "ml-2" : ""} ${statusClass}`}
+          >{status}</span
+        >{/if}</span
+    >
+  {/if}
+{:else if foreign}
+  <span class="mt-1 block text-caption font-normal text-subtle"
+    >原幣 {formatCurrency(original!, item.currency)}</span
   >
   {#if detail && twd != null && rate}
     <span

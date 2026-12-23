@@ -497,7 +497,7 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
             connectorId: "sinopac",
             sourceId: "card-source-1",
             institutionName: "測試銀行",
-            accountName: "信用卡",
+            accountName: "信用卡 · 1234",
             accountType: "credit",
             currency: "TWD",
           },
@@ -619,7 +619,7 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   const mappedActivityRow = page.getByRole("button", {
     name: "查看 測試飲料店 活動詳情",
   });
-  await expect(mappedActivityRow).toContainText("測試銀行 · 信用卡");
+  await expect(mappedActivityRow).toContainText("測試銀行 · 1234");
   await expect(mappedActivityRow).toContainText("餐飲");
   await expect(mappedActivityRow).toContainText("已配對發票");
   await mappedActivityRow.click();

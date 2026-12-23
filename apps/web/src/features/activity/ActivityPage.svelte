@@ -443,9 +443,20 @@
     const label = activityStatusLabel(item);
     return ["已入帳", "已完成", "已開立"].includes(label) ? undefined : label;
   }
-  /** 帳戶名稱過長時只截斷名稱，保留用來分辨帳戶的末碼。 */
+  /** 待入帳與已配對發票是正常狀態，只有逾期未入帳需要提醒。 */
+  function statusTone(item: ActivityItem) {
+    return item.status === "pending" && item.stalePending
+      ? "font-medium text-amber-700"
+      : "text-subtle";
+  }
+  /**
+   * 拆出用來分辨帳戶的末碼，版面不足時只截斷名稱。
+   * 支援「名稱 末四碼 1234」、「名稱 · 末四碼 1234」、「名稱 · 1234」與只有「末五碼 12345」。
+   */
   function splitAccountName(value: string) {
-    const match = value.match(/^(.+) 末[四五]碼 (\d{4,5})$/);
+    const match = value.match(
+      /^(.*?)(?:(?:^| (?:· )?)末[四五]碼 | · )(\d{4,5})$/,
+    );
     return match ? { name: match[1], suffix: match[2] } : { name: value };
   }
   /** 開啟明細時把焦點移入並限制在面板內，Esc 關閉後回到原本的活動列。 */
@@ -1339,12 +1350,17 @@
   >
 {/snippet}
 
-{#snippet tableColumns()}
-  <colgroup
-    ><col class="w-14" /><col /><col class="w-[min(18cqw,9.5rem)]" /><col
-      class="w-[min(30cqw,24rem)]"
-    /><col class="w-40 @4xl:w-60" /></colgroup
-  >
+{#snippet dateHeading(dateKey: string, count: number)}
+  {@const [date, weekday] = formatActivityDateGroup(dateKey).split("・")}
+  <div class="flex items-center justify-between pb-2 text-caption">
+    <h3>
+      <span class="font-semibold"
+        >{searching ? `${dateKey.slice(0, 4)} 年 ` : ""}{date}</span
+      >
+      {#if weekday}<span class="text-subtle">{weekday}</span>{/if}
+    </h3>
+    <span class="text-subtle">{count} 筆</span>
+  </div>
 {/snippet}
 
 <div class="grid min-w-0 max-w-full grid-cols-1 gap-3 pt-3 md:gap-5 md:pt-2">
@@ -1613,107 +1629,112 @@
                       ? "部分資料目前無法顯示，請重試後再查看。"
                       : "沒有符合條件的活動。"}
               </p>{:else}
-              {#each filteredGroups as group (group.dateKey)}<div
-                  class="flex items-center justify-between border-t border-ink/8 py-2.5 text-caption"
-                >
-                  <span class="font-medium text-subtle"
-                    >{searching
-                      ? `${group.dateKey.slice(0, 4)} 年 `
-                      : ""}{formatActivityDateGroup(group.dateKey)}</span
-                  ><span class="text-subtle">{group.items.length} 筆</span>
-                </div>
-                <div class="divide-y divide-ink/8">
-                  {#each group.items as item (item.source + "-" + item.id)}{@const amount =
-                      activityDisplayAmount(item)}{@const time =
-                      formatActivityTime(item)}
-                    <button
-                      aria-label={item.matchedInvoiceLines?.length
-                        ? undefined
-                        : `查看 ${item.title} 活動詳情`}
-                      class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3 text-left transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
-                      onclick={() => openDetail(item)}
-                    >
-                      {#if item.matchedInvoiceLines?.length}
-                        {@render invoiceLineMatches(item)}
-                      {/if}
-                      <div class="min-w-0">
-                        <p
-                          class={item.matchedInvoiceLines?.length
-                            ? "truncate text-caption text-subtle"
-                            : "truncate text-sm font-semibold"}
-                        >
-                          <SearchHighlight
-                            text={item.title}
-                            query={submittedSearch}
-                          />
-                        </p>
-                        {#if searching && item.searchText
-                            ?.toLowerCase()
-                            .includes(submittedSearch.toLowerCase()) && !item.title
-                            .toLowerCase()
-                            .includes(submittedSearch.toLowerCase())}
-                          <p class="mt-1 truncate text-caption text-subtle">
+              {#each filteredGroups as group (group.dateKey)}<div class="pb-7">
+                  {@render dateHeading(group.dateKey, group.items.length)}
+                  <div class="divide-y divide-ink/8 border-t border-ink/20">
+                    {#each group.items as item (item.source + "-" + item.id)}{@const amount =
+                        activityDisplayAmount(item)}{@const time =
+                        formatActivityTime(item)}{@const account =
+                        splitAccountName(item.accountName ?? "")}
+                      <button
+                        aria-label={item.matchedInvoiceLines?.length
+                          ? undefined
+                          : `查看 ${item.title} 活動詳情`}
+                        class={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-2 py-3.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-steel transition hover:bg-ink/3 ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
+                        onclick={() => openDetail(item)}
+                      >
+                        {#if item.matchedInvoiceLines?.length}
+                          {@render invoiceLineMatches(item)}
+                        {/if}
+                        <div class="min-w-0">
+                          <p
+                            class={item.matchedInvoiceLines?.length
+                              ? "truncate text-caption text-subtle"
+                              : "truncate text-sm font-semibold"}
+                          >
                             <SearchHighlight
-                              text={item.searchText}
+                              text={item.title}
                               query={submittedSearch}
                             />
                           </p>
-                        {/if}
-                        {#if item.note}<p
-                            class="mt-1 flex min-w-0 items-center gap-1 text-caption text-subtle"
-                          >
-                            <StickyNote
-                              aria-label="備註"
-                              class="size-3.5 shrink-0"
-                            /><span class="truncate"
-                              ><SearchHighlight
-                                text={item.note}
+                          {#if searching && item.searchText
+                              ?.toLowerCase()
+                              .includes(submittedSearch.toLowerCase()) && !item.title
+                              .toLowerCase()
+                              .includes(submittedSearch.toLowerCase())}
+                            <p class="mt-1 truncate text-caption text-subtle">
+                              <SearchHighlight
+                                text={item.searchText}
                                 query={submittedSearch}
-                              /></span
+                              />
+                            </p>
+                          {/if}
+                          {#if item.note}<p
+                              class="mt-1 flex min-w-0 items-center gap-1 text-caption text-subtle"
                             >
-                          </p>{/if}
-                        <div
-                          class="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium tabular-nums text-subtle"
-                        >
-                          {#if item.category}<CategoryBadge
-                              label={item.category}
-                              categoryId={item.categoryId}
-                              ai={item.classificationSource === "ai"}
-                              class="shrink-0 py-0 pr-2 font-medium"
-                            />{/if}
-                          <span class="truncate font-normal"
-                            >{time ? `${time} · ` : ""}{item.institutionName ??
-                              sourceLabel(item)}{item.accountName
-                              ? ` · ${item.accountName}`
-                              : ""}</span
-                          >
-                        </div>
-                      </div>
-                      <div class="flex shrink-0 items-center gap-1.5">
-                        <div class="max-w-[40vw] text-right">
-                          <p
-                            class={item.matchedInvoiceLines?.length
-                              ? "flex flex-wrap justify-end gap-x-1 text-caption text-subtle tabular-nums"
-                              : `truncate text-sm font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
-                          >
-                            {#if item.matchedInvoiceLines?.length}<span
-                                >活動總額</span
-                              >{/if}
-                            <ActivityAmount
-                              {item}
-                              rates={rateValues}
-                              exchangeRates={rates.data}
-                            />
-                          </p>
-                          {#if notableStatus(item)}<p
-                              class={`mt-1 text-xs ${item.status === "pending" ? "font-medium text-amber-700" : "text-subtle"}`}
-                            >
-                              {notableStatus(item)}
+                              <StickyNote
+                                aria-label="備註"
+                                class="size-3.5 shrink-0"
+                              /><span class="truncate"
+                                ><SearchHighlight
+                                  text={item.note}
+                                  query={submittedSearch}
+                                /></span
+                              >
                             </p>{/if}
+                          <div
+                            class="mt-1 flex min-w-0 items-center gap-2 text-xs font-medium tabular-nums text-subtle"
+                          >
+                            {#if time}<span class="shrink-0 font-normal"
+                                >{time}</span
+                              >{/if}
+                            {#if item.category}<CategoryBadge
+                                plain
+                                label={item.category}
+                                categoryId={item.categoryId}
+                                ai={item.classificationSource === "ai"}
+                                class="shrink-0"
+                              />{/if}
+                            <span class="flex min-w-0 gap-1 font-normal">
+                              <span class="truncate"
+                                >{item.institutionName ??
+                                  sourceLabel(item)}{item.accountName &&
+                                !account.suffix
+                                  ? ` · ${item.accountName}`
+                                  : ""}</span
+                              >
+                              {#if account.suffix}<span class="shrink-0"
+                                  >· {account.suffix}</span
+                                >{/if}
+                            </span>
+                          </div>
                         </div>
-                        <ChevronRight class="size-4 text-subtle" />
-                      </div>
-                    </button>{/each}
+                        <div class="flex shrink-0 items-center gap-1.5">
+                          <div class="max-w-[40vw] text-right">
+                            <p
+                              class={item.matchedInvoiceLines?.length
+                                ? "flex flex-wrap justify-end gap-x-1 text-caption text-subtle tabular-nums"
+                                : `truncate text-sm font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                            >
+                              {#if item.matchedInvoiceLines?.length}<span
+                                  >活動總額</span
+                                >{/if}
+                              <ActivityAmount
+                                {item}
+                                rates={rateValues}
+                                exchangeRates={rates.data}
+                              />
+                            </p>
+                            {#if notableStatus(item)}<p
+                                class={`mt-1 text-xs ${statusTone(item)}`}
+                              >
+                                {notableStatus(item)}
+                              </p>{/if}
+                          </div>
+                          <ChevronRight class="size-4 text-subtle" />
+                        </div>
+                      </button>{/each}
+                  </div>
                 </div>{/each}{/if}
           </div>
         {:else}
@@ -1728,56 +1749,38 @@
                     : activityDataStatus.hasFailure
                       ? "部分資料目前無法顯示，請重試後再查看。"
                       : "沒有符合條件的活動。"}
-              </p>{:else}<table class="w-full table-fixed text-left text-sm">
-                {@render tableColumns()}
-                <thead
-                  class="border-b border-ink/8 text-caption font-semibold text-subtle"
-                  ><tr
-                    ><th class="py-2.5">時間</th><th class="py-2.5 pr-4"
-                      >商家／說明</th
-                    ><th class="px-4 py-2.5">分類</th><th class="px-4 py-2.5"
-                      >帳戶</th
-                    ><th class="py-2.5 pl-4 text-right">金額</th></tr
-                  ></thead
-                >
-              </table>
-              {#each filteredGroups as group (group.dateKey)}<div
-                  class="flex items-center justify-between border-t border-ink/8 py-2.5 text-caption"
-                >
-                  <span class="font-medium text-subtle"
-                    >{searching
-                      ? `${group.dateKey.slice(0, 4)} 年 `
-                      : ""}{formatActivityDateGroup(group.dateKey)}</span
-                  ><span class="text-subtle">{group.items.length} 筆</span>
-                </div>
-                <table class="w-full table-fixed text-left text-sm">
-                  {@render tableColumns()}
-                  <tbody class="divide-y divide-ink/8"
-                    >{#each group.items as item (item.source + "-" + item.id)}{@const amount =
-                        activityDisplayAmount(item)}{@const time =
-                        formatActivityTime(item)}<tr
-                        aria-label={`查看 ${item.title} 活動詳情`}
-                        class={`cursor-pointer transition hover:bg-ink/3 focus-visible:outline-2 focus-visible:outline-steel ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
-                        onclick={() => openDetail(item)}
-                        onkeydown={(event) => {
-                          if (event.key === "Enter" || event.key === " ") {
-                            event.preventDefault();
-                            openDetail(item);
-                          }
-                        }}
-                        role="button"
-                        tabindex="0"
-                        ><td
-                          class="py-2.5 text-caption tabular-nums text-subtle"
-                          >{time ?? ""}</td
-                        ><td class="min-w-0 py-2.5 pr-4"
-                          ><div
-                            class="flex min-w-0 flex-col gap-x-2 @4xl:flex-row @4xl:items-center"
-                          >
-                            <div
-                              class="flex min-w-0 max-w-full items-center gap-2 @4xl:shrink-0"
-                            >
-                              <p
+              </p>{:else}
+              {#each filteredGroups as group (group.dateKey)}<div class="pb-7">
+                  {@render dateHeading(group.dateKey, group.items.length)}
+                  <div class="border-t border-ink/20">
+                    <table class="w-full table-fixed text-left text-sm">
+                      <colgroup
+                        ><col class="w-14" /><col /><col
+                          class="w-[min(18cqw,9.5rem)]"
+                        /><col class="w-[26cqw] @4xl:w-[30cqw]" /><col
+                          class="w-40 @4xl:w-56"
+                        /></colgroup
+                      >
+                      <tbody class="divide-y divide-ink/8"
+                        >{#each group.items as item (item.source + "-" + item.id)}{@const amount =
+                            activityDisplayAmount(item)}{@const time =
+                            formatActivityTime(item)}<tr
+                            aria-label={`查看 ${item.title} 活動詳情`}
+                            class={`cursor-pointer transition hover:bg-ink/3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-steel ${item.excludedFromCalculation ? "bg-ink/[0.025]" : ""}`}
+                            onclick={() => openDetail(item)}
+                            onkeydown={(event) => {
+                              if (event.key === "Enter" || event.key === " ") {
+                                event.preventDefault();
+                                openDetail(item);
+                              }
+                            }}
+                            role="button"
+                            tabindex="0"
+                            ><td
+                              class="py-3.5 text-caption tabular-nums text-subtle"
+                              >{time ?? ""}</td
+                            ><td class="min-w-0 py-3.5 pr-4"
+                              ><p
                                 class="truncate font-semibold"
                                 title={item.title}
                               >
@@ -1786,89 +1789,96 @@
                                   query={submittedSearch}
                                 />
                               </p>
-                              {#if notableStatus(item)}<span
-                                  class={`shrink-0 text-caption ${item.status === "pending" ? "font-medium text-amber-700" : "text-subtle"}`}
-                                  >{notableStatus(item)}</span
-                                >{/if}
-                            </div>
-                            {#if item.note}<p
-                                class="flex min-w-0 items-center gap-1 text-caption text-subtle"
-                              >
-                                <StickyNote
-                                  aria-label="備註"
-                                  class="size-3.5 shrink-0"
-                                /><span class="truncate"
-                                  ><SearchHighlight
-                                    text={item.note}
-                                    query={submittedSearch}
-                                  /></span
+                              {#if item.note}<p
+                                  class="mt-0.5 flex min-w-0 items-center gap-1 text-caption text-subtle"
                                 >
-                              </p>{/if}
-                          </div>
-                          {#if searching && item.searchText
-                              ?.toLowerCase()
-                              .includes(submittedSearch.toLowerCase()) && !item.title
-                              .toLowerCase()
-                              .includes(submittedSearch.toLowerCase())}
-                            <p class="mt-1 truncate text-caption text-subtle">
-                              <SearchHighlight
-                                text={item.searchText}
-                                query={submittedSearch}
-                              />
-                            </p>
-                          {/if}
-                          {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
-                              variant="secondary"
-                              class="mt-1 bg-amber-50 text-amber-800"
-                              >差額 {formatCurrency(
-                                itemMappingDifference(item),
-                              )}</Badge
-                            >{/if}</td
-                        ><td class="px-4 py-2.5"
-                          ><CategoryBadge
-                            label={item.category}
-                            categoryId={item.categoryId}
-                            ai={item.classificationSource === "ai"}
-                          /></td
-                        ><td class="px-4 py-2.5"
-                          ><div
-                            class="flex min-w-0 flex-col gap-x-2 text-caption text-subtle @4xl:flex-row @4xl:items-baseline"
-                            title={[item.institutionName, item.accountName]
-                              .filter(Boolean)
-                              .join(" · ")}
-                          >
-                            <span class="shrink-0 truncate font-medium text-ink"
-                              >{item.institutionName ?? sourceLabel(item)}</span
-                            >{#if item.accountName}{@const account =
-                                splitAccountName(item.accountName)}<span
-                                class="flex min-w-0 gap-1.5"
-                                ><span class="truncate">{account.name}</span
-                                >{#if account.suffix}<span
-                                    class="shrink-0 tabular-nums"
-                                    >{account.suffix}</span
-                                  >{/if}</span
-                              >{/if}
-                          </div></td
-                        ><td class="py-2.5 pl-4"
-                          ><div class="flex items-center justify-end gap-2">
-                            <div class="min-w-0 text-right">
-                              <p
-                                class={`flex flex-col gap-x-2.5 whitespace-nowrap font-semibold tabular-nums @4xl:flex-row-reverse @4xl:items-baseline ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                                  <StickyNote
+                                    aria-label="備註"
+                                    class="size-3.5 shrink-0"
+                                  /><span class="truncate"
+                                    ><SearchHighlight
+                                      text={item.note}
+                                      query={submittedSearch}
+                                    /></span
+                                  >
+                                </p>{/if}
+                              {#if searching && item.searchText
+                                  ?.toLowerCase()
+                                  .includes(submittedSearch.toLowerCase()) && !item.title
+                                  .toLowerCase()
+                                  .includes(submittedSearch.toLowerCase())}
+                                <p
+                                  class="mt-1 truncate text-caption text-subtle"
+                                >
+                                  <SearchHighlight
+                                    text={item.searchText}
+                                    query={submittedSearch}
+                                  />
+                                </p>
+                              {/if}
+                              {#if item.transactionId && item.invoiceId && itemMappingDifference(item) > 0}<Badge
+                                  variant="secondary"
+                                  class="mt-1 bg-amber-50 text-amber-800"
+                                  >差額 {formatCurrency(
+                                    itemMappingDifference(item),
+                                  )}</Badge
+                                >{/if}</td
+                            ><td class="px-4 py-3.5"
+                              ><CategoryBadge
+                                plain
+                                label={item.category}
+                                categoryId={item.categoryId}
+                                ai={item.classificationSource === "ai"}
+                                class="flex text-caption"
+                              /></td
+                            ><td class="px-4 py-3.5"
+                              ><div
+                                class="min-w-0"
+                                title={[item.institutionName, item.accountName]
+                                  .filter(Boolean)
+                                  .join(" · ")}
                               >
-                                <ActivityAmount
-                                  inline
-                                  {item}
-                                  rates={rateValues}
-                                  exchangeRates={rates.data}
+                                <p class="truncate">
+                                  {item.institutionName ?? sourceLabel(item)}
+                                </p>
+                                {#if item.accountName}{@const account =
+                                    splitAccountName(item.accountName)}
+                                  <p
+                                    class="mt-0.5 flex min-w-0 gap-1.5 text-caption text-subtle"
+                                  >
+                                    {#if account.name}<span class="truncate"
+                                        >{account.name}</span
+                                      >{/if}{#if account.suffix}<span
+                                        class="shrink-0 tabular-nums"
+                                        >{account.suffix}</span
+                                      >{/if}
+                                  </p>{/if}
+                              </div></td
+                            ><td class="py-3.5 pl-4"
+                              ><div class="flex items-center justify-end gap-2">
+                                <div class="min-w-0 text-right">
+                                  <p
+                                    class={`whitespace-nowrap font-semibold tabular-nums ${item.excludedFromCalculation ? "text-subtle line-through" : (amount ?? 0) < 0 ? "text-coral" : item.source !== "invoice" ? "text-moss" : ""}`}
+                                  >
+                                    <ActivityAmount
+                                      {item}
+                                      rates={rateValues}
+                                      exchangeRates={rates.data}
+                                      status={notableStatus(item) ?? null}
+                                      statusClass={statusTone(item)}
+                                    />
+                                  </p>
+                                </div>
+                                <ChevronRight
+                                  class="size-4 shrink-0 text-subtle"
                                 />
-                              </p>
-                            </div>
-                            <ChevronRight class="size-4 shrink-0 text-subtle" />
-                          </div></td
-                        ></tr
-                      >{/each}</tbody
-                  >
-                </table>{/each}{/if}
+                              </div></td
+                            ></tr
+                          >{/each}</tbody
+                      >
+                    </table>
+                  </div>
+                </div>{/each}{/if}
           </div>
         {/if}
       </div>
