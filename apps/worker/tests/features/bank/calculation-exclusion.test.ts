@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { refreshAndRecomputeAll } from "../../helpers/bank-results";
 import { createTestD1 } from "../../helpers/d1";
 import { isDefaultCalculationExcluded } from "../../../src/features/bank/calculation-service";
 import { findAutomaticCardPaymentTransactionIds } from "../../../src/features/bank/card-payment-matching";
@@ -664,6 +665,39 @@ describe("信用卡繳款結構化配對（隔離 D1）", () => {
     expect(byId.get("user-included")).toMatchObject({
       excludedFromCalculation: false,
     });
+  });
+
+  it("手動分類扣款後，卡費與互轉配對的局部重算與全量重算一致", async () => {
+    await refreshBankResults(db);
+    const linked = (rows: Record<string, unknown>[], id: string) =>
+      rows.some((row) => row.transaction_id === id);
+    const targets = ["partial-out", "xfer-to-ubot-out", "ctbc-late-pay"];
+    const remove = db.prepare(
+      "DELETE FROM classification_overrides WHERE id LIKE 'partial-refresh-%'",
+    );
+    try {
+      await db.batch(
+        targets.map((id) =>
+          db
+            .prepare(
+              `INSERT INTO classification_overrides (id, target_type, target_id, category_id, created_at, updated_at)
+               VALUES ('partial-refresh-' || ?1, 'bank_transaction', ?1, 'shopping', 'x', 'x')`,
+            )
+            .bind(id),
+        ),
+      );
+      const changed = await refreshAndRecomputeAll(db);
+      for (const id of targets)
+        expect(linked(changed.partial.matches, id), id).toBe(false);
+      expect(changed.partial).toEqual(changed.full);
+
+      await remove.run();
+      const restored = await refreshAndRecomputeAll(db);
+      expect(linked(restored.partial.matches, "partial-out")).toBe(true);
+      expect(restored.partial).toEqual(restored.full);
+    } finally {
+      await remove.run();
+    }
   });
 
   it("重疊帳期依唯一金額歸屬，遵守結帳日與入帳的手動計算偏好", async () => {

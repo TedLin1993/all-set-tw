@@ -1,4 +1,4 @@
-import type { BankResult } from "./result-repository";
+import type { BankResult, DayRange } from "./result-repository";
 import {
   createDrizzle,
   bankAccountPaymentAccounts,
@@ -28,6 +28,10 @@ export const bankTransactionDaySql = `CASE WHEN length(txn.authorized_at) > 10
   ELSE substr(COALESCE(txn.authorized_at, txn.posted_date), 1, 10) END`;
 
 export const bankTransactionDay = sql.raw(bankTransactionDaySql);
+
+/** 接在 `json_each(DayRange[]) r` 之後，逐一以交易日索引讀取各日期範圍。 */
+export const bankTransactionsInRangesSql = `CROSS JOIN bank_transactions txn
+  ON (${bankTransactionDaySql}) >= r.value->>'from' AND (${bankTransactionDaySql}) <= r.value->>'to'`;
 
 export const visibleBankTransactionFilter = and(
   isNull(account.canonicalAccountId),
@@ -220,12 +224,18 @@ export async function listBankAccounts(db: D1Database) {
     .all();
 }
 
-export async function listVisibleTransactions(db: D1Database, start: string) {
+/** ranges 為 null 時讀取全部可見交易。 */
+export async function listVisibleTransactions(
+  db: D1Database,
+  ranges: DayRange[] | null,
+) {
   return bankTransactionQuery(db)
     .where(
       and(
         visibleBankTransactionFilter,
-        start ? sql`(${bankTransactionDay}) >= ${start}` : undefined,
+        ranges
+          ? sql`${txn.id} IN (SELECT txn.id FROM json_each(${JSON.stringify(ranges)}) r ${sql.raw(bankTransactionsInRangesSql)})`
+          : undefined,
       ),
     )
     .orderBy(desc(txn.effectiveDate), desc(txn.updatedAt), desc(txn.id))

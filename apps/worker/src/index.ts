@@ -1,4 +1,7 @@
-import { safelyRefreshBankResults } from "./features/bank/service";
+import {
+  refreshBankResultsAfterWrite,
+  safelyRefreshBankResults,
+} from "./features/bank/service";
 import { activityRoutes } from "./features/activity/route";
 import { bankCalculationRoutes } from "./features/bank/calculation-route";
 import { bankNoteRoutes } from "./features/bank/note-route";
@@ -57,7 +60,7 @@ api.use("*", async (c, next) => {
   } catch {
     // 測試環境未提供 ExecutionContext。
   }
-  executionCtx?.waitUntil(safelyRefreshBankResults(c.env.DB));
+  executionCtx?.waitUntil(refreshBankResultsAfterWrite(c.env.DB));
 });
 api.use("/connectors/:connectorId/*", connectorContextMiddleware);
 
@@ -95,7 +98,9 @@ export default {
     if (!isDemoMode(env)) ctx.waitUntil(safelyKickAiClassification(env));
   },
   async queue(batch: MessageBatch<SyncQueueMessage>, env) {
-    await consumeScheduledSyncQueue(batch, env);
-    if (!isDemoMode(env)) await refreshBankResultsAfterQueue(env.DB);
+    const { aiScanContinues } = await consumeScheduledSyncQueue(batch, env);
+    // AI 掃描未結束時會接著處理下一則訊息，完成或暫停後再一併重算。
+    if (!isDemoMode(env) && !aiScanContinues)
+      await refreshBankResultsAfterQueue(env.DB);
   },
 } satisfies ExportedHandler<Env, SyncQueueMessage>;

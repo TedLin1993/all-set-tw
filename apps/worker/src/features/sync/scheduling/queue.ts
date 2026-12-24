@@ -99,9 +99,10 @@ export async function consumeScheduledSyncQueue(
     for (const message of batch.messages) {
       await parkMessageInDemoMode(message, env);
     }
-    return;
+    return { aiScanContinues: false };
   }
 
+  let aiScanContinues = false;
   for (const message of batch.messages) {
     if (message.body.type === "run-einvoice-chunk") {
       await consumeEinvoiceChunkMessage(message, env);
@@ -116,7 +117,7 @@ export async function consumeScheduledSyncQueue(
       continue;
     }
     if (message.body.type === "run-ai-classification") {
-      await consumeAiClassificationMessage(message, env);
+      aiScanContinues = await consumeAiClassificationMessage(message, env);
       continue;
     }
     if (message.body.type === "finalize-scheduled-batch") {
@@ -141,6 +142,7 @@ export async function consumeScheduledSyncQueue(
     }
     message.ack();
   }
+  return { aiScanContinues };
 }
 
 // Demo mode must not contact external services. Scheduler kicks are stateless
@@ -312,14 +314,18 @@ function retryDelaySeconds(attempts: number) {
 
 // The scan keeps its position in D1, so a failed message is dropped and the
 // next Cron tick resumes the scan once it has been idle for 5 minutes.
+// Returns whether the next message of the scan is queued.
 async function consumeAiClassificationMessage(
   message: Message<SyncQueueMessage>,
   env: Env,
 ) {
+  let continues = false;
   try {
     const result = await processAiClassification(env);
-    if (result.status === "continue")
+    if (result.status === "continue") {
       await enqueueAiClassification(env, AI_CLASSIFICATION_CHAIN_DELAY_SECONDS);
+      continues = true;
+    }
   } catch (error) {
     console.error(
       JSON.stringify({
@@ -329,4 +335,5 @@ async function consumeAiClassificationMessage(
     );
   }
   message.ack();
+  return continues;
 }
