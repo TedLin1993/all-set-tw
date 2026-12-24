@@ -435,7 +435,7 @@ Richart 帳戶是否出現在同一份存款清單、人工驗證流程與部署
 
 #### App 版本與登入
 
-- **版本**：`appVer` 須與 Google Play 台灣版公開的 Android 套件版本一致（目前 `5.2.30`），`webVer` 使用 `UtilsService.getWebVersion()` 的回傳值（目前 `(1117)`），不以商店更新日期推測。版本落後時，登入或「我的貸款」等功能會回 `SVC` `0131` 要求更新。
+- **版本**：`appVer` 須與 Google Play 台灣版公開的 Android 套件版本一致（目前 `5.2.31`），`webVer` 使用 `UtilsService.getWebVersion()` 的回傳值（目前 `(1208)`），不以商店更新日期推測。版本落後時，登入或「我的貸款」等功能會回 `SVC` `0131` 要求更新。
 - **登入參數**：`/twrbm-general/ot001/010` 的 `rqData` 須另帶 `version`（同 `appVer`）、`twoStageVerify: true`、`userAgent` 與 `checkDeviceShare: "Y"`；envelope 的 `appVer` 不能代替 `version`。`userAgent` 與 HTTP `User-Agent` 使用與連接器裝置資訊一致的 Android WebView 值。
 - **裝置識別**：首次同步在任何銀行請求前產生 `deviceCode` UUID，首次握手後保存銀行發出的 `deviceSeed`，兩者都以設定版本 CAS 寫入 `encrypted_config`；之後所有請求沿用，不以新握手的 seed 覆蓋。初始化、登入或驗證失敗也保留；修改密碼只清除 `pendingSession` 與 `passwordChangeRecommended`，修改身分證字號或使用者代號才另外清除 `deviceCode`、`deviceSeed`。銀行把未綁定設備的行銀視為陌生裝置，App 核准只完成當次登入；連接器沒有做設備綁定或網銀信任登記，行銀握手也回傳空 seed，因此目前每次同步都需要核准。
 - **兩階段驗證**：回應含 `isTwoStageLogin: true` 時，把這次登入的 OAuth／驗證 token、seed、clientNo、原始加密登入資料、驗證方式與期限存入 `encrypted_config.pendingSession`，期限依 `twoStageCountDownSec`，最多五分鐘。不保存 OTP、Email、Email 驗證識別或完整回應，也不放入 `sync_cursor`、公開設定、錯誤或日誌。設定 API 只提供驗證中狀態、App／Email 方式與到期時間。
@@ -447,6 +447,7 @@ Richart 帳戶是否出現在同一份存款清單、人工驗證流程與部署
 - **換密碼提醒**：官方 App 只在登入回應的 `remindPwdChange` 為 `Y` 時顯示可略過的定期換密碼提醒（立即變更、下次登入再進行變更、不變更）。連接器照常查帳，在同步寫入 cursor 時一併把 `passwordChangeRecommended` 存入 `encrypted_config`，設定頁據此提醒使用者到官方 App 變更。下一次成功同步沒有提醒，或使用者更新任一帳密欄位時清除。
 - **連線**：正式環境與遠端開發由 Worker 直接連線 `https://eb.ctbcbank.com/IMP/`，本機 `npm run dev` 使用 loopback Node TLS relay。銀行以是否為已綁定裝置判斷兩階段驗證，與連線機房無關，因此不經 Durable Object 代發。免費 Cloudflare 無法保證固定的台灣出口 IP。
 - **診斷**：`ctbc_mobile_resource_failed` 與 `ctbc_login_verification_required` 只記錄銀行 HTTP 狀態、登入請求次數、版本欄位、回應碼型別、描述分類、固定的驗證旗標與 `passwordChange`，不記錄帳密、帳號、cookie、token、OTP、原始 HTML 或確認時間戳。登入回應帶有 `forcePwdChange` 或 `remindPwdChange` 時另記 `ctbc_login_password_change`。兩處的換密碼欄位都只保留兩個字元以內的英數代碼，其他值只記型別，缺少時為 null。`SVC/0131` 與更新提示的分類只描述回應訊號，不代表已確認根因。
+- **前端錯誤原因**：銀行以業務代碼拒絕時，同步錯誤顯示失敗階段（登入、存款查詢、信用卡查詢）、可辨識的原因與 `sys/code`，例如「中國信託登入失敗，銀行未提供可辨識的原因（代碼 SVC/0131）」。只顯示固定文字與符合英數格式的代碼，不轉述銀行原文；登入回 `9015`（密碼錯誤）、`9030`（密碼錯誤次數達上限，兩者依官方 App 的提示判讀）或描述明確指出帳密錯誤、鎖定時，顯示對應原因並標記 `needs_user_action`，暫停排程以免重試導致鎖定。明細格式無法辨識時保留各自的固定訊息，其他未預期錯誤只顯示通用文字，並以 `ctbc_unexpected_error` 記錄錯誤類型與程式位置，不記錄訊息。
 - 寫入在同一個 promotion batch 核對登入時的設定版本；期間帳密已更新時，回滾金融資料、授權合併與 cursor。
 
 #### 授權與入帳合併

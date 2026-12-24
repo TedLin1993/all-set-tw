@@ -3,6 +3,8 @@ import {
   createCtbcConnector,
   type CtbcFetch,
 } from "../../../src/sources/ctbc/mobile-api";
+import { fetchCtbcPagedCardItems } from "../../../src/sources/ctbc/card-data";
+import { CtbcVerificationRequiredError } from "../../../src/sources/ctbc/errors";
 import type { CtbcPendingSession } from "../../../src/sources/ctbc/protocol";
 
 const credentials = {
@@ -100,7 +102,7 @@ function expectPrivateValuesAbsent(logged: string) {
 afterEach(() => vi.restoreAllMocks());
 
 describe("中信登入診斷的憑證保護", () => {
-  it("依公開 App 5.2.30 協定送出加密登入，無待驗證訊號時完成同步", async () => {
+  it("依公開 App 5.2.31 協定送出加密登入，無待驗證訊號時完成同步", async () => {
     const fetcher = bankApi([
       loginResponse({ code: "0000", rsData: { isTwoStageLogin: false } }),
       Response.json({
@@ -127,11 +129,11 @@ describe("中信登入診斷的憑證保護", () => {
     const request = JSON.parse(String(loginInit?.body));
     expect(request).toMatchObject({
       resource: "/twrbm-general/ot001/010",
-      appVer: "5.2.30",
-      webVer: "(1117)",
+      appVer: "5.2.31",
+      webVer: "(1208)",
       rqData: {
         loginType: "PW",
-        version: "5.2.30",
+        version: "5.2.31",
         twoStageVerify: true,
         userAgent: expect.stringContaining("Android 15; Pixel 8"),
         checkDeviceShare: "Y",
@@ -158,6 +160,7 @@ describe("中信登入診斷的憑證保護", () => {
       data: {},
       descCategory: "missing",
       statusCodeType: "missing",
+      message: "中國信託登入失敗，銀行未提供可辨識的原因（代碼 SVC/0131）。",
     },
     {
       label: "更新提示與 null 狀態碼",
@@ -167,12 +170,22 @@ describe("中信登入診斷的憑證保護", () => {
       },
       descCategory: "app_update_prompt",
       statusCodeType: "null",
+      message: "中國信託登入失敗，銀行要求更新應用程式版本（代碼 SVC/0131）。",
     },
     {
       label: "其他描述與空字串狀態碼",
       data: { desc: privateValue, statusCode: "" },
       descCategory: "other",
       statusCodeType: "string",
+      message: "中國信託登入失敗，銀行未提供可辨識的原因（代碼 SVC/0131）。",
+    },
+    {
+      label: "帳密遭拒",
+      data: { desc: `您輸入的密碼錯誤 ${privateValue}` },
+      descCategory: "credentials_rejected",
+      statusCodeType: "missing",
+      message:
+        "中國信託登入失敗，銀行回報登入資料有誤或已被鎖定，請先以官方 App 確認（代碼 SVC/0131）。",
     },
   ])("$label只記錄分類，不外洩銀行回應", async ({ data, ...expected }) => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
@@ -180,11 +193,11 @@ describe("中信登入診斷的憑證保護", () => {
     await expect(
       createCtbcConnector(bankApi([loginResponse(data)])).sync(credentials),
     ).rejects.toMatchObject({
-      name: "CtbcConnectionError",
-      message:
-        expected.descCategory === "app_update_prompt"
-          ? "中國信託同步失敗，銀行要求更新應用程式版本。"
-          : "中國信託資料同步暫時無法完成。",
+      name:
+        expected.descCategory === "credentials_rejected"
+          ? "CtbcVerificationRequiredError"
+          : "CtbcConnectionError",
+      message: expected.message,
     });
 
     const logged = warn.mock.calls.flat().join("\n");
@@ -252,7 +265,7 @@ describe("中信登入診斷的憑證保護", () => {
         .mock.calls.slice(3)
         .map(([, init]) => JSON.parse(String(init?.body)));
       expect(initial.rqData).toMatchObject({
-        version: "5.2.30",
+        version: "5.2.31",
         twoStageVerify: true,
         checkDeviceShare: "Y",
       });
@@ -886,7 +899,10 @@ describe("沒有信用卡的使用者", () => {
 
     await expect(
       createCtbcConnector(fetcher).sync(credentials),
-    ).rejects.toMatchObject({ message: "中國信託資料同步暫時無法完成。" });
+    ).rejects.toMatchObject({
+      message:
+        "中國信託信用卡查詢失敗，銀行未提供可辨識的原因（代碼 SVC/9902）。",
+    });
     expect(cardResources(fetcher)).toEqual(["/twrbm-card/qu002/010"]);
   });
 });
@@ -988,3 +1004,34 @@ describe("外幣查詢的重新驗證與失敗隔離", () => {
     );
   }
 });
+
+it("信用卡明細查詢失敗時保留重新驗證的要求，不改成一般失敗", async () => {
+  const failure = new CtbcVerificationRequiredError("需要重新驗證");
+  await expect(
+    fetchCtbcPagedCardItems(
+      () => Promise.reject(failure),
+      "/twrbm-card/qu006/011",
+      "/twrbm-card/qu006/015",
+      {},
+      "unbilled",
+    ),
+  ).rejects.toBe(failure);
+});
+
+it.each([
+  ["9015", "銀行回報密碼錯誤"],
+  ["9030", "密碼錯誤次數已達上限"],
+])(
+  "登入回應 ESB/%s 時指出%s並要求使用者處理，避免排程重試導致鎖定",
+  async (code, reason) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetcher = bankApi([loginResponse({ sys: "ESB", code })]);
+    await expect(
+      createCtbcConnector(fetcher).sync(credentials),
+    ).rejects.toMatchObject({
+      name: "CtbcVerificationRequiredError",
+      message: expect.stringMatching(new RegExp(`${reason}.*ESB/${code}`)),
+    });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  },
+);

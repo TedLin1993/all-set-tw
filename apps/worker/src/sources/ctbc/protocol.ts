@@ -10,6 +10,7 @@ import forge from "node-forge";
 import { z } from "zod";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 import { creditCardLiabilityBalance } from "../credit-card-liability";
+import { CtbcConnectionError } from "./errors";
 
 // Only the state needed to resume this login is retained, encrypted. A snapshot
 // expires within five minutes; bank response payloads and OTP are not retained.
@@ -549,7 +550,7 @@ function parseCreditCardTransactions(groups: CreditCardGroup[]) {
           : (numberValue(bill.foreignAmt) ?? numberValue(bill.ntAmt));
       if (rawAmount === 0) continue;
       if (rawAmount == null || !postedDate)
-        throw new Error("中信已入帳明細日期或金額格式無法辨識。");
+        throw new CtbcConnectionError("中信已入帳明細日期或金額格式無法辨識。");
       const refund =
         rawAmount < 0 ||
         /退款|退貨|折讓|沖銷|回饋|繳款|refund|credit|payment/i.test(
@@ -611,7 +612,7 @@ function parseRealtimeTransactions(payload: unknown) {
     const rawAmount = numberValue(value.txnAmt);
     if (rawAmount === 0) return [];
     if (!transactionDate || rawAmount == null)
-      throw new Error("中信即時授權日期或金額格式無法辨識。");
+      throw new CtbcConnectionError("中信即時授權日期或金額格式無法辨識。");
     const description = optionalString(value.merchName) || "中國信託信用卡消費";
     const transactionType = optionalString(value.txnType) ?? "";
     const refund =
@@ -661,7 +662,7 @@ function parseUnbilledTransactions(payload: unknown) {
       numberValue(value.txnAmt);
     if (rawAmount === 0) return [];
     if (!postedDate || rawAmount == null)
-      throw new Error("中信未出帳明細日期或金額格式無法辨識。");
+      throw new CtbcConnectionError("中信未出帳明細日期或金額格式無法辨識。");
     const description =
       optionalString(value.description) ||
       optionalString(value.merchantChiName) ||
