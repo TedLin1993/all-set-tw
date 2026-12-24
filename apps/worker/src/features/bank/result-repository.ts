@@ -46,6 +46,7 @@ export async function resultStartDay(
      FROM windows WHERE coalesce(date(due,'+7 days'),date(closing,'+35 days')) >= (SELECT day FROM bounds)
    UNION ALL
    SELECT min(${bankTransactionDaySql}) FROM bank_transactions txn
+     INDEXED BY idx_bank_results_pending
      WHERE status='pending' AND matched_transaction_id IS NULL
  )`,
     )
@@ -98,11 +99,15 @@ export async function publishBankResults(
   }
   const links = JSON.stringify(matches);
   statements.push(
+    // 分成兩段才能各自使用索引，避免每次重算都掃描全部交易。
     db
       .prepare(
         `DELETE FROM bank_transaction_results WHERE ${current} AND transaction_id IN
-      (SELECT t.id FROM bank_transactions t JOIN bank_accounts a ON t.account_id=a.id
-       WHERE a.canonical_account_id IS NOT NULL OR (t.status='pending' AND t.matched_transaction_id IS NOT NULL))`,
+      (SELECT t.id FROM bank_accounts a
+         CROSS JOIN bank_transactions t ON t.connector_id=a.connector_id AND t.account_id=a.id
+         WHERE a.canonical_account_id IS NOT NULL
+       UNION ALL
+       SELECT id FROM bank_transactions WHERE matched_transaction_id IS NOT NULL AND status='pending')`,
       )
       .bind(revision),
     db

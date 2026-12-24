@@ -13,9 +13,10 @@ export type ClassificationRuleMatchRow = Awaited<
   ReturnType<typeof listEnabledClassificationRules>
 >[number];
 
+/** transactionIds 為 null 時讀取整張表，供全量重算避免逐筆比對識別碼。 */
 export async function listClassificationOverrides(
   db: D1Database,
-  transactionIds: string[],
+  transactionIds: string[] | null,
 ) {
   return (
     createDrizzle(db)
@@ -30,7 +31,9 @@ export async function listClassificationOverrides(
       .where(
         and(
           eq(overrides.targetType, "bank_transaction"),
-          sql`${overrides.targetId} IN (SELECT value FROM json_each(${JSON.stringify(transactionIds)}))`,
+          transactionIds
+            ? sql`${overrides.targetId} IN (SELECT value FROM json_each(${JSON.stringify(transactionIds)}))`
+            : undefined,
         ),
       )
       .all()

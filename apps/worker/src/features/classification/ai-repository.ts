@@ -66,11 +66,12 @@ export async function addAiClassificationQuotaUse(
     .run();
 }
 
+/** transactionIds 為 null 時讀取整張表，供全量重算避免逐筆比對識別碼。 */
 export async function listAiClassifications(
   db: D1Database,
-  transactionIds: string[],
+  transactionIds: string[] | null,
 ) {
-  if (transactionIds.length === 0) return [];
+  if (transactionIds?.length === 0) return [];
   return createDrizzle(db)
     .select({
       transactionId: aiClassifications.transactionId,
@@ -82,7 +83,9 @@ export async function listAiClassifications(
     .from(aiClassifications)
     .leftJoin(categories, eq(categories.id, aiClassifications.categoryId))
     .where(
-      sql`${aiClassifications.transactionId} IN (SELECT value FROM json_each(${JSON.stringify(transactionIds)}))`,
+      transactionIds
+        ? sql`${aiClassifications.transactionId} IN (SELECT value FROM json_each(${JSON.stringify(transactionIds)}))`
+        : undefined,
     )
     .all();
 }

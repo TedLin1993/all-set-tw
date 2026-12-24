@@ -294,7 +294,9 @@ async function presentBankTransactions(
   const rules = loadClassificationRules(db);
   // Page overrides load beside the transfer candidates; only candidates from
   // outside the page need a further round trip.
-  const pageOverrides = loadClassificationOverrides(db, transactions);
+  const pageOverrides = complete
+    ? settle(listClassificationOverrides(db, null))
+    : loadClassificationOverrides(db, transactions);
   const [matching, refundPurchaseCandidates] = await Promise.all([
     loadMatchingContext(
       db,
@@ -328,7 +330,9 @@ async function presentBankTransactions(
         (transaction) => !pageIds.has(transaction.id),
       ),
     ),
-    settle(listAiClassifications(db, [...transactionsById.keys()])),
+    settle(
+      listAiClassifications(db, complete ? null : [...transactionsById.keys()]),
+    ),
     loadLatestPostedDaysForPendingCards(
       db,
       transactionsForClassification,
