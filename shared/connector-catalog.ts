@@ -279,7 +279,7 @@ export const connectorCatalog = {
         key: "userId",
         label: "身分證字號／統編",
         type: "text",
-        hint: "外籍人士請填銀行提供的登入 ID（西元生日 8 碼＋3 碼英文字），不是居留證號；不確定時請洽中信客服。",
+        hint: "外籍人士請填銀行提供的登入 ID（西元生日 8 碼＋3 碼英文字）",
       },
       { key: "account", label: "使用者代號", type: "text" },
       { key: "password", label: "網路密碼", type: "password" },
