@@ -849,19 +849,35 @@ class CtbcMobileSession {
     if (isTwoStage) {
       throw new CtbcVerificationExpiredError();
     }
+    const bankCode = safeBankCode(system, code || statusCode);
+    // The official App shows 9015 as a wrong password and 9030 as too many
+    // wrong passwords. Pause automatic sync so retries never lock the account.
+    if (isLogin && code === "9030") {
+      throw new CtbcVerificationRequiredError(
+        `中國信託登入失敗，密碼錯誤次數已達上限，請先以官方 App 恢復登入，再更新這裡的密碼（代碼 ${bankCode}）。`,
+      );
+    }
+    if (isLogin && code === "9015") {
+      throw new CtbcVerificationRequiredError(
+        `中國信託登入失敗，銀行回報密碼錯誤，請更新這裡的密碼後再同步（代碼 ${bankCode}）。`,
+      );
+    }
     if (isVerificationResponse(response)) {
       throw new CtbcVerificationRequiredError(
         "中國信託登入需要重新驗證，請先至官方 App 完成驗證。",
       );
     }
+    if (isLogin && isCredentialRejection(response)) {
+      throw new CtbcVerificationRequiredError(
+        `中國信託登入失敗，銀行回報登入資料有誤或已被鎖定，請先以官方 App 確認（代碼 ${bankCode}）。`,
+      );
+    }
     const reason =
       bankServiceReason(response.message) ??
       bankServiceReason(response.desc) ??
-      (isLogin && isCredentialRejection(response)
-        ? "銀行回報登入資料有誤或已被鎖定，請先以官方 App 確認"
-        : "銀行未提供可辨識的原因");
+      "銀行未提供可辨識的原因";
     throw new CtbcConnectionError(
-      `中國信託${resourceStage(resource)}失敗，${reason}（代碼 ${safeBankCode(system, code || statusCode)}）。`,
+      `中國信託${resourceStage(resource)}失敗，${reason}（代碼 ${bankCode}）。`,
     );
   }
 

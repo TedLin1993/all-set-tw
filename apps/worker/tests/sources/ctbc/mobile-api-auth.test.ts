@@ -193,7 +193,10 @@ describe("中信登入診斷的憑證保護", () => {
     await expect(
       createCtbcConnector(bankApi([loginResponse(data)])).sync(credentials),
     ).rejects.toMatchObject({
-      name: "CtbcConnectionError",
+      name:
+        expected.descCategory === "credentials_rejected"
+          ? "CtbcVerificationRequiredError"
+          : "CtbcConnectionError",
       message: expected.message,
     });
 
@@ -1014,3 +1017,21 @@ it("信用卡明細查詢失敗時保留重新驗證的要求，不改成一般�
     ),
   ).rejects.toBe(failure);
 });
+
+it.each([
+  ["9015", "銀行回報密碼錯誤"],
+  ["9030", "密碼錯誤次數已達上限"],
+])(
+  "登入回應 ESB/%s 時指出%s並要求使用者處理，避免排程重試導致鎖定",
+  async (code, reason) => {
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const fetcher = bankApi([loginResponse({ sys: "ESB", code })]);
+    await expect(
+      createCtbcConnector(fetcher).sync(credentials),
+    ).rejects.toMatchObject({
+      name: "CtbcVerificationRequiredError",
+      message: expect.stringMatching(new RegExp(`${reason}.*ESB/${code}`)),
+    });
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  },
+);
