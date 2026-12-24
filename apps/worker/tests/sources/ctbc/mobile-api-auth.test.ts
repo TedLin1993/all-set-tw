@@ -86,6 +86,7 @@ function loginResponse(data: Record<string, unknown>, status = 200) {
 function expectPrivateValuesAbsent(logged: string) {
   for (const value of [
     ...Object.values(credentials),
+    credentials.userId.toUpperCase(),
     ...Object.values(privateFields),
     "private-oauth-token",
     "private-transaction-token",
@@ -121,7 +122,10 @@ describe("中信登入診斷的憑證保護", () => {
     ]);
 
     await expect(
-      createCtbcConnector(fetcher).sync(credentials),
+      createCtbcConnector(fetcher).sync({
+        ...credentials,
+        userId: ` ${credentials.userId} `,
+      }),
     ).resolves.toMatchObject({ records: [], bankAccounts: [] });
 
     const calls = vi.mocked(fetcher).mock.calls;
@@ -133,6 +137,7 @@ describe("中信登入診斷的憑證保護", () => {
       webVer: "(1208)",
       rqData: {
         loginType: "PW",
+        custId: "SYNTHETIC-ID",
         version: "5.2.31",
         twoStageVerify: true,
         userAgent: expect.stringContaining("Android 15; Pixel 8"),
@@ -1019,18 +1024,19 @@ it("信用卡明細查詢失敗時保留重新驗證的要求，不改成一般�
 });
 
 it.each([
-  ["9015", "銀行回報密碼錯誤"],
-  ["9030", "密碼錯誤次數已達上限"],
+  ["ESB", "9015", "銀行回報密碼錯誤"],
+  ["ESB", "9030", "密碼錯誤次數已達上限"],
+  ["SVC", "9904", "銀行查無此登入資料"],
 ])(
-  "登入回應 ESB/%s 時指出%s並要求使用者處理，避免排程重試導致鎖定",
-  async (code, reason) => {
+  "登入回應 %s/%s 時指出%s並要求使用者處理，暫停排程重試",
+  async (sys, code, reason) => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const fetcher = bankApi([loginResponse({ sys: "ESB", code })]);
+    const fetcher = bankApi([loginResponse({ sys, code })]);
     await expect(
       createCtbcConnector(fetcher).sync(credentials),
     ).rejects.toMatchObject({
       name: "CtbcVerificationRequiredError",
-      message: expect.stringMatching(new RegExp(`${reason}.*ESB/${code}`)),
+      message: expect.stringMatching(new RegExp(`${reason}.*${sys}/${code}`)),
     });
     expect(fetcher).toHaveBeenCalledTimes(4);
   },
