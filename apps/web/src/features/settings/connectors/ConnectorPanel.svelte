@@ -28,6 +28,7 @@
     bankNoticePages,
     connectorCatalog,
     type ConnectorCapability,
+    type ConnectorCredentialField,
   } from "@taiwan-fin-hub/shared";
   import WeekdayPicker from "../components/WeekdayPicker.svelte";
   import {
@@ -88,7 +89,9 @@
     /** 解除連結完成後關閉面板，來源回到「新增資料來源」清單。 */
     onUnlinked: () => void;
   } = $props();
-  const fields = $derived(connectorCatalog[connectorId].credentialFields);
+  const fields: readonly ConnectorCredentialField[] = $derived(
+    connectorCatalog[connectorId].credentialFields,
+  );
   const qc = useQueryClient();
   const settings = createQuery(() =>
     connectorSettingsQuery(() => api, connectorId),
@@ -1941,6 +1944,9 @@
                 : connectorId !== "tdcc" || tdccCredentialsComplete),
             )}
             {@const hasReplacement = Boolean(String(values[field.key] ?? ""))}
+            {@const hintId = field.hint
+              ? `tfh-${connectorId}-${field.key}-hint`
+              : undefined}
             <label class="grid gap-1.5 text-sm font-medium">
               <span class="flex flex-wrap items-center gap-2">
                 <span>{field.label}</span>
@@ -1984,6 +1990,7 @@
                   type={field.type}
                   disabled={sinotradeCredentialLocked}
                   name={`tfh-${connectorId}-${field.key}`}
+                  aria-describedby={hintId}
                   autocomplete={field.type === "password"
                     ? "new-password"
                     : "off"}
@@ -2005,6 +2012,11 @@
                 />
               {/if}
             </label>
+            {#if field.hint}
+              <p id={hintId} class="-mt-1.5 text-xs text-muted-foreground">
+                {field.hint}
+              </p>
+            {/if}
           {/each}
         </div>
         <div

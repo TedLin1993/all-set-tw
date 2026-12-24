@@ -113,8 +113,9 @@ type CtbcConnectorOptions = {
 export function requireCtbcCredentials(
   config: Pick<CtbcConfig, "userId" | "account" | "password">,
 ): CtbcCredentials {
+  const userId = config.userId?.trim().toUpperCase();
   if (
-    !isNonEmptyString(config.userId) ||
+    !isNonEmptyString(userId) ||
     !isNonEmptyString(config.account) ||
     !isNonEmptyString(config.password)
   ) {
@@ -123,7 +124,7 @@ export function requireCtbcCredentials(
     );
   }
   return {
-    userId: config.userId,
+    userId,
     account: config.account,
     password: config.password,
   };
@@ -860,6 +861,13 @@ class CtbcMobileSession {
     if (isLogin && code === "9015") {
       throw new CtbcVerificationRequiredError(
         `中國信託登入失敗，銀行回報密碼錯誤，請更新這裡的密碼後再同步（代碼 ${bankCode}）。`,
+      );
+    }
+    // The bank's support describes SVC/9904 as an unknown customer. Retrying the
+    // same ID cannot succeed, so wait for the user to correct it.
+    if (isLogin && system === "SVC" && code === "9904") {
+      throw new CtbcVerificationRequiredError(
+        `中國信託登入失敗，銀行查無此登入資料，請確認身分證字號／統編；外籍人士請填銀行提供的登入 ID，不是居留證號（代碼 ${bankCode}）。`,
       );
     }
     if (isVerificationResponse(response)) {

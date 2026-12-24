@@ -23,6 +23,8 @@ export interface ConnectorCredentialField {
   key: string;
   label: string;
   type: "text" | "password" | "select";
+  /** 欄位下方的補充說明，只在標籤不足以避免填錯時提供。 */
+  hint?: string;
   /** type 為 select 時必填；第一個選項為預設值，欄位未設定時視同第一個選項。 */
   options?: readonly { value: string; label: string }[];
 }
@@ -273,7 +275,12 @@ export const connectorCatalog = {
     ],
     publicFields: [],
     credentialFields: [
-      { key: "userId", label: "身分證字號／統編", type: "text" },
+      {
+        key: "userId",
+        label: "身分證字號／統編",
+        type: "text",
+        hint: "外籍人士請填銀行提供的登入 ID（西元生日 8 碼＋3 碼英文字）",
+      },
       { key: "account", label: "使用者代號", type: "text" },
       { key: "password", label: "網路密碼", type: "password" },
     ],
