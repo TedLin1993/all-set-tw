@@ -6,7 +6,7 @@
 
 **ALL SET — 自動同步銀行、信用卡、投資與電子發票的自架個人財務整合工具。**
 
-**[38 秒，看懂不用記帳 →](https://tedlin1993.github.io/all-set-tw/)**
+**[看介紹與示範影片](https://tedlin1993.github.io/all-set-tw/)**
 
 [![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
