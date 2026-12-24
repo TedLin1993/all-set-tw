@@ -9,11 +9,28 @@ const mocks = vi.hoisted(() => ({
   processTdccSyncChunk: vi.fn(),
   runSchedulerTick: vi.fn(),
   recoverStalledSyncRuns: vi.fn(),
+  processAiClassification: vi.fn(),
+  refreshBankResultsAfterQueue: vi.fn(),
 }));
 
+vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
 vi.mock("../../../src/features/sync/scheduling/scheduler", () => ({
   runSchedulerTick: mocks.runSchedulerTick,
 }));
+vi.mock(
+  "../../../src/features/classification/ai-service",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    processAiClassification: mocks.processAiClassification,
+  }),
+);
+vi.mock(
+  "../../../src/features/sync/scheduling/batch-finalization",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    refreshBankResultsAfterQueue: mocks.refreshBankResultsAfterQueue,
+  }),
+);
 vi.mock("../../../src/features/sync/scheduling/recovery", () => ({
   recoverStalledSyncRuns: mocks.recoverStalledSyncRuns,
 }));
@@ -33,6 +50,7 @@ import {
   DEMO_MODE_PARKED_CHUNK_DELAY_SECONDS,
   enqueueScheduledSync,
 } from "../../../src/features/sync/scheduling/queue";
+import worker from "../../../src/index";
 
 function queueMessage(body: SyncQueueMessage) {
   return {
@@ -134,5 +152,24 @@ describe("scheduled sync queue", () => {
     expect(mocks.runSchedulerTick).not.toHaveBeenCalled();
     expect(mocks.processTdccSyncChunk).not.toHaveBeenCalled();
     expect(mocks.processEinvoiceSyncChunk).not.toHaveBeenCalled();
+  });
+
+  it("AI 掃描排入下一則訊息時不重算，結束或無法續排時才重算", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const run = async (status: string, send = vi.fn()) => {
+      mocks.processAiClassification.mockResolvedValueOnce({ status });
+      const message = queueMessage({ type: "run-ai-classification" });
+      await worker.queue(queueBatch(message), env(send));
+      expect(message.ack).toHaveBeenCalledOnce();
+    };
+
+    await run("continue");
+    expect(mocks.refreshBankResultsAfterQueue).not.toHaveBeenCalled();
+    await run("done");
+    expect(mocks.refreshBankResultsAfterQueue).toHaveBeenCalledTimes(1);
+    await run("paused");
+    expect(mocks.refreshBankResultsAfterQueue).toHaveBeenCalledTimes(2);
+    await run("continue", vi.fn().mockRejectedValue(new Error("synthetic")));
+    expect(mocks.refreshBankResultsAfterQueue).toHaveBeenCalledTimes(3);
   });
 });

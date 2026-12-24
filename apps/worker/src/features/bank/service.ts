@@ -263,6 +263,26 @@ export async function safelyRefreshBankResults(db: D1Database) {
   }
 }
 
+const WRITE_SETTLE_MS = 3_000;
+
+/** 連續寫入只由最後一次重算；等待期間版號再變動時，交給後面的寫入或 Cron。 */
+export async function refreshBankResultsAfterWrite(
+  db: D1Database,
+  waitForWrites = () =>
+    new Promise<void>((resolve) => setTimeout(resolve, WRITE_SETTLE_MS)),
+) {
+  try {
+    const before = await pendingRevision(db);
+    if (!before) return;
+    await waitForWrites();
+    if ((await pendingRevision(db))?.revision !== before.revision) return;
+  } catch {
+    console.error("[bank] 無法檢查交易計算版號，留待 Cron 補算");
+    return;
+  }
+  await safelyRefreshBankResults(db);
+}
+
 type TransactionWithResult = BankTransactionPageRow & {
   storedResult: BankResult | null;
 };

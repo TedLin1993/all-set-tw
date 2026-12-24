@@ -8,6 +8,7 @@ import { createTestD1 } from "../../helpers/d1";
 import { matchRefundsToPurchases } from "../../../src/features/bank/refund-matching";
 import {
   refreshBankResults,
+  refreshBankResultsAfterWrite,
   getBankRange,
 } from "../../../src/features/bank/service";
 
@@ -301,6 +302,35 @@ describe("退費分類（隔離 D1）", () => {
       classification: { refund: true },
     });
     expect(byId.get("bakery-refund")?.excludedFromCalculation).toBe(false);
+  });
+
+  it("連續寫入只由最後一次重算，前一次讓給後面的寫入", async () => {
+    await refreshBankResults(db);
+    const setCategory = (category: string) =>
+      db
+        .prepare(
+          "UPDATE classification_overrides SET category_id=? WHERE target_id='bakery'",
+        )
+        .bind(category)
+        .run();
+    try {
+      await setCategory("shopping");
+      await refreshBankResultsAfterWrite(db, async () => {
+        await setCategory("transport");
+      });
+      expect(await pendingRevision(db)).not.toBeNull();
+      await refreshBankResultsAfterWrite(db, async () => {});
+      expect(await pendingRevision(db)).toBeNull();
+      expect(
+        await db
+          .prepare(
+            "SELECT category_id FROM bank_transaction_results WHERE transaction_id='bakery'",
+          )
+          .first("category_id"),
+      ).toBe("transport");
+    } finally {
+      await setCategory("food");
+    }
   });
 
   it("跨月退款隨原始交易分類失效並重新發布", async () => {
