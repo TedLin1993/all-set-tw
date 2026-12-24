@@ -1,7 +1,7 @@
 import { bankHttpFailure, bankServiceReason } from "../bank-error";
-import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
-import { CtbcVerificationRequiredError } from "./errors";
-export { CtbcVerificationRequiredError } from "./errors";
+import type { SourceSyncError } from "../sync-error";
+import { CtbcConnectionError, CtbcVerificationRequiredError } from "./errors";
+export { CtbcConnectionError, CtbcVerificationRequiredError } from "./errors";
 import { fetchCtbcForeignDeposits } from "./foreign-deposits";
 import { fetchCtbcLoans } from "./loans";
 import type { SyncResult } from "../types";
@@ -21,10 +21,10 @@ import { isNoCreditCardMessage } from "../credit-card-status";
 const CTBC_IMP_ORIGIN = "https://eb.ctbcbank.com/IMP";
 const CTBC_APPLICATION = "EBMW_Adapter";
 const CTBC_RESOURCE_ENDPOINT = `${CTBC_IMP_ORIGIN}/api/adapters/${CTBC_APPLICATION}/resource/ebmwResource`;
-// Google Play Taiwan latest version, verified on 2026-11-28.
-const CTBC_APP_VERSION = "5.2.30";
-// UtilsService.getWebVersion() in the public Android 5.2.30 package.
-const CTBC_WEB_VERSION = "(1117)";
+// Google Play Taiwan latest version, verified on 2026-12-24.
+const CTBC_APP_VERSION = "5.2.31";
+// UtilsService.getWebVersion() in the public Android 5.2.31 package.
+const CTBC_WEB_VERSION = "(1208)";
 const CTBC_USER_AGENT =
   "Mozilla/5.0 (Linux; Android 15; Pixel 8 Build/AP3A.241005.015; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/130.0.6723.58 Mobile Safari/537.36";
 // MobileFirst client-credential value shipped in the public Android package.
@@ -110,20 +110,6 @@ type CtbcConnectorOptions = {
   onPendingSession?: (session: CtbcPendingSession | undefined) => Promise<void>;
 };
 
-export class CtbcConnectionError
-  extends Error
-  implements SourceSyncErrorSource
-{
-  constructor(message: string) {
-    super(message);
-    this.name = "CtbcConnectionError";
-  }
-
-  toSyncError(): SourceSyncError {
-    return { status: 502, code: "CTBC_CONNECTION_FAILED" };
-  }
-}
-
 export function requireCtbcCredentials(
   config: Pick<CtbcConfig, "userId" | "account" | "password">,
 ): CtbcCredentials {
@@ -196,7 +182,21 @@ export function classifyCtbcError(
   ) {
     return error;
   }
-  return new CtbcConnectionError("中國信託資料同步暫時無法完成。");
+  // Log the type and code positions only; the message may echo bank data.
+  console.warn(
+    JSON.stringify({
+      event: "ctbc_unexpected_error",
+      kind: error instanceof Error ? error.name : typeof error,
+      frames:
+        error instanceof Error
+          ? (error.stack ?? "").match(/^\s+at .+$/gm)?.slice(0, 3)
+          : undefined,
+    }),
+  );
+  return new CtbcConnectionError(
+    "中國信託同步失敗，處理資料時發生未預期的錯誤。",
+    { cause: error },
+  );
 }
 
 export function createCtbcConnector(
@@ -855,11 +855,13 @@ class CtbcMobileSession {
       );
     }
     const reason =
-      bankServiceReason(response.message) ?? bankServiceReason(response.desc);
+      bankServiceReason(response.message) ??
+      bankServiceReason(response.desc) ??
+      (isLogin && isCredentialRejection(response)
+        ? "銀行回報登入資料有誤或已被鎖定，請先以官方 App 確認"
+        : "銀行未提供可辨識的原因");
     throw new CtbcConnectionError(
-      reason
-        ? `中國信託同步失敗，${reason}。`
-        : "中國信託資料同步暫時無法完成。",
+      `中國信託${resourceStage(resource)}失敗，${reason}（代碼 ${safeBankCode(system, code || statusCode)}）。`,
     );
   }
 
@@ -882,7 +884,9 @@ class CtbcMobileSession {
         ? "missing"
         : /更新至最新版本/.test(desc)
           ? "app_update_prompt"
-          : "other",
+          : isCredentialRejection(response)
+            ? "credentials_rejected"
+            : "other",
       hasRsData: isRecord(response.rsData),
       verificationFlags: {
         deviceConfirmation: hasText(data.deviceBindBlackListCheckTimestamp),
@@ -899,6 +903,32 @@ class CtbcMobileSession {
       passwordChange: passwordChangeFlags(data),
     };
   }
+}
+
+function resourceStage(resource: string) {
+  if (resource === LOGIN_RESOURCE) return "登入";
+  if (resource.startsWith("/twrbm-deposit/")) return "存款查詢";
+  if (resource.startsWith("/twrbm-card/")) return "信用卡查詢";
+  return "資料查詢";
+}
+
+// 只判斷是否為帳密遭拒，不轉述銀行原文；提醒剩餘次數與已鎖定的文字相近，不細分。
+function isCredentialRejection(response: JsonRecord) {
+  return [response.message, response.desc].some(
+    (text) =>
+      typeof text === "string" &&
+      /(?:密碼|使用者代號|身分證字號)[^，。；！<]{0,12}(?:錯誤|有誤|不正確|不符|鎖定)/.test(
+        text,
+      ),
+  );
+}
+
+function safeBankCode(system: string, code: string) {
+  const parts = [system, code].map((part) => part.trim()).filter(Boolean);
+  return parts.length > 0 &&
+    parts.every((part) => /^[A-Za-z0-9_-]{1,20}$/.test(part))
+    ? parts.join("/")
+    : "未知";
 }
 
 function hasNoCtbcCreditCard(response: JsonRecord) {

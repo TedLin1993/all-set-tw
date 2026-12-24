@@ -1,7 +1,9 @@
 import { BANK_SYNC_MONTHS } from "../sync-window";
+import { CtbcConnectionError, CtbcVerificationRequiredError } from "./errors";
 type Json = Record<string, unknown>;
 type Request = (resource: string, data: Json) => Promise<Json>;
-const invalid = () => new Error("中國信託信用卡明細或分頁完整性無法確認。");
+const invalid = () =>
+  new CtbcConnectionError("中國信託信用卡明細或分頁完整性無法確認。");
 const record = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as Json)
@@ -27,8 +29,16 @@ async function query(
   let response: Json;
   try {
     response = await request(resource, data);
-  } catch {
-    throw new Error("中國信託信用卡明細查詢未完成。");
+  } catch (error) {
+    // Keep the bank's own failure reason or verification requirement.
+    if (
+      error instanceof CtbcConnectionError ||
+      error instanceof CtbcVerificationRequiredError
+    )
+      throw error;
+    throw new CtbcConnectionError("中國信託信用卡明細查詢未完成。", {
+      cause: error,
+    });
   }
   const body = record(response.rsData);
   // qu006's official error handler explicitly treats 8888 as no unbilled data.
