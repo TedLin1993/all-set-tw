@@ -6,6 +6,8 @@
 
 **ALL SET — 自動同步銀行、信用卡、投資與電子發票的自架個人財務整合工具。**
 
+**[看介紹與示範影片](https://tedlin1993.github.io/all-set-tw/)**
+
 [![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
 使用 [Cloudflare 免費方案](https://developers.cloudflare.com/workers/platform/pricing/) 即可使用全部功能，無需自行準備伺服器。每日用量受免費額度限制。
@@ -96,38 +98,46 @@
 
 本專案使用的 Workers、D1、Queues、Workers AI 與 Browser Run 均提供免費額度。各項免費額度並非無限；超過服務限制時，相關功能可能暫停至額度重置。
 
-### 部署前準備：註冊帳號
+不用寫程式，也不用買主機，照著四個步驟按就可以。建議用電腦操作，設定好之後手機也能看。
 
-請先註冊並登入以下兩個帳號；已有帳號可直接登入：
+### 步驟一：註冊兩個免費帳號
 
-- [Cloudflare 帳號](https://dash.cloudflare.com/sign-up)：用來部署網站、儲存金融資料與設定登入保護。
-- [GitHub 帳號](https://github.com/signup)：用來存放部署用的程式碼。
+- [Cloudflare](https://dash.cloudflare.com/sign-up)：用來放你的網站和資料。
+- [GitHub](https://github.com/signup)：用來放程式的副本。
 
-### 步驟一：一鍵部署
+已經有帳號就直接登入。
 
-點擊下方按鈕。Cloudflare 會在你的 GitHub 帳號建立新的 repository、自動建立 D1 Database，並部署至 Cloudflare Workers：
+### 步驟二：按下部署按鈕
+
+「部署」就是把程式安裝到你的 Cloudflare 帳號：
 
 [![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/TedLin1993/all-set-tw)
 
-首次使用時，依畫面透過 **Git account → New Github Connection → Install & Authorize** 授權 Cloudflare 存取 GitHub。
+第一次要讓 Cloudflare 連接 GitHub：點 **Git account**，選 **New GitHub connection**（下圖橘框），再照 GitHub 的畫面同意授權。
 
-開啟 **Protect with Cloudflare Access**，設定：
+上方如果出現 **Upgrade now!**，不用理它，免費方案就能用。
 
-- **Scope：All traffic**，保護正式與預覽部署
-- **Authentication policy：Cloudflare account**，限定你的 Cloudflare 帳戶成員登入
-- **Session duration**：可保留預設 **24 hours**；想延長可選 **7 days**
+<img src="images/deploy-github-connect.png" alt="Cloudflare 部署表單：展開 Git account 選單，選 New GitHub connection" width="500">
 
-<img src="images/deploy-access-on-create.png" alt="Access 套用至 All traffic 並選擇 Cloudflare account" width="700">
+### 步驟三：打開登入保護，再按 Deploy
 
-確認後點擊 **Deploy**，頁面會自動跳轉至 **Builds**。登入驗證設定會自動取得，後續更新也會沿用。
+在同一頁開啟 **Protect with Cloudflare Access**，這一步讓網站只有你能打開，請不要略過：
 
-### 步驟二：確認部署
+- **Scope** 改選 **All traffic**
+- **Authentication policy** 選 **Cloudflare account**
+- **Session duration** 是登入後多久要重新登入，可保留預設的 **24 hours**，想久一點可選 **7 days**
 
-1. 等該次 build 顯示成功後，點擊右上角的 **Visit** 開啟 Worker 的 `workers.dev` 網址；若未出現 **Visit** 按鈕，請先重新整理 Worker 頁面
-2. 進入網站後，前往「設定 → 資料來源」，按「新增資料來源」選擇機構並設定連接器
-3. 點擊同步以取得最新資料
+選好會像這樣，再按 **Deploy**：
 
-<a href="images/deploy-success.png"><img src="images/deploy-success.png" alt="Cloudflare build 成功畫面與右上角的 Visit 按鈕" width="700"></a>
+<img src="images/deploy-access-on-create.png" alt="開啟登入保護，選擇 All traffic 與 Cloudflare account" width="500">
+
+### 步驟四：打開網站，加入你的銀行
+
+1. 部署約需幾分鐘。完成後先重新整理頁面，右上角才會出現 **Visit** 按鈕，按下去打開網站
+2. 到「設定 → 資料來源」，按「新增資料來源」加入銀行或電子發票
+3. 按同步，取得最新資料
+
+<a href="images/deploy-success.png"><img src="images/deploy-success.png" alt="Cloudflare 部署成功畫面與右上角的 Visit 按鈕" width="700"></a>
 
 部署後可[延長登入期限](docs/005-deployment.md#延長登入期限)。登入遇到問題或需要更新版本時，請參考[進階部署與更新](docs/005-deployment.md)。
 

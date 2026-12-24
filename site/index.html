@@ -1,0 +1,2657 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>不用記帳 · ALL SET</title>
+    <meta
+      name="description"
+      content="自動把銀行、信用卡、投資和電子發票整理在同一頁。免費、開源，資料放在你自己的帳號裡。"
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="zh_TW" />
+    <meta property="og:site_name" content="不用記帳 · ALL SET" />
+    <meta property="og:title" content="不用記帳，也知道錢去哪了" />
+    <meta
+      property="og:description"
+      content="自動把銀行、信用卡、投資和電子發票整理在同一頁。免費、開源，資料放在你自己的帳號裡。"
+    />
+    <meta
+      property="og:url"
+      content="https://tedlin1993.github.io/all-set-tw/"
+    />
+    <meta
+      property="og:image"
+      content="https://tedlin1993.github.io/all-set-tw/og.png"
+    />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="theme-color" content="#123f66" />
+    <link rel="canonical" href="https://tedlin1993.github.io/all-set-tw/" />
+    <link rel="icon" href="icon.png" />
+    <link rel="apple-touch-icon" href="icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Huninn&family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;700&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light;
+        --deep: #123f66;
+        --blue: #1d6299;
+        --sky: #d9eaf6;
+        --orange: #f7922f;
+        --ink: #14283a;
+        --soft: #4a6073;
+        --line: #cfdce6;
+        --round: "Huninn", "PingFang TC", "Microsoft JhengHei", sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-behavior: smooth;
+        scroll-padding-top: 24px;
+      }
+      body {
+        position: relative;
+        margin: 0;
+        background: #fff;
+        color: var(--ink);
+        font:
+          16px/1.75 "Noto Sans TC",
+          "PingFang TC",
+          "Microsoft JhengHei",
+          sans-serif;
+        overflow-x: clip;
+      }
+      h1,
+      h2,
+      h3,
+      p,
+      ul,
+      ol,
+      dl,
+      dd,
+      figure {
+        margin: 0;
+        padding: 0;
+      }
+      ul,
+      ol {
+        list-style: none;
+      }
+      img,
+      svg {
+        display: block;
+        max-width: 100%;
+        height: auto;
+      }
+      a {
+        color: var(--blue);
+        text-underline-offset: 4px;
+      }
+      :focus-visible {
+        outline: 3px solid var(--orange);
+        outline-offset: 3px;
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: var(--round);
+        font-weight: 400;
+        text-wrap: balance;
+        word-break: keep-all;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: clamp(36px, 5vw, 60px);
+        line-height: 1.25;
+      }
+      h2 {
+        font-size: clamp(29px, 3.6vw, 42px);
+        line-height: 1.3;
+      }
+      h3 {
+        font-size: 22px;
+        line-height: 1.4;
+      }
+      .band {
+        padding: clamp(56px, 7vw, 104px) max(20px, calc((100vw - 1160px) / 2));
+      }
+      .lead {
+        max-width: 40em;
+        margin-top: 14px;
+        text-wrap: pretty;
+        color: var(--soft);
+        font-size: 17px;
+      }
+      .note {
+        color: var(--soft);
+        font-size: 14px;
+      }
+      .cta {
+        display: inline-flex;
+        align-items: center;
+        min-height: 52px;
+        padding: 10px 28px;
+        border-radius: 14px;
+        background: var(--orange);
+        color: #14283a;
+        font-size: 18px;
+        font-weight: 700;
+        text-decoration: none;
+      }
+      .cta:hover {
+        background: #ffa851;
+      }
+
+      /* 首屏 */
+      .hero {
+        position: relative;
+        background: var(--deep);
+        color: #fff;
+        overflow: hidden;
+      }
+      .facets {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+      }
+      nav,
+      .hero-in {
+        position: relative;
+        margin: auto;
+        max-width: 1200px;
+        padding: 0 20px;
+      }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        padding-top: 18px;
+      }
+      nav a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: #fff;
+        font-size: 15px;
+        text-decoration: none;
+      }
+      nav a:hover {
+        text-decoration: underline;
+      }
+      nav .brand {
+        gap: 10px;
+        margin-right: auto;
+        font: 22px/1 var(--round);
+        white-space: nowrap;
+      }
+      .brand img,
+      .coffee svg,
+      .gh svg {
+        flex: none;
+      }
+      .brand span {
+        line-height: 1.2;
+      }
+      .brand small {
+        display: block;
+        margin-top: 2px;
+        color: #bcd6e9;
+        font:
+          500 11px/1.2 Inter,
+          sans-serif;
+        letter-spacing: 0.2em;
+      }
+      .brand img {
+        width: 40px;
+        padding: 3px;
+        border-radius: 11px;
+        background: #fff;
+      }
+      .hero-in {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        align-items: center;
+        gap: 24px;
+      }
+      .hero-in > div {
+        padding-bottom: 28px;
+      }
+      .hero .cta {
+        margin-top: 32px;
+      }
+      .art {
+        width: 100%;
+        max-width: 580px;
+        margin: 6px auto 0;
+        align-self: end;
+      }
+
+      /* 介紹影片 */
+      .film {
+        padding-bottom: 0;
+        text-align: center;
+      }
+      .film video {
+        display: block;
+        width: 100%;
+        max-width: 1000px;
+        height: auto;
+        aspect-ratio: 16 / 9;
+        margin: 32px auto 14px;
+        border-radius: 16px;
+        background: var(--deep);
+        box-shadow: 0 24px 60px -30px #123f6680;
+      }
+
+      /* App 畫面片段：字級、顏色與間距比照 App 手機版 */
+      .ui {
+        container-type: inline-size;
+        width: 100%;
+        max-width: 390px;
+        padding: 16px;
+        border-radius: 16px;
+        background: #f7f7f2;
+        color: #4f5d69;
+        font:
+          13px/20px Inter,
+          "Noto Sans TC",
+          "PingFang TC",
+          "Microsoft JhengHei",
+          sans-serif;
+        text-align: left;
+      }
+      .ui.white {
+        padding: 20px;
+        background: #fff;
+      }
+      .ui b,
+      .ui strong,
+      .ui em,
+      .ui .t {
+        color: #1f2933;
+        font-weight: 600;
+        font-style: normal;
+      }
+      .ui em {
+        font-weight: 500;
+      }
+      .ui strong,
+      .ui .t {
+        font-size: 16px;
+        line-height: 24px;
+      }
+      .ui small {
+        font-size: 12px;
+        line-height: 16px;
+      }
+      .ui .in b {
+        color: #556b2f;
+      }
+      .ui .t.out,
+      .ui .big.out,
+      .ui .amt.out b {
+        color: #b75b45;
+      }
+      .ui .i {
+        flex: none;
+        width: 16px;
+        height: 16px;
+        fill: none;
+        stroke: currentColor;
+        stroke-width: 2;
+        stroke-linecap: round;
+        stroke-linejoin: round;
+      }
+      .ui i {
+        flex: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 50%;
+      }
+      .ui .grow {
+        flex: 1;
+      }
+      .ui .head {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 8px;
+      }
+      .ui .head.start {
+        justify-content: start;
+      }
+      .ui .head div > span {
+        display: block;
+      }
+
+      .ui .day {
+        display: flex;
+        justify-content: space-between;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #1f293333;
+      }
+      .ui .row + .day {
+        margin-top: 20px;
+      }
+      .ui .row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 12px 0;
+      }
+      .ui .row + .row {
+        border-top: 1px solid #1f293314;
+      }
+      /* 圈出右邊明細對應的那一筆，顏色同箭頭 */
+      .ui .focus {
+        position: relative;
+      }
+      .ui .focus::after {
+        content: "";
+        position: absolute;
+        inset: 4px -8px;
+        border: 2px solid var(--orange);
+        border-radius: 10px;
+      }
+      .ui .row b {
+        display: block;
+        font-size: 14px;
+      }
+      .ui .row small,
+      .ui .row .grow > span,
+      .ui .row .amt span {
+        display: block;
+      }
+      .ui .meta {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        margin-top: 4px;
+        font-size: 12px;
+        line-height: 16px;
+        white-space: nowrap;
+      }
+      .ui .meta i {
+        width: 7px;
+        height: 7px;
+      }
+      .ui .meta > :not(.cut) {
+        flex: none;
+      }
+      .ui .cut {
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      .ui .amt {
+        flex: none;
+        text-align: right;
+      }
+      .ui .amt small {
+        margin-top: 4px;
+      }
+
+      .ui .src {
+        margin-top: 12px;
+        padding: 14px 16px;
+        border-radius: 12px;
+        background: #3e6f7c1a;
+      }
+      .ui .src > * {
+        display: block;
+      }
+      .ui .src b {
+        color: #3e6f7c;
+      }
+      .ui .src strong {
+        margin: 3px 0;
+      }
+      .ui .src.bill {
+        background: #b75b451a;
+      }
+      .ui .src.bill b {
+        color: #b75b45;
+      }
+      .ui .t.line {
+        margin-top: 20px;
+        padding-top: 20px;
+        border-top: 1px solid #1f29331a;
+      }
+      .ui .item {
+        display: flex;
+        padding: 14px 0;
+      }
+      .ui .item + .item {
+        padding-bottom: 0;
+        border-top: 1px solid #1f29331a;
+      }
+      .ui .item .grow > * {
+        display: block;
+      }
+      .ui .item .grow strong {
+        font-weight: 500;
+      }
+
+      .ui .total {
+        margin: 4px 0 10px;
+        color: #1f2933;
+        font-size: 32px;
+        font-weight: 700;
+        line-height: 40px;
+        letter-spacing: -0.01em;
+      }
+      .ui .debt {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0 20px;
+      }
+      .ui .bar {
+        display: flex;
+        margin: 18px 0;
+        border-radius: 4px;
+        overflow: hidden;
+      }
+      .ui .bar i {
+        width: auto;
+        border-radius: 0;
+      }
+      .ui .tri {
+        display: grid;
+        grid-template-columns: repeat(3, auto);
+        justify-content: space-between;
+        gap: 8px;
+        white-space: nowrap;
+      }
+      .ui .tri b {
+        display: block;
+        margin: 2px 0;
+        font-size: 18px;
+        line-height: 28px;
+      }
+      .ui .k {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .ui .k .i {
+        width: 14px;
+        height: 14px;
+      }
+
+      .ui .pay {
+        display: grid;
+        grid-template-columns: auto 1fr auto auto;
+        align-items: center;
+        gap: 12px;
+        margin-top: 12px;
+        padding: 14px 12px;
+        border: 1px solid #1f29331a;
+        border-radius: 16px;
+        background: #fff;
+      }
+      .ui .pay b {
+        display: block;
+        font-size: 14px;
+      }
+      .ui .pay .grow span {
+        display: block;
+        margin-top: 3px;
+      }
+      .ui .due span {
+        display: block;
+        margin-top: 3px;
+      }
+      .ui .due b {
+        color: #3e6f7c;
+        font-weight: 500;
+      }
+      .ui .rest {
+        grid-column: 2 / -1;
+      }
+      .ui .rest b {
+        margin-top: 10px;
+        color: #3e6f7c;
+        font-size: 13px;
+        font-weight: 500;
+      }
+
+      .ui .big {
+        font-size: 18px;
+      }
+      .ui .donut {
+        position: relative;
+        width: 152px;
+        margin: 16px auto 14px;
+      }
+      .ui .donut svg {
+        display: block;
+        width: 100%;
+      }
+      .ui .donut path {
+        stroke: #f7f7f2;
+        stroke-width: 2;
+      }
+      .ui .donut div {
+        position: absolute;
+        inset: 0;
+        display: grid;
+        place-content: center;
+        text-align: center;
+      }
+      .ui .donut b {
+        color: #3e6f7c;
+        font-size: 12px;
+      }
+      .ui .donut span {
+        color: #1f2933;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .ui .cat {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 4px;
+      }
+      .ui .cat i {
+        width: 10px;
+        height: 10px;
+      }
+      .ui .cat b {
+        flex: 1;
+        font-size: 14px;
+      }
+      .ui .cat span {
+        text-align: right;
+      }
+      .ui .cat em {
+        display: block;
+      }
+
+      .ui .bar2 {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .ui .field {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 46px;
+        padding: 0 12px;
+        border: 1px solid #dbe0e6;
+        border-radius: 6px;
+        color: #1f2933;
+        font-size: 16px;
+        white-space: nowrap;
+      }
+      .ui .btn {
+        gap: 4px;
+        padding: 0 10px;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .ui .dark {
+        padding: 0 15px;
+        border-color: #1f2933;
+        background: #1f2933;
+        color: #fff;
+      }
+      .ui .q {
+        margin: 14px 0 12px;
+        color: #1f2933;
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 28px;
+      }
+      .ui .chips {
+        margin-bottom: 12px;
+      }
+      .ui .chips .field {
+        gap: 8px;
+        height: 42px;
+        padding: 0 14px;
+      }
+      .ui .chip {
+        padding: 11px 12px;
+        border-radius: 99px;
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      .ui .chip.on {
+        background: #3e6f7c1a;
+        color: #3e6f7c;
+      }
+      .ui .t + .day {
+        margin-top: 10px;
+      }
+      .ui mark {
+        border-radius: 4px;
+        background: #3e6f7c26;
+        color: inherit;
+      }
+      .ui .hit {
+        align-items: end;
+      }
+      .ui .hit .i {
+        margin-bottom: 14px;
+      }
+      .ui .hit .amt {
+        align-self: stretch;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding-bottom: 12px;
+      }
+      .ui .hit .grow > span {
+        margin-top: 6px;
+      }
+
+      /* 卡片很窄時（小手機、平板三欄） */
+      @container (max-width: 325px) {
+        .ui .hit .amt span {
+          font-size: 12px;
+        }
+      }
+      @container (max-width: 300px) {
+        .ui .when,
+        .ui .field.opt {
+          display: none;
+        }
+        .ui .tri {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 6px;
+        }
+        .ui .tri > div {
+          display: grid;
+          grid-template-columns: 1fr auto 100px;
+          align-items: center;
+        }
+        .ui .tri .p {
+          text-align: right;
+        }
+        .ui .pay {
+          gap: 6px;
+          padding: 12px 8px;
+        }
+        .ui .pay b {
+          font-size: 13px;
+        }
+        .ui .pay > .i {
+          display: none;
+        }
+        .ui .chips .chip:not(.on) {
+          display: none;
+        }
+        .ui .pay span {
+          font-size: 12px;
+        }
+      }
+      @media (max-width: 380px) {
+        .ui.white {
+          padding: 16px;
+        }
+      }
+
+      /* 發票配對 */
+      .match {
+        display: grid;
+        grid-template-columns: minmax(0, 390px) 72px minmax(0, 390px);
+        align-items: center;
+        justify-content: center;
+        gap: 24px 40px;
+        margin-top: 44px;
+      }
+      .match .ui {
+        border: 1px solid var(--line);
+        box-shadow: 0 24px 60px -30px #123f6680;
+      }
+      figcaption {
+        margin-top: 14px;
+        color: var(--soft);
+        font-size: 15px;
+        text-align: center;
+      }
+      .join {
+        width: 72px;
+        margin: auto;
+      }
+
+      /* 打開就有答案 */
+      .asks {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .ask {
+        padding: clamp(32px, 3.4vw, 52px) clamp(20px, 2.6vw, 44px);
+        background: var(--sky);
+      }
+      .ask h3 {
+        margin-bottom: 18px;
+        word-break: keep-all;
+        font-size: 24px;
+      }
+      .ask .ui {
+        box-shadow: 0 18px 40px -26px #123f6680;
+      }
+      .ask:nth-child(2) {
+        grid-row: 2;
+        background: #eef5fa;
+      }
+      .ask:nth-child(n + 3) {
+        grid-row: 1 / span 2;
+      }
+      .ask:nth-child(3) {
+        grid-column: 2;
+        background: #fff0dd;
+      }
+      .ask:nth-child(4) {
+        grid-column: 3;
+      }
+
+      /* 活動整頁畫面：寬的時候是電腦版，窄的時候是手機版 */
+      .ui.app {
+        max-width: none;
+        padding: 0;
+        border-radius: 0;
+      }
+      .app-in {
+        display: grid;
+        grid-template-columns: 200px minmax(0, 1fr);
+      }
+      .app .slim,
+      .app .dock {
+        display: none;
+      }
+      .app .side {
+        padding: 24px 16px;
+        background: #1f2933;
+        color: #b9c0c6;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .app .side strong {
+        display: block;
+        padding: 0 12px;
+        color: #fff;
+        font-size: 18px;
+      }
+      .app .side small {
+        display: block;
+        margin: 2px 0 24px;
+        padding: 0 12px;
+        color: #7fb0bc;
+        letter-spacing: 0.2em;
+      }
+      .app .side span {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 4px;
+        padding: 12px;
+        border-radius: 8px;
+      }
+      .app .side .i {
+        width: 20px;
+        height: 20px;
+      }
+      .app .side .on {
+        background: #ffffff1c;
+        color: #fff;
+      }
+      .app .top {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        padding: 18px 28px;
+        border-bottom: 1px solid #1f29331a;
+        font-size: 14px;
+        line-height: 24px;
+      }
+      .app .title {
+        color: #1f2933;
+        font-size: 26px;
+        font-weight: 600;
+        line-height: 34px;
+      }
+      .app .pill {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        height: 40px;
+        padding: 0 14px;
+        border-radius: 99px;
+        background: #3e6f7c1a;
+        color: #3e6f7c;
+        font-weight: 600;
+        white-space: nowrap;
+      }
+      .app .round {
+        width: 40px;
+        padding: 0;
+        background: #f0f0eb;
+        color: #1f2933;
+      }
+      .app .body {
+        padding: 26px 28px 20px;
+      }
+      .app .field.grow {
+        justify-content: start;
+        color: #67737e;
+        font-size: 14px;
+      }
+      .app .month {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        margin: 22px 0 14px;
+      }
+      .app .month .t {
+        display: block;
+      }
+      .app .pick {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+      .app .pick b {
+        font-size: 18px;
+        line-height: 28px;
+      }
+      .app .pick .i:first-child {
+        margin-right: 14px;
+      }
+      .app .pick .i:last-child {
+        margin-left: 14px;
+        opacity: 0.35;
+      }
+      .app .sum {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .app .sum span {
+        display: block;
+        color: #1f2933;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      .app .sum b {
+        font-size: 24px;
+        line-height: 34px;
+      }
+      .app .sum .out b {
+        color: #b75b45;
+      }
+      .app .also {
+        display: flex;
+        justify-content: space-between;
+        margin-top: 16px;
+        padding: 14px 0;
+        border-top: 1px solid #1f293314;
+      }
+      .app .also b,
+      .app .tab b {
+        color: #3e6f7c;
+      }
+      .app .tabs {
+        display: flex;
+        justify-content: space-between;
+        margin: 8px 0 28px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid #1f29331a;
+        color: #67737e;
+        font-size: 14px;
+        font-weight: 500;
+        text-align: center;
+      }
+      .app .tab,
+      .app .seg {
+        display: flex;
+      }
+      .app .tab > * {
+        width: 92px;
+        padding: 11px 0;
+      }
+      .app .tab b {
+        border-bottom: 2px solid #3e6f7c;
+      }
+      .app .seg {
+        padding: 4px;
+        border-radius: 6px;
+        background: #f0f0eb;
+      }
+      .app .seg > * {
+        padding: 8px 20px;
+        border-radius: 4px;
+        white-space: nowrap;
+      }
+      .app .seg b {
+        background: #f7f7f2;
+        color: inherit;
+        font-weight: 500;
+      }
+      .app .tx {
+        display: grid;
+        grid-template-columns:
+          44px minmax(0, 1.5fr) minmax(0, 0.8fr) minmax(0, 1.2fr)
+          92px 16px;
+        align-items: center;
+        column-gap: 12px;
+        min-height: 66px;
+        padding: 10px 0;
+      }
+      .app .tx + .tx {
+        border-top: 1px solid #1f293314;
+      }
+      .app .tx + .day {
+        margin-top: 20px;
+      }
+      .app .tx b {
+        font-size: 14px;
+      }
+      .app .kind {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #1f2933;
+      }
+      .app .kind i {
+        width: 7px;
+        height: 7px;
+      }
+      .app .acct span,
+      .app .amt > * {
+        display: block;
+      }
+      .app .acct span:first-child {
+        color: #1f2933;
+        font-size: 14px;
+      }
+      .app .amt small {
+        font-size: 13px;
+      }
+
+      @container (max-width: 900px) {
+        .app-in {
+          grid-template-columns: 140px minmax(0, 1fr);
+        }
+        .app .side {
+          padding-inline: 10px;
+        }
+        .app .top,
+        .app .body {
+          padding-inline: 20px;
+        }
+        .app .seg > * {
+          padding-inline: 13px;
+        }
+        .app .tab > * {
+          width: 72px;
+        }
+      }
+      @container (max-width: 600px) {
+        .app-in {
+          display: block;
+        }
+        .app .side,
+        .app .wide {
+          display: none;
+        }
+        .app .slim {
+          display: inline;
+        }
+        .app .top {
+          padding: 12px 16px;
+        }
+        .app .title {
+          font-size: 22px;
+        }
+        .app .body {
+          padding: 14px 16px 18px;
+        }
+        .app .month {
+          justify-content: center;
+          margin: 12px 0;
+        }
+        .app .sum b {
+          font-size: 14px;
+          line-height: 22px;
+        }
+        .app .sum span {
+          font-size: 13px;
+          font-weight: 400;
+        }
+        .app .also {
+          margin-top: 10px;
+          padding: 10px 0;
+        }
+        .app .tabs {
+          display: block;
+          margin: 0 0 20px;
+          padding: 0;
+          border: 0;
+        }
+        .app .tab {
+          margin-bottom: 8px;
+          border-bottom: 1px solid #1f29331a;
+        }
+        .app .tab > *,
+        .app .seg > * {
+          flex: 1;
+          width: auto;
+        }
+        .app .seg > * {
+          padding-inline: 0;
+        }
+        .app .tx {
+          grid-template:
+            "name name name amt go" auto "time kind acct amt go" auto / auto auto minmax(
+              0,
+              1fr
+            )
+            auto 16px;
+          gap: 4px 0;
+          min-height: 0;
+          padding: 12px 0;
+        }
+        .app .name {
+          grid-area: name;
+        }
+        .app .time {
+          grid-area: time;
+        }
+        .app .time:not(:empty) {
+          margin-right: 6px;
+        }
+        .app .kind {
+          grid-area: kind;
+          margin-right: 6px;
+          font-weight: 500;
+        }
+        .app .acct {
+          grid-area: acct;
+          overflow: hidden;
+          text-overflow: ellipsis;
+          white-space: nowrap;
+        }
+        .app .acct span,
+        .app .acct span:first-child {
+          display: inline;
+          color: inherit;
+          font-size: inherit;
+        }
+        .app .acct span + span::before {
+          content: " · ";
+        }
+        .app .time,
+        .app .kind,
+        .app .acct,
+        .app .amt small {
+          font-size: 12px;
+          line-height: 16px;
+        }
+        .app .amt {
+          grid-area: amt;
+          padding-left: 8px;
+        }
+        .app .amt small {
+          margin-top: 4px;
+        }
+        .app .tx .i {
+          grid-area: go;
+          justify-self: end;
+        }
+        .app .dock {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
+          padding: 6px 10px 8px;
+          background: #1f2933;
+          color: #b9c0c6;
+          font-size: 11px;
+          font-weight: 500;
+          line-height: 16px;
+          text-align: center;
+        }
+        .app .dock span {
+          padding: 6px 0;
+          border-radius: 8px;
+        }
+        .app .dock .i {
+          display: block;
+          width: 20px;
+          height: 20px;
+          margin: 0 auto 3px;
+        }
+        .app .dock .on {
+          background: #ffffff1c;
+          color: #fff;
+        }
+      }
+      @container (max-width: 325px) {
+        .app .pill:not(.round) {
+          gap: 5px;
+          padding: 0 11px;
+        }
+        .app .sum {
+          grid-template-columns: repeat(3, auto);
+          justify-content: space-between;
+        }
+        .app .sum b {
+          font-size: 12px;
+        }
+      }
+
+      /* 畫面 */
+      .shot {
+        margin-top: 40px;
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        overflow: hidden;
+        box-shadow: 0 24px 60px -30px #123f6680;
+      }
+      .more {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 28px 32px;
+        margin-top: 44px;
+      }
+      .more p {
+        margin-top: 6px;
+        color: var(--soft);
+      }
+
+      /* 支援來源 */
+      #sources {
+        background: var(--sky);
+      }
+      #sources h3 {
+        margin: 40px 0 10px;
+      }
+      .banks {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        column-gap: 40px;
+      }
+      .banks li {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        gap: 0 12px;
+        padding: 11px 0;
+        border-top: 1px solid #aac8dc;
+      }
+      .banks b {
+        font-weight: 700;
+      }
+      .banks span {
+        color: #3d566a;
+        font-size: 14px;
+        line-height: 28px;
+      }
+      #sources .note {
+        max-width: 60em;
+        margin-top: 24px;
+        color: #3d566a;
+      }
+
+      /* 安全 */
+      .qa {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 36px 64px;
+        margin-top: 44px;
+      }
+      .qa dt {
+        font: 22px/1.45 var(--round);
+      }
+      .qa dd {
+        margin-top: 8px;
+        color: var(--soft);
+      }
+
+      /* 開始使用 */
+      #start {
+        background: var(--sky);
+      }
+      #start .lead,
+      #start .note {
+        color: #3d566a;
+      }
+      .steps {
+        margin-top: 44px;
+      }
+      .steps ol {
+        counter-reset: s;
+      }
+      .steps li {
+        position: relative;
+        padding: 0 0 34px 64px;
+        counter-increment: s;
+      }
+      .steps li::before {
+        content: counter(s);
+        position: absolute;
+        left: 0;
+        top: -4px;
+        width: 42px;
+        height: 42px;
+        border-radius: 12px;
+        background: var(--orange);
+        color: var(--ink);
+        font: 24px/42px var(--round);
+        text-align: center;
+      }
+      .steps li:not(:last-child)::after {
+        content: "";
+        position: absolute;
+        left: 20px;
+        top: 46px;
+        bottom: 12px;
+        width: 2px;
+        background: #aac8dc;
+      }
+      .steps li p {
+        margin-top: 6px;
+        color: #3d566a;
+      }
+      .steps .pic {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 400px;
+        gap: 20px 56px;
+        align-items: start;
+      }
+      .steps .cta {
+        margin-top: 16px;
+      }
+      .steps .visit {
+        margin-top: 16px;
+        border-radius: 10px;
+      }
+      .steps figure img {
+        border-radius: 14px;
+        box-shadow: 0 18px 40px -26px #123f6680;
+      }
+      .ring {
+        position: relative;
+      }
+      .ring::after {
+        content: "";
+        position: absolute;
+        inset: 80.3% 6% 11.3% 6%;
+        border: 3px solid var(--orange);
+        border-radius: 8px;
+      }
+      .steps figcaption {
+        margin-top: 12px;
+        color: #3d566a;
+        font-size: 14px;
+      }
+
+      /* 回到最上層：捲過第一個畫面才出現 */
+      .up {
+        position: absolute;
+        z-index: 5;
+        top: 150vh;
+        right: 20px;
+        bottom: 20px;
+        display: flex;
+        align-items: flex-end;
+        pointer-events: none;
+      }
+      .up a {
+        position: sticky;
+        bottom: 20px;
+        display: grid;
+        place-items: center;
+        width: 48px;
+        height: 48px;
+        border: 2px solid #fff;
+        border-radius: 50%;
+        background: var(--deep);
+        color: #fff;
+        box-shadow: 0 8px 20px -8px #123f66;
+        pointer-events: auto;
+      }
+      .up a:hover {
+        background: var(--blue);
+      }
+
+      /* 先知道 */
+      .know {
+        display: grid;
+        grid-template-columns: minmax(0, 4fr) minmax(0, 7fr);
+        gap: 24px 64px;
+      }
+      .know li {
+        padding: 16px 0;
+        border-top: 1px solid var(--line);
+      }
+      .know li:last-child {
+        border-bottom: 1px solid var(--line);
+      }
+
+      footer {
+        background: #ffd9a8;
+      }
+      footer.band {
+        padding-block: 48px;
+      }
+      .foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 12px 20px;
+      }
+      .foot strong {
+        margin-right: auto;
+        font: 24px/1.5 var(--round);
+      }
+      .foot a {
+        display: inline-flex;
+        align-items: center;
+        min-height: 44px;
+        color: var(--ink);
+      }
+      footer p {
+        max-width: 72em;
+        margin-top: 18px;
+        font-size: 14px;
+      }
+
+      /* 贊助與 GitHub 按鈕 */
+      a.coffee,
+      a.gh {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        min-height: 44px;
+        padding: 8px 18px;
+        border-radius: 14px;
+        background: #fff;
+        color: var(--deep);
+        font-size: 16px;
+        font-weight: 700;
+        text-decoration: none;
+        white-space: nowrap;
+      }
+      a.gh {
+        background: transparent;
+        box-shadow: inset 0 0 0 2px currentColor;
+        color: #fff;
+      }
+      nav a.gh {
+        margin-right: -14px;
+      }
+      a.gh:hover {
+        background: #ffffff26;
+        text-decoration: none;
+      }
+      a.coffee:hover {
+        background: var(--sky);
+        text-decoration: none;
+      }
+      .foot a.gh {
+        color: var(--deep);
+      }
+      .foot a.coffee,
+      .foot a.gh {
+        min-height: 52px;
+        padding: 10px 26px;
+        font-size: 18px;
+      }
+      .foot a.coffee {
+        background: var(--deep);
+        color: #fff;
+      }
+      .foot .star {
+        fill: var(--orange);
+        stroke: var(--deep);
+        stroke-width: 1.8;
+        stroke-linejoin: round;
+      }
+      .foot a.coffee:hover {
+        background: var(--blue);
+      }
+
+      @media (max-width: 900px) {
+        .more,
+        .banks {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .steps .pic {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .steps figure {
+          max-width: 400px;
+        }
+        .steps + .note {
+          margin-top: 24px;
+        }
+        .asks {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .ask:nth-child(n) {
+          grid-area: auto;
+        }
+        .hero-in {
+          padding-top: 28px;
+        }
+        nav .wide {
+          display: none;
+        }
+      }
+      @media (max-width: 720px) {
+        /* 橘色往下移，避免壓到文字 */
+        .facets {
+          height: 150%;
+        }
+        .hero-in,
+        .qa,
+        .know {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .art {
+          max-width: 430px;
+        }
+        .match,
+        .asks {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .match figure {
+          width: 100%;
+          max-width: 390px;
+          margin-inline: auto;
+        }
+        .join {
+          width: 56px;
+          transform: rotate(90deg);
+        }
+      }
+      @media (max-width: 760px) {
+        .shot {
+          max-width: 390px;
+          margin-inline: auto;
+        }
+      }
+      @media (max-width: 520px) {
+        nav {
+          gap: 10px;
+        }
+        nav a.gh {
+          margin-right: 0;
+          width: 44px;
+          padding: 0;
+          justify-content: center;
+        }
+        nav .gh span {
+          display: none;
+        }
+        nav a.coffee {
+          gap: 6px;
+          padding-inline: 12px;
+          font-size: 15px;
+        }
+        .more,
+        .banks {
+          grid-template-columns: minmax(0, 1fr);
+        }
+      }
+      @media (max-width: 420px) {
+        nav .coffee svg {
+          display: none;
+        }
+      }
+      @media (max-width: 350px) {
+        .steps .cta {
+          padding-inline: 16px;
+        }
+        nav a.brand {
+          gap: 7px;
+          font-size: 19px;
+        }
+        .brand img {
+          width: 32px;
+        }
+        nav a.coffee {
+          padding-inline: 9px;
+          font-size: 14px;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        html {
+          scroll-behavior: auto;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-bars" viewBox="0 0 24 24">
+        <path d="M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3" />
+      </symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24">
+        <path
+          d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"
+        />
+        <path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4" />
+      </symbol>
+      <symbol id="i-history" viewBox="0 0 24 24">
+        <path
+          d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M12 7v5l4 2"
+        />
+      </symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24">
+        <path
+          d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"
+        />
+        <circle cx="12" cy="12" r="3" />
+      </symbol>
+      <symbol id="i-more" viewBox="0 0 24 24">
+        <circle cx="12" cy="12" r="1" />
+        <circle cx="19" cy="12" r="1" />
+        <circle cx="5" cy="12" r="1" />
+      </symbol>
+      <symbol id="i-repeat" viewBox="0 0 24 24">
+        <path
+          d="m2 9 3-3 3 3M13 18H7a2 2 0 0 1-2-2V6M22 15l-3 3-3-3M11 6h6a2 2 0 0 1 2 2v10"
+        />
+      </symbol>
+      <symbol id="i-eye" viewBox="0 0 24 24">
+        <path
+          d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"
+        />
+      </symbol>
+      <symbol id="i-prev" viewBox="0 0 24 24">
+        <path d="m15 18-6-6 6-6" />
+      </symbol>
+      <symbol id="i-next" viewBox="0 0 24 24">
+        <path d="m9 18 6-6-6-6" />
+      </symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6" /></symbol>
+      <symbol id="i-x" viewBox="0 0 24 24">
+        <path d="M18 6 6 18M6 6l12 12" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24">
+        <circle cx="11" cy="11" r="8" />
+        <path d="m21 21-4.3-4.3" />
+      </symbol>
+      <symbol id="i-filter" viewBox="0 0 24 24">
+        <path
+          d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"
+        />
+      </symbol>
+    </svg>
+    <header class="hero">
+      <svg
+        class="facets"
+        viewBox="0 0 1200 700"
+        preserveAspectRatio="xMaxYMid slice"
+        aria-hidden="true"
+      >
+        <path d="M640 0 820 0 740 260Z" fill="#174a76" />
+        <path d="M820 0 1200 0 1010 210Z" fill="#1f679f" />
+        <path d="M820 0 1010 210 740 260Z" fill="#1b5a8c" />
+        <path d="M1200 0V330L1010 210Z" fill="#2b7cba" />
+        <path d="M740 260 1010 210 900 480Z" fill="#1f679f" />
+        <path d="M1010 210 1200 330 900 480Z" fill="#1b5a8c" />
+        <path d="M740 260 900 480 610 540Z" fill="#164873" />
+        <path d="M610 540 900 480 760 700H560Z" fill="#1b5a8c" />
+        <path d="M900 480 1200 330V560Z" fill="#f7922f" />
+        <path d="M900 480 1200 560V700H1040Z" fill="#e87518" />
+        <path d="M900 480 1040 700H760Z" fill="#ffab4d" />
+      </svg>
+      <nav aria-label="主選單">
+        <a class="brand" href="#top"
+          ><img src="icon.png" alt="" width="40" height="40" /><span
+            >不用記帳<small>ALL SET</small></span
+          ></a
+        >
+        <a class="wide" href="#look">看看畫面</a>
+        <a class="wide" href="#sources">支援的銀行</a>
+        <a class="wide" href="#safe">安全嗎？</a>
+        <a class="wide" href="#start">開始使用</a>
+        <a
+          class="gh"
+          href="https://github.com/TedLin1993/all-set-tw"
+          aria-label="GitHub 原始碼"
+          ><svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 0a12 12 0 0 0-3.8 23.39c.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18a4.62 4.62 0 0 1 1.23 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.31c0 .32.22.7.83.58A12 12 0 0 0 12 0"
+            /></svg
+          ><span>GitHub</span></a
+        ><a
+          class="coffee"
+          href="https://tedlin1993.github.io/all-set-tw/sponsor/"
+          ><svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5ZM17 10.500h1.500a2.500 2.500 0 0 1 0 5H17M8 3v2.500M13 3v2.500"
+            /></svg
+          >請我喝杯咖啡</a
+        >
+      </nav>
+      <div class="hero-in">
+        <div>
+          <h1>不用記帳，<br />也知道錢去哪了</h1>
+          <a class="cta" href="#start">免費開始使用</a>
+        </div>
+        <svg
+          class="art"
+          viewBox="0 0 600 620"
+          role="img"
+          aria-label="手機上的資產總覽畫面，旁邊是電子發票、信用卡與存摺"
+        >
+          <defs>
+            <clipPath id="screen">
+              <rect x="189" y="49" width="242" height="600" rx="26" />
+            </clipPath>
+            <linearGradient id="card" x2="1" y2="1">
+              <stop stop-color="#ffb45c" />
+              <stop offset="1" stop-color="#ee7a1c" />
+            </linearGradient>
+          </defs>
+          <g transform="rotate(-9 110 300)">
+            <path d="M42 144h164v336H42z" fill="#0b2c49" opacity=".45" />
+            <path
+              d="M30 130h164v328l-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-10 9-10-9Z"
+              fill="#fffdf6"
+            />
+            <g
+              fill="#14283a"
+              text-anchor="middle"
+              font-family="Noto Sans TC,sans-serif"
+            >
+              <text x="106" y="166" font-size="17" font-weight="700">
+                電子發票
+              </text>
+              <text x="106" y="194" font-size="16">115年11-12月</text>
+              <text x="106" y="220" font-size="18" font-weight="700">
+                AB-12345678
+              </text>
+            </g>
+            <path
+              d="M48 238v28m5-28v28m7-28v28m4-28v28m8-28v28m4-28v28m6-28v28m8-28v28m5-28v28m4-28v28m9-28v28m5-28v28m6-28v28m4-28v28m8-28v28m6-28v28m4-28v28"
+              stroke="#14283a"
+              stroke-width="2.6"
+            />
+            <g
+              fill="#4a6073"
+              font-size="14"
+              font-family="Noto Sans TC,sans-serif"
+            >
+              <text x="48" y="304">雞腿便當</text>
+              <text x="48" y="330">紅茶</text>
+              <text x="48" y="372" fill="#14283a" font-weight="700">總計</text>
+            </g>
+            <path d="M48 345h128" stroke="#b9c4cc" stroke-dasharray="4 4" />
+          </g>
+          <g transform="rotate(13 480 180)">
+            <rect
+              x="374"
+              y="120"
+              width="216"
+              height="136"
+              rx="15"
+              fill="#0b2c49"
+              opacity=".45"
+            />
+            <rect
+              x="366"
+              y="106"
+              width="216"
+              height="136"
+              rx="15"
+              fill="url(#card)"
+            />
+            <path
+              d="M366 190 470 106h97a15 15 0 0 1 15 15v40L440 242h-59a15 15 0 0 1-15-15Z"
+              fill="#fff"
+              opacity=".13"
+            />
+            <rect
+              x="452"
+              y="146"
+              width="32"
+              height="24"
+              rx="5"
+              fill="#ffe3b8"
+            />
+            <path
+              d="M452 158h32m-16-12v24"
+              stroke="#d98634"
+              stroke-width="1.5"
+            />
+            <text
+              x="564"
+              y="134"
+              text-anchor="end"
+              fill="#14283a"
+              font-size="16"
+              font-weight="700"
+              font-family="Noto Sans TC,sans-serif"
+            >
+              信用卡
+            </text>
+            <text
+              x="564"
+              y="224"
+              text-anchor="end"
+              fill="#14283a"
+              font-size="16"
+              font-family="Noto Sans TC,sans-serif"
+            >
+              •••• 1234
+            </text>
+          </g>
+          <g transform="rotate(-8 490 440)">
+            <rect
+              x="398"
+              y="372"
+              width="180"
+              height="150"
+              rx="9"
+              fill="#0b2c49"
+              opacity=".4"
+            />
+            <rect x="388" y="358" width="180" height="150" rx="9" fill="#fff" />
+            <path
+              d="M388 367a9 9 0 0 1 9-9h162a9 9 0 0 1 9 9v33H388Z"
+              fill="#8fc3e6"
+            />
+            <text
+              x="552"
+              y="386"
+              text-anchor="end"
+              fill="#14283a"
+              font-size="17"
+              font-weight="700"
+              font-family="Noto Sans TC,sans-serif"
+            >
+              存摺
+            </text>
+            <path
+              d="M388 427h180m-180 27h180m-180 27h180"
+              stroke="#cfdce6"
+              stroke-width="1.5"
+            />
+            <path
+              d="M462 418h34m-34 27h22m-22 27h40"
+              stroke="#4a6073"
+              stroke-width="5"
+              stroke-linecap="round"
+            />
+            <path
+              d="M524 418h30m-38 27h38m-24 27h24"
+              stroke="#1d6299"
+              stroke-width="5"
+              stroke-linecap="round"
+            />
+          </g>
+          <rect
+            x="192"
+            y="52"
+            width="260"
+            height="600"
+            rx="36"
+            fill="#0b2c49"
+            opacity=".5"
+          />
+          <rect
+            x="180"
+            y="40"
+            width="260"
+            height="620"
+            rx="35"
+            fill="#101d29"
+          />
+          <rect
+            x="181.500"
+            y="41.500"
+            width="257"
+            height="620"
+            rx="33.500"
+            fill="none"
+            stroke="#5b7388"
+            stroke-width="1.500"
+          />
+          <image
+            href="overview-mobile.webp"
+            x="189"
+            y="49"
+            width="242"
+            height="620.500"
+            clip-path="url(#screen)"
+          />
+        </svg>
+      </div>
+    </header>
+
+    <main>
+      <section class="band film" id="video">
+        <h2>38 秒，看懂不用記帳</h2>
+        <video
+          controls
+          playsinline
+          preload="none"
+          poster="intro-poster.webp"
+          width="1920"
+          height="1080"
+          aria-label="不用記帳介紹影片，有配樂和字幕、沒有旁白：用手機看資產總覽、卡費提醒與發票配對，用電腦看支出分類與搜尋發票品項"
+        >
+          <source src="intro.mp4" type="video/mp4" />
+          你的瀏覽器無法播放影片，可以<a href="intro.mp4">下載觀看</a>。
+        </video>
+      </section>
+
+      <section class="band">
+        <h2>一頓午餐，不會算成兩筆</h2>
+        <p class="lead">
+          刷卡買東西，信用卡有一筆、電子發票也有一筆。「不用記帳」會自動把兩邊對起來，只算一次，還留下你買了什麼。
+        </p>
+        <div class="match">
+          <figure>
+            <div
+              class="ui"
+              role="img"
+              aria-label="活動清單：12 月 22 日好食餐飲有限公司 NT$180，標示已配對發票"
+            >
+              <div class="day">
+                <span><b>12 月 23 日</b> 週三</span><span>1 筆</span>
+              </div>
+              <div class="row">
+                <div class="grow">
+                  <b>現金股利入帳</b>
+                  <div class="meta">
+                    <i style="background: #3e6f7c"></i><em>其他收入</em
+                    ><span class="cut">元大證券 · 證券交割款項帳戶</span>
+                  </div>
+                </div>
+                <div class="amt in"><b>+NT$3,820</b></div>
+                <svg class="i"><use href="#i-next" /></svg>
+              </div>
+              <div class="day">
+                <span><b>12 月 22 日</b> 週二</span><span>1 筆</span>
+              </div>
+              <div class="row focus">
+                <div class="grow">
+                  <b>好食餐飲有限公司</b>
+                  <div class="meta">
+                    <span>12:20</span><i style="background: #b75b45"></i
+                    ><em>餐飲</em><span class="cut">玉山銀行 · 玉山世界卡</span>
+                  </div>
+                </div>
+                <div class="amt out">
+                  <b>−NT$180</b><small>已配對發票</small>
+                </div>
+                <svg class="i"><use href="#i-next" /></svg>
+              </div>
+              <div class="day">
+                <span><b>12 月 21 日</b> 週一</span><span>2 筆</span>
+              </div>
+              <div class="row">
+                <div class="grow">
+                  <b>台南晶英酒店</b>
+                  <div class="meta">
+                    <span>11:10</span><i style="background: #7665a8"></i
+                    ><em>娛樂</em><span class="cut">玉山銀行 · 玉山世界卡</span>
+                  </div>
+                </div>
+                <div class="amt out"><b>−NT$12,800</b></div>
+                <svg class="i"><use href="#i-next" /></svg>
+              </div>
+              <div class="row">
+                <div class="grow">
+                  <b>小巷食堂有限公司</b>
+                  <div class="meta">
+                    <i style="background: #b0aca3"></i><em>發票</em
+                    ><span class="cut">電子發票 · GH55667788</span>
+                  </div>
+                </div>
+                <div class="amt out"><b>−NT$860</b></div>
+                <svg class="i"><use href="#i-next" /></svg>
+              </div>
+            </div>
+            <figcaption>清單上只有一筆，標著「已配對發票」</figcaption>
+          </figure>
+          <svg class="join" viewBox="0 0 72 40" aria-hidden="true">
+            <path
+              d="M8 20H50"
+              fill="none"
+              stroke="#f7922f"
+              stroke-width="4"
+              stroke-linecap="round"
+            />
+            <path d="M48 8 66 20 48 32Z" fill="#f7922f" />
+          </svg>
+          <figure>
+            <div
+              class="ui white"
+              role="img"
+              aria-label="活動明細：信用卡與發票名稱都是好食餐飲有限公司，發票細項是雞腿便當 NT$150、紅茶 NT$30"
+            >
+              <div class="t">來源名稱</div>
+              <div class="src card">
+                <b>銀行／信用卡原始名稱</b><strong>好食餐飲有限公司</strong
+                ><span>玉山銀行 · 實付 NT$180</span>
+              </div>
+              <div class="src bill">
+                <b>發票商家名稱</b><strong>好食餐飲有限公司</strong
+                ><span>發票 AB12345678 · 總額 NT$180</span>
+              </div>
+              <div class="t line">發票細項</div>
+              <div class="item">
+                <div class="grow">
+                  <strong>雞腿便當</strong><span>1 件 × NT$150</span>
+                </div>
+                <strong>NT$150</strong>
+              </div>
+              <div class="item">
+                <div class="grow">
+                  <strong>紅茶</strong><span>1 件 × NT$30</span>
+                </div>
+                <strong>NT$30</strong>
+              </div>
+            </div>
+            <figcaption>點進去，看得到刷卡、發票和買了什麼</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section class="asks" aria-label="打開就能回答的問題">
+        <div class="ask">
+          <h3>我現在總共有多少錢？</h3>
+          <div
+            class="ui"
+            role="img"
+            aria-label="淨資產 NT$7,654,321，其中銀行與現金 148 萬、投資 407 萬、其他資產 214 萬"
+          >
+            <div class="head">
+              <span class="t">淨資產</span
+              ><span class="when">最近同步 12 月 23 日 清晨6:00</span>
+            </div>
+            <div class="total">NT$7,654,321</div>
+            <div class="debt">
+              <span>信用卡負債 NT$38,210</span><span>貸款負債 NT$0</span>
+            </div>
+            <div class="bar">
+              <i style="flex: 19.3; background: #3e6f7c"></i
+              ><i style="flex: 52.9; background: #6574cd"></i
+              ><i style="flex: 27.8; background: #b5853f"></i>
+            </div>
+            <div class="tri">
+              <div>
+                <span class="k"
+                  ><i style="background: #3e6f7c"></i>銀行與現金<svg class="i">
+                    <use href="#i-next" /></svg></span
+                ><b>148萬</b><span class="p"><em>19.3%</em> 4 個帳戶</span>
+              </div>
+              <div>
+                <span class="k"
+                  ><i style="background: #6574cd"></i>投資<svg class="i">
+                    <use href="#i-next" /></svg></span
+                ><b>407萬</b><span class="p"><em>52.9%</em> 9 個持倉</span>
+              </div>
+              <div>
+                <span class="k"
+                  ><i style="background: #b5853f"></i>其他資產<svg class="i">
+                    <use href="#i-next" /></svg></span
+                ><b>214萬</b><span class="p"><em>27.8%</em> 3 筆</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ask">
+          <h3>下一筆卡費何時扣？</h3>
+          <div
+            class="ui"
+            role="img"
+            aria-label="即將付款：12 月 28 日信用卡費 NT$26,840，扣款帳戶餘額足夠"
+          >
+            <div class="head start">
+              <span class="t">即將付款</span><span>10 天內 · 共 1 筆</span>
+            </div>
+            <div class="pay">
+              <div class="due"><b>12/28</b><span>5 天後</span></div>
+              <div class="grow">
+                <b>玉山銀行信用卡</b><span>扣款帳戶餘額足夠</span>
+              </div>
+              <b class="sum">NT$26,840</b
+              ><svg class="i"><use href="#i-up" /></svg>
+              <div class="rest">
+                <span>剩餘應繳 NT$26,840 · 扣款帳戶 玉山銀行 數位綜合存款</span
+                ><b>查看信用卡帳單 →</b>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="ask">
+          <h3>這個月花到哪裡去了？</h3>
+          <div
+            class="ui"
+            role="img"
+            aria-label="支出分類圓餅圖：本月支出 NT$64,977，居住 32,000、娛樂 12,800、保險 12,680、發票 4,815、購物 2,300、餐飲 340、交通 42"
+          >
+            <div class="head">
+              <div>
+                <span class="t out">支出分類</span
+                ><span>點選分類查看該月活動</span>
+              </div>
+              <b class="big out">−NT$64,977</b>
+            </div>
+            <div class="donut">
+              <svg viewBox="-73 -73 146 146">
+                <path
+                  d="M1.059,-68.881A3,3,0,0,1,4.235,-71.875A72,72,0,0,1,11.988,70.995A3,3,0,0,1,8.506,68.361L6.189,47.073A3,3,0,0,1,8.594,43.805A44.64,44.64,0,0,0,3.803,-44.478A3,3,0,0,1,1.059,-47.467Z"
+                  fill="#8c6844"
+                />
+                <path
+                  d="M6.401,68.591A3,3,0,0,1,3.567,71.912A72,72,0,0,1,-62.844,35.137A3,3,0,0,1,-61.533,30.973L-42.26,21.64A3,3,0,0,1,-38.374,22.807A44.64,44.64,0,0,0,1.032,44.628A3,3,0,0,1,4.084,47.303Z"
+                  fill="#7665a8"
+                />
+                <path
+                  d="M-62.456,29.066A3,3,0,0,1,-66.536,27.513A72,72,0,0,1,-54.734,-46.778A3,3,0,0,1,-50.374,-46.991L-34.942,-32.145A3,3,0,0,1,-34.69,-28.095A44.64,44.64,0,0,0,-41.689,15.961A3,3,0,0,1,-43.183,19.734Z"
+                  fill="#388d82"
+                />
+                <path
+                  d="M-48.906,-48.517A3,3,0,0,1,-48.862,-52.882A72,72,0,0,1,-27.106,-66.703A3,3,0,0,1,-23.135,-64.888L-16.255,-44.609A3,3,0,0,1,-17.893,-40.897A44.64,44.64,0,0,0,-29.417,-33.577A3,3,0,0,1,-33.473,-33.671Z"
+                  fill="#b0aca3"
+                />
+                <path
+                  d="M-21.13,-65.568A3,3,0,0,1,-19.084,-69.425A72,72,0,0,1,-10.387,-71.247A3,3,0,0,1,-6.965,-68.536L-5.128,-47.201A3,3,0,0,1,-7.606,-43.987A44.64,44.64,0,0,0,-10.69,-43.341A3,3,0,0,1,-14.249,-45.29Z"
+                  fill="#a45c78"
+                />
+                <path
+                  d="M-5.038,-70.836A0.964,0.964,0,1,1,-3.114,-70.947L-2.356,-44.791A0.219,0.219,0,0,1,-2.792,-44.766Z"
+                  fill="#b75b45"
+                />
+                <path d="M-1.042,-71.992L-0.646,-44.635Z" fill="#3e6f7c" />
+              </svg>
+              <div><b>查看支出</b><span>6萬</span></div>
+            </div>
+            <div class="cat">
+              <i style="background: #8c6844"></i><b>居住</b
+              ><span><em>49.2%</em>NT$32,000</span>
+            </div>
+            <div class="cat">
+              <i style="background: #7665a8"></i><b>娛樂</b
+              ><span><em>19.7%</em>NT$12,800</span>
+            </div>
+            <div class="cat">
+              <i style="background: #388d82"></i><b>保險</b
+              ><span><em>19.5%</em>NT$12,680</span>
+            </div>
+            <div class="cat">
+              <i style="background: #b0aca3"></i><b>發票</b
+              ><span><em>7.4%</em>NT$4,815</span>
+            </div>
+            <div class="cat">
+              <i style="background: #a45c78"></i><b>購物</b
+              ><span><em>3.5%</em>NT$2,300</span>
+            </div>
+            <div class="cat">
+              <i style="background: #b75b45"></i><b>餐飲</b
+              ><span><em>0.5%</em>NT$340</span>
+            </div>
+            <div class="cat">
+              <i style="background: #3e6f7c"></i><b>交通</b
+              ><span><em>0.1%</em>NT$42</span>
+            </div>
+          </div>
+        </div>
+        <div class="ask">
+          <h3>那個東西是<wbr />什麼時候買的？</h3>
+          <div
+            class="ui"
+            role="img"
+            aria-label="搜尋濾水壺，找到 10 月 4 日的濾水壺濾芯 NT$899 與 7 月 19 日的濾水壺 NT$750"
+          >
+            <div class="bar2">
+              <span class="field grow"
+                ><svg class="i"><use href="#i-search" /></svg
+                ><span class="grow">濾水壺</span
+                ><svg class="i"><use href="#i-x" /></svg></span
+              ><span class="field btn opt"
+                >金額<svg class="i"><use href="#i-down" /></svg></span
+              ><span class="field btn dark">搜尋</span>
+            </div>
+            <div class="q">搜尋「濾水壺」</div>
+            <div class="bar2 chips">
+              <span class="field btn"
+                ><svg class="i"><use href="#i-filter" /></svg>篩選</span
+              ><span class="chip on">全部時間</span
+              ><span class="chip">2026 年 12 月</span>
+            </div>
+            <div class="t">已載入 2 筆</div>
+            <div class="day">
+              <span><b>2026 年 10 月 4 日</b> 週日</span><span>1 筆</span>
+            </div>
+            <div class="row hit">
+              <div class="grow">
+                <b><mark>濾水壺</mark>濾芯 3 入</b><small>1 件</small
+                ><span>好日子生活百貨</span>
+                <div class="meta">
+                  <i style="background: #b0aca3"></i><em>發票</em
+                  ><span class="cut">電子發票 · KL20261004</span>
+                </div>
+              </div>
+              <div class="amt">
+                <strong>NT$899</strong><span>活動總額 −NT$899</span>
+              </div>
+              <svg class="i"><use href="#i-next" /></svg>
+            </div>
+            <div class="day">
+              <span><b>2026 年 7 月 19 日</b> 週日</span><span>1 筆</span>
+            </div>
+            <div class="row hit">
+              <div class="grow">
+                <b><mark>濾水壺</mark> 2.4L</b><small>1 件</small
+                ><span>好日子生活百貨</span>
+                <div class="meta">
+                  <i style="background: #b0aca3"></i><em>發票</em
+                  ><span class="cut">電子發票 · MN20260719</span>
+                </div>
+              </div>
+              <div class="amt">
+                <strong>NT$750</strong><span>活動總額 −NT$750</span>
+              </div>
+              <svg class="i"><use href="#i-next" /></svg>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" id="look">
+        <h2>所有收支，照日期排在一起</h2>
+        <p class="lead">
+          不用在好幾個 App
+          之間切換。想看哪個月、哪家銀行、哪一類花費，都在同一個畫面。
+        </p>
+        <figure class="shot">
+          <div
+            class="ui app"
+            role="img"
+            aria-label="活動頁面：上方是 12 月收入 NT$132,389、支出 NT$64,977、淨流入 NT$67,412，下方依日期列出銀行、信用卡、投資與發票紀錄"
+          >
+            <div class="app-in">
+              <div class="side">
+                <strong>不用記帳</strong><small>ALL SET</small
+                ><span
+                  ><svg class="i"><use href="#i-bars" /></svg>總覽</span
+                ><span
+                  ><svg class="i"><use href="#i-wallet" /></svg>資產</span
+                ><span class="on"
+                  ><svg class="i"><use href="#i-history" /></svg>活動</span
+                ><span
+                  ><svg class="i"><use href="#i-gear" /></svg>設定</span
+                >
+              </div>
+              <div class="main">
+                <div class="top">
+                  <div class="grow">
+                    <div class="title">
+                      <span class="wide">活動</span
+                      ><span class="slim">所有活動</span>
+                    </div>
+                    <span class="wide"
+                      >銀行、刷卡、投資與發票的統一時間軸。</span
+                    >
+                  </div>
+                  <span class="pill"
+                    ><svg class="i"><use href="#i-repeat" /></svg>定期支出</span
+                  ><span class="pill round"
+                    ><svg class="i"><use href="#i-eye" /></svg
+                  ></span>
+                </div>
+                <div class="body">
+                  <div class="bar2">
+                    <span class="field grow"
+                      ><svg class="i"><use href="#i-search" /></svg
+                      ><span class="wide">搜尋交易、商家或發票品項</span
+                      ><span class="slim">搜尋商家或品項</span></span
+                    ><span class="field btn"
+                      >金額<svg class="i"><use href="#i-down" /></svg></span
+                    ><span class="field btn dark wide">搜尋</span>
+                  </div>
+                  <div class="month">
+                    <div class="wide">
+                      <span class="t">每月收支</span
+                      ><span
+                        >銀行與信用卡活動，含未配對發票，不計入已排除活動</span
+                      >
+                    </div>
+                    <div class="pick">
+                      <svg class="i"><use href="#i-prev" /></svg
+                      ><b>2026 年 12 月</b
+                      ><svg class="i"><use href="#i-down" /></svg
+                      ><svg class="i"><use href="#i-next" /></svg>
+                    </div>
+                  </div>
+                  <div class="sum">
+                    <div class="in"><span>收入</span><b>+NT$132,389</b></div>
+                    <div class="out"><span>支出</span><b>−NT$64,977</b></div>
+                    <div class="in"><span>淨流入</span><b>NT$67,412</b></div>
+                  </div>
+                  <div class="also">
+                    <span
+                      >另有 1 筆不計入收支<span class="wide"
+                        >（如互轉、繳卡費、證券交割）</span
+                      ></span
+                    ><b>查看</b>
+                  </div>
+                  <div class="tabs">
+                    <div class="tab"><b>明細</b><span>分析</span></div>
+                    <div class="seg">
+                      <b>全部</b><span>銀行</span><span>信用卡</span
+                      ><span>發票</span>
+                    </div>
+                  </div>
+                  <div class="day">
+                    <span><b>12 月 23 日</b> 週三</span><span>1 筆</span>
+                  </div>
+                  <div class="tx">
+                    <span class="time"></span><b class="name">現金股利入帳</b
+                    ><span class="kind"
+                      ><i style="background: #3e6f7c"></i>其他收入</span
+                    ><span class="acct"
+                      ><span>元大證券</span><span>證券交割款項帳戶</span></span
+                    ><span class="amt in"><b>+NT$3,820</b></span
+                    ><svg class="i"><use href="#i-next" /></svg>
+                  </div>
+                  <div class="day">
+                    <span><b>12 月 22 日</b> 週二</span><span>1 筆</span>
+                  </div>
+                  <div class="tx">
+                    <span class="time">12:20</span
+                    ><b class="name">好食餐飲有限公司</b
+                    ><span class="kind"
+                      ><i style="background: #b75b45"></i>餐飲</span
+                    ><span class="acct"
+                      ><span>玉山銀行</span><span>玉山世界卡</span></span
+                    ><span class="amt out"
+                      ><b>−NT$180</b><small>已配對發票</small></span
+                    ><svg class="i"><use href="#i-next" /></svg>
+                  </div>
+                  <div class="day">
+                    <span><b>12 月 21 日</b> 週一</span><span>2 筆</span>
+                  </div>
+                  <div class="tx">
+                    <span class="time">11:10</span
+                    ><b class="name">台南晶英酒店</b
+                    ><span class="kind"
+                      ><i style="background: #7665a8"></i>娛樂</span
+                    ><span class="acct"
+                      ><span>玉山銀行</span><span>玉山世界卡</span></span
+                    ><span class="amt out"><b>−NT$12,800</b></span
+                    ><svg class="i"><use href="#i-next" /></svg>
+                  </div>
+                  <div class="tx">
+                    <span class="time"></span
+                    ><b class="name">小巷食堂有限公司</b
+                    ><span class="kind"
+                      ><i style="background: #b0aca3"></i>發票</span
+                    ><span class="acct"
+                      ><span>電子發票</span><span>GH55667788</span></span
+                    ><span class="amt out"><b>−NT$860</b></span
+                    ><svg class="i"><use href="#i-next" /></svg>
+                  </div>
+                  <div class="day">
+                    <span><b>12 月 20 日</b> 週日</span><span>1 筆</span>
+                  </div>
+                  <div class="tx">
+                    <span class="time"></span><b class="name">全球科技基金</b
+                    ><span class="kind"
+                      ><i style="background: #2f6b4f"></i>投資</span
+                    ><span class="acct"
+                      ><span>投資</span><span>部分贖回 · 90 股</span></span
+                    ><span class="amt in"><b>+NT$27,630</b></span
+                    ><svg class="i"><use href="#i-next" /></svg>
+                  </div>
+                </div>
+                <div class="dock">
+                  <span
+                    ><svg class="i"><use href="#i-bars" /></svg>總覽</span
+                  ><span
+                    ><svg class="i"><use href="#i-wallet" /></svg>資產</span
+                  ><span class="on"
+                    ><svg class="i"><use href="#i-history" /></svg>活動</span
+                  ><span
+                    ><svg class="i"><use href="#i-more" /></svg>更多</span
+                  >
+                </div>
+              </div>
+            </div>
+          </div>
+        </figure>
+        <ul class="more">
+          <li>
+            <h3>每天自動更新</h3>
+            <p>選好時間，它會自己去收集新資料，也會告訴你這次多了哪些。</p>
+          </li>
+          <li>
+            <h3>自動分類</h3>
+            <p>AI 幫你把消費分成餐飲、交通、購物等類別，分錯了可以自己改。</p>
+          </li>
+          <li>
+            <h3>像 App 一樣用</h3>
+            <p>加到手機主畫面就能點開，繳款和定存到期前會通知你。</p>
+          </li>
+          <li>
+            <h3>可以問 AI</h3>
+            <p>
+              接上 ChatGPT 等 AI
+              助理，直接問「這個月外食花多少」。查詢結果會傳給你使用的 AI 服務。
+            </p>
+          </li>
+        </ul>
+      </section>
+
+      <section class="band" id="sources">
+        <h2>看看有沒有你的銀行</h2>
+        <p class="lead">
+          「存款」包含餘額和交易明細，「信用卡」包含帳單和消費明細。
+        </p>
+        <h3>銀行</h3>
+        <ul class="banks">
+          <li><b>玉山銀行</b><span>存款・信用卡</span></li>
+          <li><b>國泰世華銀行</b><span>存款・信用卡・貸款</span></li>
+          <li><b>永豐銀行</b><span>存款・信用卡・貸款</span></li>
+          <li><b>台新銀行</b><span>存款・信用卡</span></li>
+          <li><b>中國信託銀行</b><span>存款・信用卡・貸款</span></li>
+          <li><b>台北富邦銀行</b><span>存款・信用卡</span></li>
+          <li><b>第一銀行</b><span>存款・信用卡</span></li>
+          <li><b>兆豐銀行</b><span>存款・信用卡・貸款</span></li>
+          <li><b>彰化銀行</b><span>存款・信用卡・貸款</span></li>
+          <li><b>新光銀行</b><span>存款・信用卡</span></li>
+          <li><b>遠東商銀</b><span>存款・信用卡</span></li>
+          <li><b>聯邦 New New Bank</b><span>存款・信用卡・貸款</span></li>
+          <li><b>凱基銀行</b><span>存款</span></li>
+          <li><b>王道銀行</b><span>存款</span></li>
+          <li><b>將來銀行</b><span>存款</span></li>
+          <li><b>樂天國際銀行</b><span>存款・貸款</span></li>
+          <li><b>華南銀行 *</b><span>存款・信用卡</span></li>
+        </ul>
+        <h3>發票與投資</h3>
+        <ul class="banks">
+          <li><b>電子發票載具</b><span>發票・購買品項</span></li>
+          <li><b>集保 e 存摺</b><span>股票・基金・交割帳戶</span></li>
+          <li><b>永豐金證券</b><span>台股・美股</span></li>
+          <li><b>Binance</b><span>加密貨幣</span></li>
+          <li><b>MAX 交易所</b><span>加密貨幣</span></li>
+        </ul>
+        <p class="note">
+          沒有列到的銀行，如果是你的股票交割帳戶，存款也許能透過集保 e
+          存摺取得，可以先查<a href="https://epassbook.tdcc.com.tw/zh/g1.aspx"
+            >集保支援的銀行</a
+          >。房地產、保險等資產可以手動填入。<br />*
+          華南網銀登入新增了人機驗證，目前可能無法自動同步；存款可改由集保 e
+          存摺取得。
+        </p>
+      </section>
+
+      <section class="band" id="safe">
+        <h2>把銀行密碼交給它，安全嗎？</h2>
+        <p class="lead">
+          這是最該先問的問題。以下是它實際的運作方式，看完再決定要不要用。
+        </p>
+        <dl class="qa">
+          <div>
+            <dt>資料放在哪裡？</dt>
+            <dd>
+              放在你自己的 Cloudflare 帳號裡。Cloudflare
+              是提供網站和資料庫空間的公司，你等於在那裡開一個只屬於自己的網站。
+            </dd>
+          </div>
+          <div>
+            <dt>作者看得到我的帳戶嗎？</dt>
+            <dd>
+              看不到。你的密碼和帳務資料不會傳給作者，作者也沒有你網站的登入權限。
+            </dd>
+          </div>
+          <div>
+            <dt>密碼怎麼保存？</dt>
+            <dd>
+              加密後才存進資料庫，不會存成看得懂的文字。網站本身也有登入保護，只有你允許的人能打開。
+            </dd>
+          </div>
+          <div>
+            <dt>它會動到我的錢嗎？</dt>
+            <dd>
+              它只用來查詢餘額和明細，沒有轉帳、付款或下單的功能。Binance 和 MAX
+              請申請「只能讀取」的金鑰。
+            </dd>
+          </div>
+          <div>
+            <dt>不想用了怎麼辦？</dt>
+            <dd>
+              隨時可以解除連結，密碼和登入狀態會一起刪除，也可以選擇刪掉已經收集的資料。
+            </dd>
+          </div>
+          <div>
+            <dt>怎麼確定你說的是真的？</dt>
+            <dd>
+              全部程式碼都公開在
+              <a href="https://github.com/TedLin1993/all-set-tw">GitHub</a
+              >，任何人都能檢查。你也可以請懂程式的朋友幫忙看看。
+            </dd>
+          </div>
+        </dl>
+      </section>
+
+      <section class="band" id="start">
+        <h2>四個步驟，架一個自己的</h2>
+        <p class="lead">
+          不用寫程式，也不用買主機，照著畫面按就可以。建議用電腦操作，設定好之後手機也能看。
+        </p>
+        <div class="steps">
+          <ol>
+            <li>
+              <h3>註冊兩個免費帳號</h3>
+              <p>
+                <a href="https://dash.cloudflare.com/sign-up">Cloudflare</a>
+                用來放你的網站和資料，<a href="https://github.com/signup"
+                  >GitHub</a
+                >
+                用來放程式的副本。已經有帳號就直接登入。
+              </p>
+            </li>
+            <li class="pic">
+              <div>
+                <h3>按下部署按鈕</h3>
+                <p>
+                  「部署」就是把程式安裝到你的 Cloudflare 帳號。第一次要讓
+                  Cloudflare 連接 GitHub：點 Git account，選 New GitHub
+                  connection，再照 GitHub 的畫面同意授權。
+                </p>
+                <p>上方如果出現 Upgrade now!，不用理它，免費方案就能用。</p>
+                <a
+                  class="cta"
+                  href="https://deploy.workers.cloudflare.com/?url=https://github.com/TedLin1993/all-set-tw"
+                  target="_blank"
+                  rel="noopener"
+                  >前往 Cloudflare 部署</a
+                >
+              </div>
+              <figure>
+                <div class="ring">
+                  <img
+                    src="deploy-github.webp"
+                    width="1126"
+                    height="796"
+                    loading="lazy"
+                    alt="Cloudflare 部署表單：展開 Git account 選單，選 New GitHub connection"
+                  />
+                </div>
+                <figcaption>第一次用，選橘框圈起來的這個</figcaption>
+              </figure>
+            </li>
+            <li class="pic">
+              <div>
+                <h3>打開登入保護，再按 Deploy</h3>
+                <p>
+                  在同一頁開啟 Protect with Cloudflare Access，Scope 改選 All
+                  traffic，Authentication policy 選 Cloudflare
+                  account。這一步讓網站只有你能打開，請不要略過。
+                </p>
+              </div>
+              <figure>
+                <img
+                  src="deploy-access.webp"
+                  width="1126"
+                  height="1008"
+                  loading="lazy"
+                  alt="Cloudflare 部署畫面：開啟登入保護，選擇 All traffic 與 Cloudflare account"
+                />
+                <figcaption>選好會像這樣，再按 Deploy</figcaption>
+              </figure>
+            </li>
+            <li>
+              <h3>打開網站，加入你的銀行</h3>
+              <p>
+                部署約需幾分鐘。完成後先重新整理頁面，右上角才會出現 Visit
+                按鈕。按下去打開網站，到「設定 →
+                資料來源」新增銀行或電子發票，再按同步。
+              </p>
+              <img
+                class="visit"
+                src="deploy-visit.webp"
+                width="297"
+                height="46"
+                loading="lazy"
+                alt="Cloudflare 頁面右上角的按鈕，最右邊藍色的是 Visit"
+              />
+            </li>
+          </ol>
+        </div>
+        <p class="note">
+          卡住了？<a
+            href="https://github.com/TedLin1993/all-set-tw/blob/main/docs/005-deployment.md"
+            >詳細部署說明</a
+          >有常見問題的處理方式，也可以<a
+            href="https://github.com/TedLin1993/all-set-tw/issues/new/choose"
+            >到 GitHub 提問</a
+          >。提問內容所有人都看得到，請不要貼上帳號、密碼或金額。
+        </p>
+      </section>
+
+      <section class="band know">
+        <h2>使用前，先知道這些</h2>
+        <ul>
+          <li>
+            免費方案就能用全部功能，但 Cloudflare
+            每天有用量上限。超過時，部分功能會暫停，等額度重置後恢復。
+          </li>
+          <li>
+            有些銀行會要求簡訊驗證碼或裝置驗證，這時需要你自己輸入，它不會跳過銀行的安全機制。
+          </li>
+          <li>銀行網站改版後，可能要等程式更新才能繼續同步。</li>
+          <li>同步時，你正在使用的銀行 App 或網銀可能會被登出。</li>
+          <li>
+            資料可能有延遲或缺漏，重要的金額請以銀行、券商和財政部的正式紀錄為準。
+          </li>
+        </ul>
+      </section>
+    </main>
+
+    <footer class="band">
+      <div class="foot">
+        <strong>不用記帳 ALL SET，免費開源</strong>
+        <a
+          class="coffee"
+          href="https://tedlin1993.github.io/all-set-tw/sponsor/"
+          ><svg
+            width="22"
+            height="22"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.8"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5ZM17 10.500h1.500a2.500 2.500 0 0 1 0 5H17M8 3v2.500M13 3v2.500"
+            /></svg
+          >請我喝杯咖啡</a
+        >
+        <a class="gh" href="https://github.com/TedLin1993/all-set-tw"
+          ><svg
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+            aria-hidden="true"
+          >
+            <path
+              d="M12 0a12 12 0 0 0-3.8 23.39c.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18a4.62 4.62 0 0 1 1.23 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.31c0 .32.22.7.83.58A12 12 0 0 0 12 0"
+            /></svg
+          ><span>到 GitHub 給我 Star</span
+          ><svg
+            class="star"
+            width="20"
+            height="20"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
+            <path
+              d="m12 2 3.1 6.300 6.900 1-5 4.900 1.200 6.900L12 17.800l-6.200 3.300L7 14.200 2 9.300l6.900-1Z"
+            /></svg
+        ></a>
+        <a href="https://github.com/TedLin1993/all-set-tw/issues">回報問題</a>
+      </div>
+      <p>
+        本程式僅供個人研究與自用，未與臺灣集中保管結算所、財政部、金融監督管理委員會、各銀行或任何金融機構合作，亦未獲前述機構授權或背書。作者不保證資料之即時性、正確性與完整性，亦不對因使用本程式所產生之任何直接或間接損失負責。
+      </p>
+      <p>
+        影片配樂：<a href="https://incompetech.com/">Easy Lemon</a>，Kevin
+        MacLeod（incompetech.com），以
+        <a href="https://creativecommons.org/licenses/by/4.0/deed.zh-hant"
+          >CC BY 4.0</a
+        >
+        授權使用，經剪輯與調整音量。
+      </p>
+    </footer>
+    <div class="up">
+      <a href="#top" aria-label="回到最上層" title="回到最上層"
+        ><svg
+          width="22"
+          height="22"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2.4"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 19V5M5 12l7-7 7 7" /></svg
+      ></a>
+    </div>
+  </body>
+</html>

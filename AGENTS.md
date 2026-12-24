@@ -37,6 +37,7 @@
 - `shared/api/`：依 API resource 分檔的 HTTP 契約（`errors`、`bank`、`sync`、`sync-reports`、`connectors`、`classification`、`notifications`、`manual-transactions`）；前端引用，Worker 在驗證與 JSON 回傳處檢查。`errors.ts` 是 Worker 會回傳的全部錯誤代碼。
 - `shared/activity/`：活動配對、去重、排序與資料組裝的純邏輯；`shared/connector-catalog.ts` 是資料來源 catalog。
 - `apps/worker/src/sources/types.ts`、`financial-types.ts`：僅後端使用的 `SyncResult` 與 connector 正規化金融資料型別。
+- `site/`：給一般使用者看的靜態介紹頁（無建置流程），發布至 `gh-pages` 分支根目錄；該分支的 `sponsor/` 贊助頁須保留。
 - `docs/002-backend-architecture.md`：後端分層、相依方向與維護約定的詳細文件。
 - `docs/003-frontend-architecture.md`：前端分層、相依方向與測試 colocate 約定。
 - `docs/004-connector-development.md`：Connector catalog、連接模式、敏感狀態與新增流程規範。
