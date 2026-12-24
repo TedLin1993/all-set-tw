@@ -365,7 +365,18 @@ describe("MCP 端點的授權邊界", () => {
     );
     expect(response.status).toBe(200);
     const payload = await response.text();
-    expect(payload).toContain('"content":[]');
+    const dataLine = payload
+      .split("\n")
+      .find((line) => line.startsWith("data: "));
+    const rpc = JSON.parse(dataLine ? dataLine.slice(6) : payload) as {
+      result: {
+        structuredContent: Record<string, unknown>;
+        content: Array<{ type: string; text: string }>;
+      };
+    };
+    expect(rpc.result.content).toEqual([
+      { type: "text", text: JSON.stringify(rpc.result.structuredContent) },
+    ]);
     expect(payload).toContain('"structuredContent":{');
     expect(payload).toContain('"status":200');
     expect(mutation).toHaveBeenCalledTimes(1);

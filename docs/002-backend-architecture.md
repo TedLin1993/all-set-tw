@@ -311,7 +311,7 @@ Request (/mcp)
   → 無狀態 MCP handler          # 每個 request 建立新的 McpServer
 ```
 
-- **結構化輸出**：各工具使用 `features/mcp/output.ts` 的 Zod 輸出契約，成功時回傳 `content: []`，資料放入 `structuredContent`，陣列包為 `{ results }`。工具失敗時保留文字錯誤訊息。
+- **結構化輸出**：各工具使用 `features/mcp/output.ts` 的 Zod 輸出契約，成功時將資料放入 `structuredContent`（陣列包為 `{ results }`），並同時在 `content` 回傳序列化後的 JSON 文字以向下相容僅讀取文字的 MCP 用戶端。工具失敗時保留文字錯誤訊息。
 - **寫入一律經過 `/api`**：`features/mcp/api.ts` 以同一個 Worker 內的 `api.fetch` 呼叫，只轉送 Access 身分（`Cf-Access-Jwt-Assertion`、`Cookie`），由 `/api` 的 Access、Demo 唯讀與 Zod 驗證再把關一次。不得在 MCP 另寫繞過 `/api` 的寫入工具。
 - **讀寫分成不同工具**：`query_api` 只送 GET，標示 `readOnlyHint`；`call_api` 只接受 POST、PUT、PATCH、DELETE，標示 `destructiveHint`，讓 AI 助理只在寫入時要求確認。`record_manual_transactions` 呼叫 `POST /manual-transactions` 並以 Zod safeExtend 將每筆交易的 externalId 設為必填，只新增或更新記錄，因此標示 `destructiveHint: false`。`sync_sources` 逐一呼叫各來源不帶 body 的 `/connectors/<id>/sync`，交由 Queue 背景執行。
 - **端點說明**：`list_api_endpoints` 由 `api.routes` 產生清單，支援以 resource、method 和路徑或說明關鍵字 query 篩選，說明文字維護在 `features/mcp/api.ts` 的 `ENDPOINT_NOTES`。新增或修改 API 時同步更新，缺少說明時 `tests/features/mcp/api-tool.test.ts` 會失敗。
