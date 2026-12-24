@@ -673,6 +673,12 @@
         "dirty_from": "最早異動日，空字串表示全部重算，發布後重設上界。"
       }
     },
+    "bank_result_dirty_days": {
+      "description": "單筆分類、AI 判斷或計算偏好異動的交易日，只重算其前後範圍，發布後清空。",
+      "columns": {
+        "day": "異動交易的來源日期，格式為 YYYY-MM-DD；與台北交易日的一日誤差由重算範圍涵蓋。"
+      }
+    },
     "bank_transaction_results": {
       "description": "可由交易、配對與設定重建的最終分類與計算結果。",
       "columns": {

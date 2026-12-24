@@ -1,5 +1,5 @@
 import {
-  resultStartDay,
+  pendingRanges,
   pendingRevision,
   publishBankResults,
   type BankMatch,
@@ -222,13 +222,13 @@ export async function refreshBankResults(db: D1Database) {
   const state = await pendingRevision(db);
   if (!state) return;
   const { revision } = state;
-  const start = await resultStartDay(
+  const ranges = await pendingRanges(
     db,
-    state.start,
+    state,
     CARD_PAYMENT_POST_LAG_DAYS + CARD_PAYMENT_EARLY_RECEIPT_DAYS,
   );
   const [rows, accounts] = await Promise.all([
-    listVisibleTransactions(db, start),
+    listVisibleTransactions(db, ranges),
     listBankAccounts(db),
   ]);
   const matches: BankMatch[] = [];
@@ -238,7 +238,7 @@ export async function refreshBankResults(db: D1Database) {
     accounts,
     loadPaymentAccountSources(db),
     matches,
-    !start,
+    !ranges,
   );
   const results = computed.map((row) => {
     if (!row.classification)
@@ -249,7 +249,7 @@ export async function refreshBankResults(db: D1Database) {
   await publishBankResults(
     db,
     revision,
-    start,
+    ranges,
     results,
     matches.filter((m) => ids.has(m.id)),
   );

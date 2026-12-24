@@ -4,6 +4,7 @@ import {
   pendingRevision,
   publishBankResults,
 } from "../../../src/features/bank/result-repository";
+import { refreshAndRecomputeAll } from "../../helpers/bank-results";
 import { createTestD1 } from "../../helpers/d1";
 import { matchRefundsToPurchases } from "../../../src/features/bank/refund-matching";
 import {
@@ -333,6 +334,48 @@ describe("退費分類（隔離 D1）", () => {
     }
   });
 
+  it("改舊交易分類只重算其前後範圍；同步同時待算時也不漏算", async () => {
+    await refreshBankResults(db);
+    const setCategory = (category: string) =>
+      db
+        .prepare(
+          "UPDATE classification_overrides SET category_id=? WHERE target_id='bakery'",
+        )
+        .bind(category)
+        .run();
+    const category = (rows: Record<string, unknown>[]) =>
+      rows.find((row) => row.transaction_id === "bakery-refund")?.category_id;
+    try {
+      await setCategory("shopping");
+      expect(await pendingRevision(db)).toMatchObject({
+        start: "9999-12-31",
+        days: ["2026-09-30"],
+      });
+      const alone = await refreshAndRecomputeAll(db);
+      expect(category(alone.partial.results)).toBe("shopping");
+      expect(alone.partial).toEqual(alone.full);
+
+      await setCategory("transport");
+      await db
+        .prepare(
+          `INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date, amount, currency, description, created_at, updated_at)
+           VALUES ('later', 'taishin', 'card-1', 'later', '2027-06-01', -80, 'TWD', '範例書店', 'x', 'x')`,
+        )
+        .run();
+      expect(await pendingRevision(db)).toMatchObject({
+        start: "2027-06-01",
+        days: ["2026-09-30"],
+      });
+      const mixed = await refreshAndRecomputeAll(db);
+      expect(category(mixed.partial.results)).toBe("transport");
+      expect(mixed.partial).toEqual(mixed.full);
+      expect(await pendingRevision(db)).toBeNull();
+    } finally {
+      await db.prepare("DELETE FROM bank_transactions WHERE id='later'").run();
+      await setCategory("food");
+    }
+  });
+
   it("跨月退款隨原始交易分類失效並重新發布", async () => {
     const range = { from: "2026-10-01", to: "2026-11-01" };
     const before = await getBankRange(db, range);
@@ -357,7 +400,7 @@ describe("退費分類（隔離 D1）", () => {
           "UPDATE bank_transactions SET amount=amount-1 WHERE id='bakery'",
         )
         .run();
-      await publishBankResults(db, previous!.revision, "", [], []);
+      await publishBankResults(db, previous!.revision, null, [], []);
       expect((await pendingRevision(db))?.revision).toBeGreaterThan(
         previous!.revision,
       );
