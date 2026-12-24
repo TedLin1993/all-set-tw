@@ -53,17 +53,24 @@ type ApiContext = {
   executionCtx: ApiExecutionContext;
 };
 
-/** 成功時只回傳結構化資料，陣列以 results 包裝。錯誤只回通用訊息，細節消毒後寫入 log。 */
+/** 組合成功回應：同時回傳 structuredContent 與序列化後的文字內容（content）以相容各 MCP 用戶端。 */
+function structuredResult(structuredContent: Record<string, unknown>) {
+  return {
+    structuredContent,
+    content: [
+      { type: "text" as const, text: JSON.stringify(structuredContent) },
+    ],
+  };
+}
+
+/** 成功時同時回傳 structuredContent 與序列化後的文字內容（content）以相容各 MCP 用戶端，陣列以 results 包裝。錯誤只回通用訊息，細節消毒後寫入 log。 */
 async function jsonResult(
   tool: string,
   load: () => Promise<Record<string, unknown> | unknown[]>,
 ) {
   try {
     const data = await load();
-    return {
-      structuredContent: Array.isArray(data) ? { results: data } : data,
-      content: [],
-    };
+    return structuredResult(Array.isArray(data) ? { results: data } : data);
   } catch (error) {
     if (error instanceof McpToolInputError)
       return {
@@ -109,10 +116,7 @@ function createServer(
       description: "回傳目前透過 Cloudflare Access 登入的使用者。",
       annotations: READ_ONLY,
     },
-    async () => ({
-      structuredContent: { email: accessEmail ?? null },
-      content: [],
-    }),
+    async () => structuredResult({ email: accessEmail ?? null }),
   );
 
   server.registerTool(
@@ -290,15 +294,16 @@ function createServer(
           apiContext.executionCtx,
           input,
         );
-        return {
-          isError,
-          structuredContent: isError
-            ? undefined
-            : output.record_manual_transactions.parse(response),
-          content: isError
-            ? [{ type: "text" as const, text: JSON.stringify(response) }]
-            : [],
-        };
+        if (isError)
+          return {
+            isError: true,
+            content: [
+              { type: "text" as const, text: JSON.stringify(response) },
+            ],
+          };
+        return structuredResult(
+          output.record_manual_transactions.parse(response),
+        );
       } catch (error) {
         const safeError = sanitizeDatabaseError(error);
         console.error(
@@ -404,7 +409,7 @@ function createServer(
           isError: true,
           content: [{ type: "text" as const, text: errorText }],
         };
-      return { structuredContent: result, content: [] };
+      return structuredResult(result);
     } catch (error) {
       const safeError = sanitizeDatabaseError(error);
       console.error(
