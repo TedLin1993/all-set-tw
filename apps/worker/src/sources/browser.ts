@@ -555,6 +555,7 @@ export async function prepareBrowserLoginWithRetry<T>(
       const retryable =
         !("maintenance" in snapshot && snapshot.maintenance) &&
         !("unavailable" in snapshot && snapshot.unavailable) &&
+        !("loginSuspended" in snapshot && snapshot.loginSuspended) &&
         (isRetryableLoginPreparationError(error) ||
           Boolean(options.isRetryable?.(error)));
       diagnostics.dispose();
@@ -586,6 +587,8 @@ export async function prepareBrowserLoginWithRetry<T>(
             error.message = "銀行登入頁顯示系統維護中。";
           else if ("unavailable" in snapshot && snapshot.unavailable)
             error.message = "銀行登入頁顯示服務暫時無法使用。";
+          else if ("loginSuspended" in snapshot && snapshot.loginSuspended)
+            error.message = "銀行暫停登入服務，請待銀行恢復後再同步。";
           else if (diagnostics.httpStatus)
             error.message = `銀行登入頁回傳 HTTP ${diagnostics.httpStatus}。`;
           else if (error.name === "TimeoutError")
@@ -726,11 +729,14 @@ function observeLoginPreparation() {
             expression: `(() => {
               const text = (document.body?.innerText ?? "").trim();
               const messages = [document.title, ...Array.from(document.querySelectorAll('[role="alert"], [role="alertdialog"], h1'), el => el.innerText)];
-              if (text.length < 300 && !document.querySelector('input[type="password"]')) messages.push(text);
+              const hasPassword = Boolean(document.querySelector('input[type="password"]'));
+              if (text.length < 300 && !hasPassword) messages.push(text);
               for (const message of messages) {
                 if (/^(?:系統維護中|維護作業中|正在進行系統維護|system (?:is )?under maintenance)/i.test(message?.trim())) return "maintenance";
                 if (/^(?:系統暫停服務|系統忙碌|服務暫時無法使用|system (?:is )?unavailable)/i.test(message?.trim())) return "unavailable";
               }
+              // 公告頁的關鍵字在內文中間；仍有密碼欄位時可能只是預告，不視為暫停。
+              if (text.length < 600 && !hasPassword && /暫停(?:提供)?登入服務/.test(text)) return "login_suspended";
             })()`,
             returnByValue: true,
           });
@@ -739,6 +745,7 @@ function observeLoginPreparation() {
             url: describeBrowserUrl(frameTree.frame.url),
             maintenance: result.value === "maintenance",
             unavailable: result.value === "unavailable",
+            loginSuspended: result.value === "login_suspended",
           };
         } finally {
           void session.detach().catch(() => undefined);

@@ -1,3 +1,4 @@
+import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import puppeteer, { type Browser, type Page } from "@cloudflare/puppeteer";
 import {
@@ -31,16 +32,17 @@ function bareBrowserBinding<T extends object>(target: T) {
 
 function diagnosticPage(maintenance = false) {
   const listeners = new Map<string, (value: unknown) => void>();
-  const send = vi.fn(async (method: string) =>
-    method === "Page.getFrameTree"
-      ? {
-          frameTree: {
-            frame: {
-              url: "https://bank.example/login?token=private-token#secret",
+  const send = vi.fn(
+    async (method: string, _params?: { expression: string }) =>
+      method === "Page.getFrameTree"
+        ? {
+            frameTree: {
+              frame: {
+                url: "https://bank.example/login?token=private-token#secret",
+              },
             },
-          },
-        }
-      : { result: { value: maintenance ? "maintenance" : undefined } },
+          }
+        : { result: { value: maintenance ? "maintenance" : undefined } },
   );
   const detach = vi.fn().mockResolvedValue(undefined);
   const page = {
@@ -510,6 +512,48 @@ describe("Browser Run 登入前復原與用量限制", () => {
       else await expect(pending).rejects.toBe(error);
       expect(puppeteer.launch).toHaveBeenCalledOnce();
       expect(prepare).toHaveBeenCalledOnce();
+    },
+  );
+
+  it.each([
+    { hasPassword: false, launches: 1, message: "銀行暫停登入服務" },
+    // 登入表單仍在時，公告可能只是預告，照常重試並保留原本的原因。
+    { hasPassword: true, launches: 3, message: "等待銀行登入頁回應逾時" },
+  ])(
+    "只有公告、沒有密碼欄位時才視為暫停登入（密碼欄位：$hasPassword）",
+    async ({ hasPassword, launches, message }) => {
+      const { page, send } = diagnosticPage();
+      const document = {
+        title: "網路銀行",
+        body: {
+          innerText: "溫馨提醒 本行網銀將於指定期間暫停登入服務，敬請見諒。",
+        },
+        querySelector: () => (hasPassword ? {} : null),
+        querySelectorAll: () => [],
+      };
+      const readFrame = send.getMockImplementation()!;
+      send.mockImplementation(
+        async (method: string, params?: { expression: string }) =>
+          method === "Runtime.evaluate"
+            ? {
+                result: {
+                  value: runInNewContext(params!.expression, { document }),
+                },
+              }
+            : readFrame(method),
+      );
+      const pending = prepareBrowserLoginWithRetry({
+        binding,
+        connectorId: "bank",
+        prepare: async (_browser, observePage) => {
+          observePage(page);
+          throw Object.assign(new Error("form timeout"), {
+            name: "TimeoutError",
+          });
+        },
+      });
+      await expect(pending).rejects.toThrow(message);
+      expect(puppeteer.launch).toHaveBeenCalledTimes(launches);
     },
   );
 
