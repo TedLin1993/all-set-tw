@@ -57,7 +57,7 @@ const mappingSchema = z.object({
   summaryPrefix: z.string().trim().min(1).max(200).optional(),
 });
 
-// 與前端偵測鍵一致，只有同商家多方案才會在 JSON 陣列後附上金額。
+// 只有同商家多方案才會在 JSON 陣列後附上金額，仍重複時再附上序號。
 const recurringKey = z
   .string()
   .max(2048)
@@ -76,7 +76,7 @@ const recurringKey = z
     if (
       !tuple.success ||
       JSON.stringify(tuple.data) !== base ||
-      (suffix && !/^:\d+(?:\.\d+)?$/.test(suffix))
+      (suffix && !/^:\d+(?:\.\d+)?(?::\d+)?$/.test(suffix))
     ) {
       ctx.addIssue({
         code: "custom",

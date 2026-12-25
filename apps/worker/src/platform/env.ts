@@ -6,7 +6,8 @@ export type SyncQueueMessage =
   | { type: "run-einvoice-chunk"; runId: string }
   | { type: "run-tdcc-chunk"; runId: string }
   | { type: "run-manual-sync"; runId: string }
-  | { type: "run-ai-classification" };
+  | { type: "run-ai-classification" }
+  | { type: "judge-recurring-merchants" };
 
 export interface Env {
   DB: D1Database;

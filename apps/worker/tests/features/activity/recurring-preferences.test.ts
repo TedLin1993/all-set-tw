@@ -18,6 +18,13 @@ import { expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import { activityRoutes } from "../../../src/features/activity/route";
 
+const judgeAsRecurring = (db: D1Database) =>
+  db
+    .prepare(
+      "INSERT INTO ai_recurring_merchants (merchant, recurring, model, created_at) VALUES ('虛構服務', 1, 'test', '2026-01-01')",
+    )
+    .run();
+
 it("跨裝置更新僅改指定欄位，舊設定不覆蓋復原決定，刪除帳戶時一併清除", async () => {
   const { binding: db, mf } = await createTestD1();
   try {
@@ -64,6 +71,7 @@ it("跨裝置更新僅改指定欄位，舊設定不覆蓋復原決定，刪除�
 it("首次查詢建立快照，只有預設批次結案與手動分析會更新辨識結果", async () => {
   const { binding: db, mf } = await createTestD1();
   try {
+    await judgeAsRecurring(db);
     const now = new Date().toISOString();
     const month = taipeiDay(now)!.slice(0, 7);
     const account = bankAccountRecord(
@@ -223,12 +231,18 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
       excluded: [{ key: item.key }],
     });
     expect((await readRecurringSnapshot(db))?.token).toBe(refreshed!.token);
-    await db
-      .prepare(
-        "INSERT INTO bank_transaction_preferences(transaction_id,excluded_from_calculation,created_at,updated_at) VALUES (?,1,?,?)",
-      )
-      .bind(transactions[0].recordKey, now, now)
-      .run();
+    // 只剩一期時不再符合規律扣款。
+    await db.batch(
+      transactions
+        .slice(0, 2)
+        .map(({ recordKey }) =>
+          db
+            .prepare(
+              "INSERT INTO bank_transaction_preferences(transaction_id,excluded_from_calculation,created_at,updated_at) VALUES (?,1,?,?)",
+            )
+            .bind(recordKey, now, now),
+        ),
+    );
     expect(await report()).toMatchObject({
       analyzedAt: refreshed!.analyzedAt,
       excluded: [{ key: item.key }],
@@ -301,6 +315,7 @@ it("首次查詢建立快照，只有預設批次結案與手動分析會更新�
 it("單筆扣款立即建立預估，授權轉入帳後以原交易合併自動項目且不重複計算", async () => {
   const { binding: db, mf } = await createTestD1();
   try {
+    await judgeAsRecurring(db);
     const now = new Date().toISOString();
     const month = taipeiDay(now)!.slice(0, 7);
     const account = bankAccountRecord(

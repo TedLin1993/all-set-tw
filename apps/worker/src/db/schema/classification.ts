@@ -136,6 +136,7 @@ export const aiClassificationSettings = sqliteTable(
       .default(sql`0`),
     pausedUntil: text("paused_until"),
     updatedAt: text("updated_at").notNull(),
+    merchantWatermark: text("merchant_watermark"),
   },
   (table) => [
     primaryKey({ columns: [table.id] }),
@@ -168,5 +169,20 @@ export const aiClassifications = sqliteTable(
       "ai_classifications_check_1",
       sql`excluded_from_calculation IN (0, 1)`,
     ),
+  ],
+);
+
+export const aiRecurringMerchants = sqliteTable(
+  "ai_recurring_merchants",
+  {
+    merchant: text("merchant").notNull(),
+    recurring: integer("recurring").notNull(),
+    name: text("name"),
+    model: text("model").notNull(),
+    createdAt: text("created_at").notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.merchant] }),
+    check("ai_recurring_merchants_check_1", sql`recurring IN (0, 1)`),
   ],
 );

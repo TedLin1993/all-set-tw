@@ -1,5 +1,5 @@
 import type { Env } from "../../../platform/env";
-import { refreshRecurringAfterBatch } from "../../activity/recurring-service";
+import { safelyRefreshRecurring } from "../../activity/recurring-service";
 import { safelyRefreshBankResults } from "../../bank/service";
 import { safelySendScheduledSyncSummary } from "../../notifications/service";
 import { safeErrorMessage } from "../errors";
@@ -16,7 +16,7 @@ export async function finalizeDefaultScheduleBatch(env: Env) {
   await safelySendScheduledSyncSummary(env, summary);
   // 先發布整輪的交易計算結果，定期支出分析才能直接讀取，不必再算一次。
   await safelyRefreshBankResults(env.DB);
-  await refreshRecurringAfterBatch(env.DB);
+  await safelyRefreshRecurring(env.DB);
   return true;
 }
 
