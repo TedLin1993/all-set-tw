@@ -138,20 +138,36 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
     await db.prepare("DELETE FROM scheduled_sync_batches").run();
 
     // 判斷與更新清單分成兩則訊息。
-    expect((await processRecurringMerchants(env, now)).status).toBe("continue");
+    expect(await processRecurringMerchants(env, now)).toEqual({
+      status: "continue",
+      skip: 1,
+    });
     expect((await getRecurringExpenses(db)).active).toEqual([]);
     expect([...merchants].sort()).toEqual(
       ["SAMPLEAPP* PRO", "範例商行", "範例雜貨"].sort(),
     );
     expect((await getAiClassificationSettings(db)).quotaUsed).toBe(3);
-    expect((await processRecurringMerchants(env, now)).status).toBe("continue");
+    // 額度用完時仍可更新清單，不需要再呼叫 AI。
+    await db
+      .prepare("UPDATE ai_classification_settings SET quota_used = 2000")
+      .run();
+    expect(await kicked()).toBe(true);
+    expect(await processRecurringMerchants(env, now, 1)).toEqual({
+      status: "continue",
+      skip: 1,
+    });
+    expect(await kicked()).toBe(false);
+    await db
+      .prepare("UPDATE ai_classification_settings SET quota_used = 3")
+      .run();
     expect(merchants).toHaveLength(3);
     const expenses = await getRecurringExpenses(db);
     expect(expenses.monthly).toBe(3200);
     expect(expenses.active).toMatchObject([
       { name: "Sample App", originalName: "SAMPLEAPP* PRO", amount: 3200 },
     ]);
-    expect((await processRecurringMerchants(env, now)).status).toBe("done");
+    expect((await processRecurringMerchants(env, now, 1)).status).toBe("done");
+    expect(merchants).toHaveLength(3);
     expect(await kicked()).toBe(false);
 
     // 同步到新交易後只再問沒有結果的商家。
@@ -167,6 +183,39 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
     merchants.length = 0;
     await processRecurringMerchants(env, now);
     expect(merchants).toEqual(["範例商行"]);
+
+    // 只剩一次額度且回答無法解讀時，還沒問到的商家留待隔天。
+    await db.batch([
+      insert("new-1", 2, "-23", -100, "範例會館", "2026-01-03T00:00:00Z"),
+      insert("new-2", 1, "-23", -100, "範例會館", "2026-01-03T00:00:00Z"),
+      db.prepare("UPDATE ai_classification_settings SET quota_used = 1999"),
+    ]);
+    const answer = judge;
+    judge = () => ({});
+    expect(await processRecurringMerchants(env, now)).toEqual({
+      status: "continue",
+      skip: 1,
+    });
+    expect((await processRecurringMerchants(env, now, 1)).status).toBe(
+      "paused",
+    );
+    expect(await kicked(nextDay)).toBe(true);
+
+    // 判斷寫入失敗時，已呼叫的次數仍計入用量。
+    judge = answer;
+    await db.batch([
+      db.prepare("UPDATE ai_classification_settings SET quota_used = 0"),
+      db.prepare(
+        "CREATE TRIGGER fail_judgment BEFORE INSERT ON ai_recurring_merchants BEGIN SELECT RAISE(ABORT, 'synthetic'); END",
+      ),
+    ]);
+    merchants.length = 0;
+    await expect(processRecurringMerchants(env, now)).rejects.toThrow();
+    expect(merchants.length).toBeGreaterThan(0);
+    expect((await getAiClassificationSettings(db)).quotaUsed).toBe(
+      merchants.length,
+    );
+    await db.prepare("DROP TRIGGER fail_judgment").run();
 
     // 清除 AI 分類結果只影響活動分類。
     await clearAiClassificationResults(db);

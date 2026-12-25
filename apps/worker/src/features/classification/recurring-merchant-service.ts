@@ -35,8 +35,15 @@ function callsLeftToday(
   return Math.max(0, AI_CLASSIFICATION_DAILY_CALL_LIMIT - used);
 }
 
-export async function enqueueRecurringMerchants(env: Env, delaySeconds = 0) {
-  const message = { type: "judge-recurring-merchants" } as const;
+export async function enqueueRecurringMerchants(
+  env: Env,
+  delaySeconds = 0,
+  skip = 0,
+) {
+  const message = {
+    type: "judge-recurring-merchants" as const,
+    ...(skip > 0 && { skip }),
+  };
   if (delaySeconds > 0) await env.SYNC_QUEUE.send(message, { delaySeconds });
   else await env.SYNC_QUEUE.send(message);
 }
@@ -49,9 +56,14 @@ export async function enqueueRecurringMerchants(env: Env, delaySeconds = 0) {
 export async function safelyKickRecurringMerchants(env: Env, now = new Date()) {
   try {
     const row = await getAiClassificationSettings(env.DB);
-    if (callsLeftToday(row, now.toISOString().slice(0, 10)) === 0) return;
     const watermark = await readRecurringMerchantWatermark(env.DB);
     if (!watermark || watermark === row.merchantWatermark) return;
+    // Applying stored answers needs no calls, so it goes on without quota.
+    if (
+      callsLeftToday(row, now.toISOString().slice(0, 10)) === 0 &&
+      !(await hasUnappliedRecurringMerchants(env.DB))
+    )
+      return;
     if (await findOpenDefaultScheduleBatchId(env.DB)) return;
     await enqueueRecurringMerchants(env);
   } catch (error) {
@@ -71,18 +83,20 @@ export async function safelyKickRecurringMerchants(env: Env, now = new Date()) {
  * merchant is sent once, as its normalized name only. Judging and refreshing
  * the recurring expenses both read a year of transactions, so they take
  * separate messages. The watermark is saved only when the run completes, so the
- * Cron tick starts an interrupted one again.
+ * Cron tick starts an interrupted one again. `skip` counts the merchants at the
+ * front of the list whose answer was unusable earlier in the same run.
  */
 export async function processRecurringMerchants(
   env: Env,
   now = new Date(),
-): Promise<AiClassificationRunResult> {
+  skip = 0,
+): Promise<AiClassificationRunResult & { skip?: number }> {
   if (await findOpenDefaultScheduleBatchId(env.DB)) return { status: "paused" };
   // Before the quota check, so answers already stored show up the same day.
   if (await hasUnappliedRecurringMerchants(env.DB))
-    return {
-      status: (await safelyRefreshRecurring(env.DB)) ? "continue" : "paused",
-    };
+    return (await safelyRefreshRecurring(env.DB))
+      ? { status: "continue", skip }
+      : { status: "paused" };
   const day = now.toISOString().slice(0, 10);
   const callsLeft = callsLeftToday(
     await getAiClassificationSettings(env.DB),
@@ -93,53 +107,61 @@ export async function processRecurringMerchants(
   const watermark = await readRecurringMerchantWatermark(env.DB);
   const merchants = await listUnjudgedRecurringMerchants(env.DB, now);
   const batch = merchants.slice(
-    0,
-    Math.min(AI_CLASSIFICATION_CALLS_PER_INVOCATION, callsLeft),
+    skip,
+    skip + Math.min(AI_CLASSIFICATION_CALLS_PER_INVOCATION, callsLeft),
   );
   let calls = 0;
   let saved = 0;
+  let failed = 0;
   let interrupted = false;
-  for (const merchant of batch) {
-    calls += 1;
-    let answer: AiRecurringMerchantAnswer;
-    try {
-      answer = readRecurringMerchantAnswer(
-        await env.AI.run(
-          AI_RECURRING_MERCHANT_MODEL as Parameters<Ai["run"]>[0],
-          buildRecurringMerchantRequest(merchant) as never,
-        ),
-      );
-    } catch (error) {
-      if (isAiQuotaExceededError(error)) {
-        // The account's free allocation is used up: stop until the next day.
-        calls = callsLeft;
-        interrupted = true;
-        break;
+  try {
+    for (const merchant of batch) {
+      calls += 1;
+      let answer: AiRecurringMerchantAnswer;
+      try {
+        answer = readRecurringMerchantAnswer(
+          await env.AI.run(
+            AI_RECURRING_MERCHANT_MODEL as Parameters<Ai["run"]>[0],
+            buildRecurringMerchantRequest(merchant) as never,
+          ),
+        );
+      } catch (error) {
+        if (isAiQuotaExceededError(error)) {
+          // The account's free allocation is used up: stop until the next day.
+          calls = callsLeft;
+          interrupted = true;
+          break;
+        }
+        if (isTransientAiError(error)) {
+          interrupted = true;
+          break;
+        }
+        // Not stored, so the run after the next sync asks again.
+        failed += 1;
+        console.error(
+          JSON.stringify({
+            event: "ai_recurring_merchant_failed",
+            message: error instanceof Error ? error.message : String(error),
+          }),
+        );
+        continue;
       }
-      if (isTransientAiError(error)) {
-        interrupted = true;
-        break;
-      }
-      // Not stored, so the run after the next sync asks again.
-      console.error(
-        JSON.stringify({
-          event: "ai_recurring_merchant_failed",
-          message: error instanceof Error ? error.message : String(error),
-        }),
-      );
-      continue;
+      await upsertAiRecurringMerchant(env.DB, {
+        merchant,
+        ...answer,
+        model: AI_RECURRING_MERCHANT_MODEL,
+      });
+      saved += 1;
     }
-    await upsertAiRecurringMerchant(env.DB, {
-      merchant,
-      ...answer,
-      model: AI_RECURRING_MERCHANT_MODEL,
-    });
-    saved += 1;
+  } finally {
+    // Calls already made count even when storing an answer fails.
+    if (calls > 0) await addAiClassificationQuotaUse(env.DB, day, calls);
   }
-  if (calls > 0) await addAiClassificationQuotaUse(env.DB, day, calls);
   // The next message applies the new answers, then judges what is left.
-  if (saved > 0) return { status: "continue" };
+  if (saved > 0) return { status: "continue", skip: skip + failed };
   if (interrupted) return { status: "paused" };
+  if (skip + batch.length < merchants.length)
+    return { status: "continue", skip: skip + failed };
   await saveRecurringMerchantWatermark(env.DB, watermark);
   return { status: "done" };
 }

@@ -504,6 +504,31 @@ it("AI 判斷為定期支出時滿兩期列入，金額與扣款日跟隨最近�
   expect(items[0].history).toHaveLength(6);
 });
 
+it("尚未判斷時不新增方案，AI 判斷為否時仍保留已合併手動項目者", () => {
+  const tracked = charges(["2026-02-10", "2026-03-10", "2026-04-10"]);
+  const data = { accounts: [], transactions: tracked };
+  const previous = detectRecurring(data, "2026-04-11");
+  const withNewPlan = {
+    accounts: [],
+    transactions: [
+      ...tracked,
+      ...charges(["2026-03-20", "2026-04-20"], { amount: -250 }),
+    ],
+  };
+  const amounts = (judgments: Judgments, preferences = {}) =>
+    detect(withNewPlan, "2026-04-21", judgments, previous, preferences).map(
+      (item) => item.amount,
+    );
+  const rejected = {
+    get: () => ({ recurring: false, name: null }),
+  } as unknown as Judgments;
+  const merged = { [previous[0].key]: { manualId: "manual" } };
+  expect(amounts(everyMerchant)).toEqual([180, 250]);
+  expect(amounts(new Map())).toEqual([180]);
+  expect(amounts(rejected)).toEqual([]);
+  expect(amounts(rejected, merged)).toEqual([180]);
+});
+
 it("生活帳單金額浮動時取最近四期平均，固定費率調整後採新金額", () => {
   const bill = (amounts: number[]) =>
     detectRecurring(

@@ -176,7 +176,8 @@ export async function upsertAiRecurringMerchant(
     recurring: input.recurring ? 1 : 0,
     name: input.name,
     model: input.model,
-    createdAt: new Date().toISOString(),
+    // Stamped when written, so an analysis that missed the row started earlier.
+    createdAt: sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
   };
   await createDrizzle(db)
     .insert(aiRecurringMerchants)
@@ -190,7 +191,7 @@ export async function hasUnappliedRecurringMerchants(db: D1Database) {
     .prepare(
       `SELECT EXISTS (
          SELECT 1 FROM ai_recurring_merchants
-         WHERE created_at > COALESCE(
+         WHERE created_at >= COALESCE(
            (SELECT analyzed_at FROM recurring_expense_snapshot), '')
        ) AS unapplied`,
     )

@@ -70,6 +70,8 @@ async function recurringSnapshot(
   if (!snapshot) throw new Error("無法建立定期支出快照。");
   if (!refresh && snapshot.items && snapshot.analyzedAt)
     return { items: snapshot.items, analyzedAt: snapshot.analyzedAt };
+  // 在讀取前記錄，讀取期間新增的 AI 判斷才會視為尚未套用。
+  const analyzedAt = new Date().toISOString();
   const [data, judgments] = await Promise.all([
     getRecurringSourceData(db, today),
     listAiRecurringMerchants(db),
@@ -80,9 +82,8 @@ async function recurringSnapshot(
     today,
     judgments,
     previous,
-    previous.length > 1 ? await listRecurringPreferences(db) : {},
+    previous.length ? await listRecurringPreferences(db) : {},
   );
-  const analyzedAt = new Date().toISOString();
   if (
     await finishRecurringSnapshot(
       db,

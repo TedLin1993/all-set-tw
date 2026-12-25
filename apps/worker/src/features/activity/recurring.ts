@@ -344,12 +344,21 @@ export function detectRecurring(
   const usedKeys = new Set<string>();
   for (const { rows, merchant, transfer } of groups.values()) {
     const judgment = transfer ? undefined : judgments.get(merchant);
-    // 尚未判斷的商家只保留已在追蹤的項目，不新增。
-    const eligible =
-      transfer ||
-      (judgment?.recurring ??
-        rows.some((row) => trackedKeys.has(row.transactionId!)));
-    if (!eligible) continue;
+    if (
+      !transfer &&
+      !judgment?.recurring &&
+      !rows.some((row) => trackedKeys.has(row.transactionId!))
+    )
+      continue;
+    // 尚未判斷的商家只保留已在追蹤的方案，不新增。使用者合併過手動項目
+    // 即已確認是定期支出，AI 判斷為否時仍保留。
+    const included = (history: Charge[], tracked: { priority: number }[]) => {
+      if (transfer) return tracked.length > 0 || isFixedTransfer(history);
+      if (judgment?.recurring) return true;
+      return judgment
+        ? tracked.some((entry) => entry.priority === 2)
+        : tracked.length > 0;
+    };
     // 同一項拆成多個方案時，與上次重疊最多的方案先取回原本的鍵。
     const plans = schedules(rows)
       .map((plan) => ({
@@ -359,10 +368,7 @@ export function detectRecurring(
           .filter((entry) => entry != null)
           .sort((a, b) => b.priority - a.priority),
       }))
-      .filter(
-        ({ plan, tracked }) =>
-          !transfer || tracked.length || isFixedTransfer(plan.history),
-      )
+      .filter(({ plan, tracked }) => included(plan.history, tracked))
       .sort((a, b) => b.tracked.length - a.tracked.length);
     for (const { plan, tracked } of plans) {
       const { interval, day, history } = plan;

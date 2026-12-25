@@ -192,10 +192,10 @@ describe("scheduled sync queue", () => {
       return send.mock.calls;
     };
     mocks.processRecurringMerchants
-      .mockResolvedValueOnce({ status: "continue" })
+      .mockResolvedValueOnce({ status: "continue", skip: 2 })
       .mockResolvedValueOnce({ status: "done" })
       .mockRejectedValueOnce(new Error("synthetic"));
-    expect(await run()).toEqual([[body, { delaySeconds: 1 }]]);
+    expect(await run()).toEqual([[{ ...body, skip: 2 }, { delaySeconds: 1 }]]);
     expect(await run()).toEqual([]);
     expect(await run()).toEqual([]);
     expect(mocks.processAiClassification).not.toHaveBeenCalled();

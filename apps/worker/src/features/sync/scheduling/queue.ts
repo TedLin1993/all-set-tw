@@ -131,11 +131,13 @@ export async function consumeScheduledSyncQueue(
       continue;
     }
     if (message.body.type === "judge-recurring-merchants") {
+      const { skip } = message.body;
       aiScanContinues = await consumeAiMessage(
         message,
         env,
-        processRecurringMerchants,
-        enqueueRecurringMerchants,
+        () => processRecurringMerchants(env, new Date(), skip),
+        (_, delaySeconds, result) =>
+          enqueueRecurringMerchants(env, delaySeconds, result.skip),
       );
       continue;
     }
@@ -331,20 +333,20 @@ function retryDelaySeconds(attempts: number) {
   return Math.min(15 * 2 ** Math.max(0, attempts - 1), 5 * 60);
 }
 
-// Both runs keep their position in D1, so a failed message is dropped and a
+// Both runs keep their results in D1, so a failed message is dropped and a
 // later Cron tick resumes it (a classification scan after 5 idle minutes).
 // Returns whether the next message of the run is queued.
-async function consumeAiMessage(
+async function consumeAiMessage<Result extends AiClassificationRunResult>(
   message: Message<SyncQueueMessage>,
   env: Env,
-  process: (env: Env) => Promise<AiClassificationRunResult>,
-  enqueue: (env: Env, delaySeconds: number) => Promise<void>,
+  process: (env: Env) => Promise<Result>,
+  enqueue: (env: Env, delaySeconds: number, result: Result) => Promise<void>,
 ) {
   let continues = false;
   try {
     const result = await process(env);
     if (result.status === "continue") {
-      await enqueue(env, AI_CLASSIFICATION_CHAIN_DELAY_SECONDS);
+      await enqueue(env, AI_CLASSIFICATION_CHAIN_DELAY_SECONDS, result);
       continues = true;
     }
   } catch (error) {
