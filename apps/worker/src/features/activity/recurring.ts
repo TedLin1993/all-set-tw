@@ -215,7 +215,7 @@ function isPayeeOnly(t: BankTransactionRow, name: string) {
   return (
     t.accountType !== "credit" &&
     (/^[\d\s*-]+$/.test(name) ||
-      /(?<!\p{Script=Han})\p{Script=Han}[*○〇◯]+\p{Script=Han}{0,2}(?!\p{Script=Han})/u.test(
+      /(?<!\p{Script=Han})(?:\p{Script=Han}{1,2}\s?[*○〇◯]+\s?\p{Script=Han}{0,2}|[*○〇◯]+\s?\p{Script=Han}{1,2})(?!\p{Script=Han})/u.test(
         name,
       ))
   );

@@ -1,4 +1,4 @@
-import type { Env } from "../../platform/env";
+import type { Env, RecurringMerchantProgress } from "../../platform/env";
 import {
   listUnjudgedRecurringMerchants,
   safelyRefreshRecurring,
@@ -38,11 +38,11 @@ function callsLeftToday(
 export async function enqueueRecurringMerchants(
   env: Env,
   delaySeconds = 0,
-  skip = 0,
+  progress?: RecurringMerchantProgress,
 ) {
   const message = {
     type: "judge-recurring-merchants" as const,
-    ...(skip > 0 && { skip }),
+    ...(progress && { progress }),
   };
   if (delaySeconds > 0) await env.SYNC_QUEUE.send(message, { delaySeconds });
   else await env.SYNC_QUEUE.send(message);
@@ -83,19 +83,22 @@ export async function safelyKickRecurringMerchants(env: Env, now = new Date()) {
  * merchant is sent once, as its normalized name only. Judging and refreshing
  * the recurring expenses both read a year of transactions, so they take
  * separate messages. The watermark is saved only when the run completes, so the
- * Cron tick starts an interrupted one again. `skip` counts the merchants at the
- * front of the list whose answer was unusable earlier in the same run.
+ * Cron tick starts an interrupted one again. `progress` skips the merchants at
+ * the front of the list whose answer was unusable earlier in the same run, until
+ * a sync changes the list.
  */
 export async function processRecurringMerchants(
   env: Env,
   now = new Date(),
-  skip = 0,
-): Promise<AiClassificationRunResult & { skip?: number }> {
+  progress?: RecurringMerchantProgress,
+): Promise<
+  AiClassificationRunResult & { progress?: RecurringMerchantProgress }
+> {
   if (await findOpenDefaultScheduleBatchId(env.DB)) return { status: "paused" };
   // Before the quota check, so answers already stored show up the same day.
   if (await hasUnappliedRecurringMerchants(env.DB))
     return (await safelyRefreshRecurring(env.DB))
-      ? { status: "continue", skip }
+      ? { status: "continue", progress }
       : { status: "paused" };
   const day = now.toISOString().slice(0, 10);
   const callsLeft = callsLeftToday(
@@ -105,6 +108,7 @@ export async function processRecurringMerchants(
   if (callsLeft === 0) return { status: "paused" };
   // Read before the transactions, so a sync during the run is not missed.
   const watermark = await readRecurringMerchantWatermark(env.DB);
+  const skip = progress?.watermark === watermark ? progress.skip : 0;
   const merchants = await listUnjudgedRecurringMerchants(env.DB, now);
   const batch = merchants.slice(
     skip,
@@ -157,11 +161,12 @@ export async function processRecurringMerchants(
     // Calls already made count even when storing an answer fails.
     if (calls > 0) await addAiClassificationQuotaUse(env.DB, day, calls);
   }
+  const next = { skip: skip + failed, watermark };
   // The next message applies the new answers, then judges what is left.
-  if (saved > 0) return { status: "continue", skip: skip + failed };
+  if (saved > 0) return { status: "continue", progress: next };
   if (interrupted) return { status: "paused" };
   if (skip + batch.length < merchants.length)
-    return { status: "continue", skip: skip + failed };
+    return { status: "continue", progress: next };
   await saveRecurringMerchantWatermark(env.DB, watermark);
   return { status: "done" };
 }

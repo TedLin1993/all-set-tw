@@ -79,8 +79,8 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
       // 轉帳對象不送出。
       insert("xfer-1", 2, "-11", -500, "轉帳 範例友人"),
       insert("xfer-2", 1, "-11", -500, "轉帳 範例友人"),
-      insert("name-1", 2, "-17", -500, "範*人", undefined, "savings-1"),
-      insert("name-2", 1, "-17", -500, "範*人", undefined, "savings-1"),
+      insert("name-1", 2, "-17", -500, "範例*人", undefined, "savings-1"),
+      insert("name-2", 1, "-17", -500, "範例*人", undefined, "savings-1"),
       insert("no-1", 2, "-20", -500, "0001234567890", undefined, "savings-1"),
       insert("no-2", 1, "-20", -500, "0001234567890", undefined, "savings-1"),
     ]);
@@ -140,7 +140,7 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
     // 判斷與更新清單分成兩則訊息。
     expect(await processRecurringMerchants(env, now)).toEqual({
       status: "continue",
-      skip: 1,
+      progress: { skip: 1, watermark: "2026-01-01T00:00:00Z" },
     });
     expect((await getRecurringExpenses(db)).active).toEqual([]);
     expect([...merchants].sort()).toEqual(
@@ -152,9 +152,14 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
       .prepare("UPDATE ai_classification_settings SET quota_used = 2000")
       .run();
     expect(await kicked()).toBe(true);
-    expect(await processRecurringMerchants(env, now, 1)).toEqual({
+    expect(
+      await processRecurringMerchants(env, now, {
+        skip: 1,
+        watermark: "2026-01-01T00:00:00Z",
+      }),
+    ).toEqual({
       status: "continue",
-      skip: 1,
+      progress: { skip: 1, watermark: "2026-01-01T00:00:00Z" },
     });
     expect(await kicked()).toBe(false);
     await db
@@ -166,7 +171,14 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
     expect(expenses.active).toMatchObject([
       { name: "Sample App", originalName: "SAMPLEAPP* PRO", amount: 3200 },
     ]);
-    expect((await processRecurringMerchants(env, now, 1)).status).toBe("done");
+    expect(
+      (
+        await processRecurringMerchants(env, now, {
+          skip: 1,
+          watermark: "2026-01-01T00:00:00Z",
+        })
+      ).status,
+    ).toBe("done");
     expect(merchants).toHaveLength(3);
     expect(await kicked()).toBe(false);
 
@@ -194,12 +206,28 @@ it("未啟用 AI 自動分類也會判斷定期扣款商家，每個商家只送
     judge = () => ({});
     expect(await processRecurringMerchants(env, now)).toEqual({
       status: "continue",
-      skip: 1,
+      progress: { skip: 1, watermark: "2026-01-03T00:00:00Z" },
     });
-    expect((await processRecurringMerchants(env, now, 1)).status).toBe(
-      "paused",
-    );
+    expect(
+      (
+        await processRecurringMerchants(env, now, {
+          skip: 1,
+          watermark: "2026-01-03T00:00:00Z",
+        })
+      ).status,
+    ).toBe("paused");
     expect(await kicked(nextDay)).toBe(true);
+
+    // 兩則訊息之間同步到新交易時清單可能改變，從頭問起。
+    await db
+      .prepare("UPDATE ai_classification_settings SET quota_used = 0")
+      .run();
+    merchants.length = 0;
+    await processRecurringMerchants(env, now, {
+      skip: 1,
+      watermark: "2026-01-01T00:00:00Z",
+    });
+    expect(merchants).toHaveLength(2);
 
     // 判斷寫入失敗時，已呼叫的次數仍計入用量。
     judge = answer;

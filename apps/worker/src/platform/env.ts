@@ -1,5 +1,8 @@
 import type { ConnectorId } from "@taiwan-fin-hub/shared";
 
+/** 同一輪商家判斷中回答無法解讀的筆數，交易浮水印改變後失效。 */
+export type RecurringMerchantProgress = { skip: number; watermark: string };
+
 export type SyncQueueMessage =
   | { type: "run-next-scheduled-sync" }
   | { type: "finalize-scheduled-batch" }
@@ -7,7 +10,10 @@ export type SyncQueueMessage =
   | { type: "run-tdcc-chunk"; runId: string }
   | { type: "run-manual-sync"; runId: string }
   | { type: "run-ai-classification" }
-  | { type: "judge-recurring-merchants"; skip?: number };
+  | {
+      type: "judge-recurring-merchants";
+      progress?: RecurringMerchantProgress;
+    };
 
 export interface Env {
   DB: D1Database;

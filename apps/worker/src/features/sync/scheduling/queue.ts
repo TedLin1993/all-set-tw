@@ -131,13 +131,13 @@ export async function consumeScheduledSyncQueue(
       continue;
     }
     if (message.body.type === "judge-recurring-merchants") {
-      const { skip } = message.body;
+      const { progress } = message.body;
       aiScanContinues = await consumeAiMessage(
         message,
         env,
-        () => processRecurringMerchants(env, new Date(), skip),
+        () => processRecurringMerchants(env, new Date(), progress),
         (_, delaySeconds, result) =>
-          enqueueRecurringMerchants(env, delaySeconds, result.skip),
+          enqueueRecurringMerchants(env, delaySeconds, result.progress),
       );
       continue;
     }
