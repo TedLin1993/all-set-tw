@@ -1,9 +1,23 @@
 import { expect, it } from "vitest";
 import { type BankTransactionResponse as BankTransactionRow } from "@taiwan-fin-hub/shared";
 import {
-  detectRecurring,
+  detectRecurring as detect,
   recurringSummary,
+  type RecurringMerchantJudgment,
 } from "../../../src/features/activity/recurring";
+
+type Judgments = ReadonlyMap<string, RecurringMerchantJudgment>;
+/** 每個商家都判斷為定期支出，只驗證扣款規律。 */
+const everyMerchant = {
+  get: () => ({ recurring: true, name: null }),
+} as unknown as Judgments;
+const detectRecurring = (
+  data: Parameters<typeof detect>[0],
+  today: string,
+  previous?: Parameters<typeof detect>[3],
+  preferences?: Parameters<typeof detect>[4],
+  judgments = everyMerchant,
+) => detect(data, today, judgments, previous, preferences);
 
 function charges(
   dates: string[],
@@ -37,7 +51,7 @@ it("商家網址緊接兩段地名時，提前一天入帳仍計入原訂閱", (
   );
   const items = detectRecurring({ accounts: [], transactions }, "2026-04-10");
   expect(items).toHaveLength(1);
-  expect(items[0]).toMatchObject({ key: original.key, next: "2026-05-08" });
+  expect(items[0]).toMatchObject({ key: original.key, next: "2026-05-07" });
   expect(items[0].history[0].date).toBe("2026-04-07");
 });
 it("同一期相近扣款只估一次，保留月底並排除手續費、互轉及排除項目", () => {
@@ -91,8 +105,8 @@ it("雙月帳單按月攤提，本月待扣保留整期金額，缺匯率時不�
   });
   expect(detectRecurring(data, "2026-11-06")).toEqual([]);
   expect(recurringSummary(items, {}, { USD: 30 }, today)).toMatchObject({
-    monthly: 2550,
-    remaining: 5100,
+    monthly: 2700,
+    remaining: 5400,
     count: 1,
   });
 });
@@ -105,6 +119,14 @@ it("轉帳按遮罩收款對象比對，兩期未扣暫停、三期移除，恢�
   expect(
     detectRecurring({ accounts: [], transactions }, today)[0],
   ).toMatchObject({ kind: "固定轉帳", stopped: false });
+  // 固定轉帳不經 AI 判斷，需連續三期金額相近。
+  const unjudged = (rows: BankTransactionRow[]) =>
+    detect({ accounts: [], transactions: rows }, today, new Map());
+  expect(unjudged(transactions)).toHaveLength(1);
+  expect(unjudged(transactions.slice(1))).toEqual([]);
+  expect(
+    unjudged([...transactions.slice(0, 2), { ...transactions[2], amount: -9 }]),
+  ).toEqual([]);
   const analyze = (date: string, asOfAt = date) =>
     detectRecurring(
       {
@@ -137,7 +159,11 @@ it("轉帳按遮罩收款對象比對，兩期未扣暫停、三期移除，恢�
   ]);
 });
 it("同一代收商可有並存方案，單一方案變價不會重複估算", () => {
-  const transactions = [...charges(dates), ...charges(dates, { amount: -250 })];
+  const second = charges(dates, { amount: -250 }).map((t) => ({
+    ...t,
+    id: "second" + t.id,
+  }));
+  const transactions = [...charges(dates), ...second];
   expect(
     detectRecurring({ accounts: [], transactions }, "2026-03-01"),
   ).toHaveLength(2);
@@ -179,7 +205,7 @@ it("同一代收商可有並存方案，單一方案變價不會重複估算", (
     active: [{ amount: 250 }],
   });
   const [remaining] = detectRecurring(
-    { accounts: [], transactions: charges(dates, { amount: -250 }) },
+    { accounts: [], transactions: second },
     today,
     split,
   );
@@ -400,8 +426,210 @@ it("換卡調價後連續扣新價格仍沿用同一項，保留舊紀錄", () =
     );
     items = detectRecurring(data, date, items);
     expect(items).toMatchObject([
-      { key, amount: 500, variable: false, accountId: "replacement", next },
+      { key, amount: 500, accountId: "replacement", next },
     ]);
     expect(items[0].history).toHaveLength(transactions.length);
   }
+});
+
+const judged = new Map([["測試月刊", { recurring: true, name: "月刊" }]]);
+const analyzeJudged = (
+  rows: [date: string, amount: number, accountId?: string][],
+  previous: ReturnType<typeof detectRecurring> = [],
+  judgments: Judgments = judged,
+) =>
+  detectRecurring(
+    {
+      accounts: [],
+      transactions: rows.map(([date, amount, accountId = "primary"]) => ({
+        ...charges([date], { amount: -amount, accountId })[0],
+        id: date + amount + accountId,
+      })),
+    },
+    rows
+      .map(([date]) => date)
+      .sort()
+      .at(-1)!,
+    previous,
+    {},
+    judgments,
+  );
+
+it("AI 判斷為定期支出時滿兩期列入，金額與扣款日跟隨最近一期且沿用追蹤鍵", () => {
+  const rows: Parameters<typeof analyzeJudged>[0] = [["2026-01-05", 640]];
+  expect(analyzeJudged(rows)).toEqual([]);
+  rows.push(["2026-02-05", 3200]);
+  expect(analyzeJudged(rows, [], new Map())).toEqual([]);
+  let items = analyzeJudged(rows);
+  // 尚未判斷的商家只保留原本已追蹤的項目，判斷為否時移除。
+  expect(analyzeJudged(rows, items, new Map())).toMatchObject([
+    { key: items[0].key, name: "測試月刊" },
+  ]);
+  expect(
+    analyzeJudged(
+      rows,
+      items,
+      new Map([["測試月刊", { recurring: false, name: null }]]),
+    ),
+  ).toEqual([]);
+  expect(items).toMatchObject([
+    {
+      name: "月刊",
+      originalName: "測試月刊",
+      kind: "訂閱服務",
+      amount: 3200,
+      interval: 1,
+      next: "2026-03-05",
+      priceChanged: true,
+    },
+  ]);
+  const { key } = items[0];
+  // 匯率造成的小幅差異不提示變價。
+  for (const [date, amount, priceChanged] of [
+    ["2026-03-05", 645, true],
+    ["2026-04-05", 638, false],
+  ] as const) {
+    rows.push([date, amount]);
+    items = analyzeJudged(rows, items);
+    expect(items).toMatchObject([{ key, amount, priceChanged }]);
+  }
+  // 月中升級並改扣款日：新方案滿兩期後接續，不與舊方案重複計算。
+  rows.push(["2026-04-18", 3200]);
+  expect(analyzeJudged(rows, items)).toMatchObject([
+    { key, amount: 638, next: "2026-05-05" },
+  ]);
+  rows.push(["2026-05-18", 3230]);
+  items = analyzeJudged(rows, items);
+  expect(items).toMatchObject([{ key, amount: 3230, next: "2026-06-18" }]);
+  expect(items[0].history).toHaveLength(6);
+});
+
+it("尚未判斷時不新增方案，AI 判斷為否時仍保留已合併手動項目者", () => {
+  const tracked = charges(["2026-02-10", "2026-03-10", "2026-04-10"]);
+  const data = { accounts: [], transactions: tracked };
+  const previous = detectRecurring(data, "2026-04-11");
+  const withNewPlan = {
+    accounts: [],
+    transactions: [
+      ...tracked,
+      ...charges(["2026-03-20", "2026-04-20"], { amount: -250 }),
+    ],
+  };
+  const amounts = (judgments: Judgments, preferences = {}) =>
+    detect(withNewPlan, "2026-04-21", judgments, previous, preferences).map(
+      (item) => item.amount,
+    );
+  const rejected = {
+    get: () => ({ recurring: false, name: null }),
+  } as unknown as Judgments;
+  const merged = { [previous[0].key]: { manualId: "manual" } };
+  expect(amounts(everyMerchant)).toEqual([180, 250]);
+  expect(amounts(new Map())).toEqual([180]);
+  expect(amounts(rejected)).toEqual([]);
+  expect(amounts(rejected, merged)).toEqual([180]);
+});
+
+it("生活帳單金額浮動時取最近四期平均，固定費率調整後採新金額", () => {
+  const bill = (amounts: number[]) =>
+    detectRecurring(
+      {
+        accounts: [],
+        transactions: amounts.map((amount, i) => ({
+          ...charges([`2026-0${i + 1}-10`], { amount: -amount })[0],
+          id: "bill" + i,
+          classification: {
+            categoryId: "utilities",
+            label: "生活繳費",
+            source: "system_rule",
+            excludedFromCalculation: false,
+          },
+        })),
+      },
+      `2026-0${amounts.length}-10`,
+    )[0];
+  expect(bill([900, 1000, 1200, 3800, 4000])).toMatchObject({
+    amount: 2500,
+    variable: true,
+    priceChanged: false,
+  });
+  expect(bill([500, 500, 500, 700])).toMatchObject({
+    amount: 700,
+    variable: false,
+    priceChanged: true,
+  });
+});
+
+it("AI 訂閱的雙月、月底扣款與漏扣一期仍推估正確週期", () => {
+  expect(
+    analyzeJudged([
+      ["2026-01-10", 300],
+      ["2026-03-10", 300],
+    ]),
+  ).toMatchObject([{ interval: 2, next: "2026-05-10" }]);
+  expect(
+    analyzeJudged([
+      ["2026-01-31", 300],
+      ["2026-02-28", 300],
+    ]),
+  ).toMatchObject([{ interval: 1, next: "2026-03-31" }]);
+  expect(
+    analyzeJudged([
+      ["2026-01-10", 300],
+      ["2026-02-10", 300],
+      ["2026-03-10", 300],
+      ["2026-05-10", 300],
+    ]),
+  ).toMatchObject([{ interval: 1, next: "2026-06-10" }]);
+});
+
+it("AI 訂閱同時扣兩份時分開計算，單次購買不影響預估", () => {
+  const rows: Parameters<typeof analyzeJudged>[0] = [
+    ["2026-01-05", 640],
+    ["2026-01-05", 3200, "second"],
+    ["2026-02-05", 3190, "second"],
+    ["2026-02-05", 645],
+  ];
+  let items = analyzeJudged(rows);
+  expect(new Set(items.map((item) => item.amount))).toEqual(
+    new Set([645, 3190]),
+  );
+  const keys = new Map(items.map((item) => [item.accountId, item.key]));
+  expect(new Set(keys.values()).size).toBe(2);
+  // 金額隨匯率改變後，兩份訂閱各自沿用原本的鍵。
+  rows.push(["2026-03-05", 3225, "second"], ["2026-03-05", 651]);
+  items = analyzeJudged(rows, items);
+  expect(new Map(items.map((item) => [item.accountId, item.key]))).toEqual(
+    keys,
+  );
+
+  // 同帳戶、同金額的兩份訂閱也要有不同的鍵。
+  const twins = analyzeJudged([
+    ["2026-01-05", 640],
+    ["2026-01-18", 640],
+    ["2026-02-05", 640],
+    ["2026-02-18", 640],
+  ]);
+  expect(new Set(twins.map((item) => item.key)).size).toBe(2);
+
+  expect(
+    analyzeJudged([
+      ["2026-01-05", 30],
+      ["2026-02-05", 30],
+      ["2026-03-05", 30],
+      ["2026-03-06", 990],
+    ]),
+  ).toMatchObject([
+    { amount: 30, next: "2026-04-05", additionalCharges: [{ amount: 990 }] },
+  ]);
+  // 消費過於頻繁的商家即使誤判為訂閱也不列入。
+  expect(
+    analyzeJudged(
+      ["01", "02"].flatMap((month) =>
+        ["03", "09", "16", "24"].map((day): [string, number] => [
+          `2026-${month}-${day}`,
+          Number(day) * 10,
+        ]),
+      ),
+    ),
+  ).toEqual([]);
 });

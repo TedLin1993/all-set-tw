@@ -7,7 +7,13 @@ import {
 import { getBankTransactionsByIds, getBankRange } from "../bank/service";
 import { taipeiDay } from "../bank/stale-authorization";
 import { getExchangeRates } from "../exchange-rates/service";
-import { detectRecurring, recurringSummary, shiftMonth } from "./recurring";
+import { listAiRecurringMerchants } from "../classification/ai-repository";
+import {
+  detectRecurring,
+  findRecurringMerchants,
+  recurringSummary,
+  shiftMonth,
+} from "./recurring";
 import {
   beginRecurringSnapshot,
   saveManualRecurring,
@@ -16,6 +22,30 @@ import {
   listManualRecurring,
   readRecurringSnapshot,
 } from "./repository";
+
+/** 辨識採用截至當月的 12 個月交易。 */
+function getRecurringSourceData(db: D1Database, today: string) {
+  const month = today.slice(0, 7);
+  return getBankRange(db, {
+    from: shiftMonth(month, -11) + "-01",
+    to: shiftMonth(month, 1) + "-01",
+  });
+}
+
+/** 已有規律扣款、但 AI 還沒判斷過的商家。 */
+export async function listUnjudgedRecurringMerchants(
+  db: D1Database,
+  now: Date,
+) {
+  const today = taipeiDay(now.toISOString())!;
+  const [data, judged] = await Promise.all([
+    getRecurringSourceData(db, today),
+    listAiRecurringMerchants(db),
+  ]);
+  return findRecurringMerchants(data, today).filter(
+    (merchant) => !judged.has(merchant),
+  );
+}
 
 async function recurringSnapshot(
   db: D1Database,
@@ -40,19 +70,20 @@ async function recurringSnapshot(
   if (!snapshot) throw new Error("無法建立定期支出快照。");
   if (!refresh && snapshot.items && snapshot.analyzedAt)
     return { items: snapshot.items, analyzedAt: snapshot.analyzedAt };
-  const month = today.slice(0, 7);
-  const data = await getBankRange(db, {
-    from: shiftMonth(month, -11) + "-01",
-    to: shiftMonth(month, 1) + "-01",
-  });
+  // 在讀取前記錄，讀取期間新增的 AI 判斷才會視為尚未套用。
+  const analyzedAt = new Date().toISOString();
+  const [data, judgments] = await Promise.all([
+    getRecurringSourceData(db, today),
+    listAiRecurringMerchants(db),
+  ]);
   const previous = snapshot.items ?? [];
   const items = detectRecurring(
     data,
     today,
+    judgments,
     previous,
-    previous.length > 1 ? await listRecurringPreferences(db) : {},
+    previous.length ? await listRecurringPreferences(db) : {},
   );
-  const analyzedAt = new Date().toISOString();
   if (
     await finishRecurringSnapshot(
       db,
@@ -76,14 +107,17 @@ async function recurringSnapshot(
   throw new Error("定期支出資料更新中，請重試。");
 }
 
-export async function refreshRecurringAfterBatch(db: D1Database) {
+/** 批次結案或 AI 有新判斷後更新快照，回傳是否成功。 */
+export async function safelyRefreshRecurring(db: D1Database) {
   try {
     await recurringSnapshot(db, taipeiDay(new Date().toISOString())!, true);
+    return true;
   } catch {
-    // 結案及推播不受分析失敗影響，保留上次成功結果。
+    // 呼叫端的主要工作不受分析失敗影響，保留上次成功結果。
     console.warn(
       JSON.stringify({ event: "recurring_snapshot_refresh_failed" }),
     );
+    return false;
   }
 }
 

@@ -2,6 +2,7 @@ import { and, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import {
   aiClassifications,
   aiClassificationSettings as settings,
+  aiRecurringMerchants,
   bankTransactions,
   classificationCategories as categories,
   createDrizzle,
@@ -142,6 +143,79 @@ export async function upsertAiClassification(
 
 export async function deleteAllAiClassifications(db: D1Database) {
   await createDrizzle(db).delete(aiClassifications);
+}
+
+/** Every stored merchant judgment, keyed by the normalized merchant. */
+export async function listAiRecurringMerchants(db: D1Database) {
+  const rows = await createDrizzle(db)
+    .select({
+      merchant: aiRecurringMerchants.merchant,
+      recurring: aiRecurringMerchants.recurring,
+      name: aiRecurringMerchants.name,
+    })
+    .from(aiRecurringMerchants)
+    .all();
+  return new Map(
+    rows.map((row) => [
+      row.merchant,
+      { recurring: row.recurring === 1, name: row.name },
+    ]),
+  );
+}
+
+export async function upsertAiRecurringMerchant(
+  db: D1Database,
+  input: {
+    merchant: string;
+    recurring: boolean;
+    name: string | null;
+    model: string;
+  },
+) {
+  const values = {
+    recurring: input.recurring ? 1 : 0,
+    name: input.name,
+    model: input.model,
+    // Stamped when written, so an analysis that missed the row started earlier.
+    createdAt: sql`strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+  };
+  await createDrizzle(db)
+    .insert(aiRecurringMerchants)
+    .values({ merchant: input.merchant, ...values })
+    .onConflictDoUpdate({ target: aiRecurringMerchants.merchant, set: values });
+}
+
+/** Whether answers were stored after the last recurring expense analysis. */
+export async function hasUnappliedRecurringMerchants(db: D1Database) {
+  const row = await db
+    .prepare(
+      `SELECT EXISTS (
+         SELECT 1 FROM ai_recurring_merchants
+         WHERE created_at >= COALESCE(
+           (SELECT analyzed_at FROM recurring_expense_snapshot), '')
+       ) AS unapplied`,
+    )
+    .first<{ unapplied: number }>();
+  return row?.unapplied === 1;
+}
+
+/** Changes whenever a sync writes transactions; empty when there are none. */
+export async function readRecurringMerchantWatermark(db: D1Database) {
+  const row = await db
+    .prepare("SELECT MAX(updated_at) AS watermark FROM bank_transactions")
+    .first<{ watermark: string | null }>();
+  return row?.watermark ?? "";
+}
+
+/** Leaves `updated_at` alone: it tells whether a classification scan stalled. */
+export async function saveRecurringMerchantWatermark(
+  db: D1Database,
+  merchantWatermark: string,
+) {
+  await createDrizzle(db)
+    .update(settings)
+    .set({ merchantWatermark })
+    .where(eq(settings.id, "default"));
 }
 
 /** Ids among the given transactions first written at or after `since`. */

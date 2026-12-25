@@ -18,7 +18,12 @@ import {
   AI_CLASSIFICATION_CHAIN_DELAY_SECONDS,
   enqueueAiClassification,
   processAiClassification,
+  type AiClassificationRunResult,
 } from "../../classification/ai-service";
+import {
+  enqueueRecurringMerchants,
+  processRecurringMerchants,
+} from "../../classification/recurring-merchant-service";
 
 const queueController = {
   cron: "queue:scheduled-sync",
@@ -117,7 +122,23 @@ export async function consumeScheduledSyncQueue(
       continue;
     }
     if (message.body.type === "run-ai-classification") {
-      aiScanContinues = await consumeAiClassificationMessage(message, env);
+      aiScanContinues = await consumeAiMessage(
+        message,
+        env,
+        processAiClassification,
+        enqueueAiClassification,
+      );
+      continue;
+    }
+    if (message.body.type === "judge-recurring-merchants") {
+      const { progress } = message.body;
+      aiScanContinues = await consumeAiMessage(
+        message,
+        env,
+        () => processRecurringMerchants(env, new Date(), progress),
+        (_, delaySeconds, result) =>
+          enqueueRecurringMerchants(env, delaySeconds, result.progress),
+      );
       continue;
     }
     if (message.body.type === "finalize-scheduled-batch") {
@@ -312,24 +333,27 @@ function retryDelaySeconds(attempts: number) {
   return Math.min(15 * 2 ** Math.max(0, attempts - 1), 5 * 60);
 }
 
-// The scan keeps its position in D1, so a failed message is dropped and the
-// next Cron tick resumes the scan once it has been idle for 5 minutes.
-// Returns whether the next message of the scan is queued.
-async function consumeAiClassificationMessage(
+// Both runs keep their results in D1, so a failed message is dropped and a
+// later Cron tick resumes it (a classification scan after 5 idle minutes).
+// Returns whether the next message of the run is queued.
+async function consumeAiMessage<Result extends AiClassificationRunResult>(
   message: Message<SyncQueueMessage>,
   env: Env,
+  process: (env: Env) => Promise<Result>,
+  enqueue: (env: Env, delaySeconds: number, result: Result) => Promise<void>,
 ) {
   let continues = false;
   try {
-    const result = await processAiClassification(env);
+    const result = await process(env);
     if (result.status === "continue") {
-      await enqueueAiClassification(env, AI_CLASSIFICATION_CHAIN_DELAY_SECONDS);
+      await enqueue(env, AI_CLASSIFICATION_CHAIN_DELAY_SECONDS, result);
       continues = true;
     }
   } catch (error) {
     console.error(
       JSON.stringify({
-        event: "ai_classification_queue_message_failed",
+        event: "ai_queue_message_failed",
+        messageType: message.body.type,
         error: safeErrorMessage(error),
       }),
     );

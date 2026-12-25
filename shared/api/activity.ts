@@ -46,6 +46,7 @@ export type RecurringExpense = {
   mergedKey?: string;
   /** 從交易建立時保留關聯，即使原交易已超出分析區間。 */
   sourceTransactionId?: string;
+  /** 顯示名稱取自 AI 或手動項目時，保留的原始交易摘要。 */
   originalName?: string;
   key: string;
   name: string;
@@ -58,6 +59,7 @@ export type RecurringExpense = {
   interval: number;
   next: string;
   amount: number;
+  /** 每期金額浮動，amount 為最近最多四期的平均。 */
   variable: boolean;
   stopped: boolean;
   sourceConflict?: boolean;

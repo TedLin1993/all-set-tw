@@ -402,7 +402,7 @@
 {:else if !summary.active.length && !summary.paused.length && !summary.excluded.length}
   <EmptyState
     title="尚未找到定期支出"
-    body="近 12 個月內，至少有三期規律扣款後，會在這裡顯示。"
+    body="近 12 個月內有兩期規律扣款，且 AI 判斷為定期支出後，會在這裡顯示。"
   />
 {:else}
   <section
@@ -678,7 +678,9 @@
       {/if}
       <p class="text-caption text-subtle">
         自動辨識依近 12
-        個月紀錄推估，多月及年繳按月平均。預計扣款不列入實際收支。
+        個月紀錄推估，多月及年繳按月平均。預計扣款不列入實際收支。AI
+        只依交易摘要中的名稱判斷是否為定期支出，在你的 Cloudflare
+        帳號內處理，不送出金額。可辨識的轉帳不會送出，但存款帳戶的摘要可能包含對方姓名。
       </p>
     </div>
   </section>

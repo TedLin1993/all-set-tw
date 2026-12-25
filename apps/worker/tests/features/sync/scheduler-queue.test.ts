@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   runSchedulerTick: vi.fn(),
   recoverStalledSyncRuns: vi.fn(),
   processAiClassification: vi.fn(),
+  processRecurringMerchants: vi.fn(),
   refreshBankResultsAfterQueue: vi.fn(),
 }));
 
@@ -22,6 +23,13 @@ vi.mock(
   async (importOriginal) => ({
     ...(await importOriginal<object>()),
     processAiClassification: mocks.processAiClassification,
+  }),
+);
+vi.mock(
+  "../../../src/features/classification/recurring-merchant-service",
+  async (importOriginal) => ({
+    ...(await importOriginal<object>()),
+    processRecurringMerchants: mocks.processRecurringMerchants,
   }),
 );
 vi.mock(
@@ -171,5 +179,26 @@ describe("scheduled sync queue", () => {
     expect(mocks.refreshBankResultsAfterQueue).toHaveBeenCalledTimes(2);
     await run("continue", vi.fn().mockRejectedValue(new Error("synthetic")));
     expect(mocks.refreshBankResultsAfterQueue).toHaveBeenCalledTimes(3);
+  });
+
+  it("商家判斷未完成時接續下一則訊息，失敗時確認訊息並等待 Cron", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const body = { type: "judge-recurring-merchants" } as const;
+    const progress = { skip: 2, watermark: "2026-01-01T00:00:00Z" };
+    const run = async () => {
+      const send = vi.fn().mockResolvedValue(undefined);
+      const message = queueMessage(body);
+      await worker.queue(queueBatch(message), env(send));
+      expect(message.ack).toHaveBeenCalledOnce();
+      return send.mock.calls;
+    };
+    mocks.processRecurringMerchants
+      .mockResolvedValueOnce({ status: "continue", progress })
+      .mockResolvedValueOnce({ status: "done" })
+      .mockRejectedValueOnce(new Error("synthetic"));
+    expect(await run()).toEqual([[{ ...body, progress }, { delaySeconds: 1 }]]);
+    expect(await run()).toEqual([]);
+    expect(await run()).toEqual([]);
+    expect(mocks.processAiClassification).not.toHaveBeenCalled();
   });
 });

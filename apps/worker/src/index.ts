@@ -27,6 +27,7 @@ import {
 } from "./features/sync/scheduling/queue";
 import { accessMiddleware } from "./middleware/access";
 import { safelyKickAiClassification } from "./features/classification/ai-service";
+import { safelyKickRecurringMerchants } from "./features/classification/recurring-merchant-service";
 import { connectorContextMiddleware } from "./middleware/connector-context";
 import type { Env, SyncQueueMessage } from "./platform/env";
 import { honoFactory } from "./platform/hono";
@@ -95,7 +96,10 @@ export default {
     ctx.waitUntil(enqueueScheduledSync(env));
     if (!isDemoMode(env)) ctx.waitUntil(safelyRefreshBankResults(env.DB));
     // Demo deployments never start background work.
-    if (!isDemoMode(env)) ctx.waitUntil(safelyKickAiClassification(env));
+    if (!isDemoMode(env)) {
+      ctx.waitUntil(safelyKickAiClassification(env));
+      ctx.waitUntil(safelyKickRecurringMerchants(env));
+    }
   },
   async queue(batch: MessageBatch<SyncQueueMessage>, env) {
     const { aiScanContinues } = await consumeScheduledSyncQueue(batch, env);
