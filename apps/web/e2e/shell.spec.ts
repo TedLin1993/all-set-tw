@@ -249,7 +249,12 @@ test("歷史月份按需載入，明細與分析共用月份，跨年後可回�
   const range = trend.getByText("2024/10 – 2025/03");
   await expect(range).toBeVisible();
   await expect(trend.getByText(/2024\/11（USD） 缺少匯率/)).toBeVisible();
-  await expect(trend.getByText("−NT$1,234")).toBeVisible();
+  // 支出與淨流入
+  await expect(
+    page
+      .getByRole("region", { name: "2024 年 12 月收支" })
+      .getByText("−NT$1,234"),
+  ).toHaveCount(2);
   await expect(
     page.getByRole("button", { name: /100.0% NT\$1,234/ }),
   ).toBeVisible();

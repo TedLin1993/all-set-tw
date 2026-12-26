@@ -1,5 +1,4 @@
 <script lang="ts">
-  import { formatCurrency } from "@/shared/format/financial";
   import { moneyState } from "@/shared/state/money-visibility.svelte";
 
   type Point = {
@@ -34,9 +33,6 @@
         (point) =>
           `${point.month.replace("-", "/")}（${point.missingRates.join("、")}）`,
       ),
-  );
-  const selected = $derived(
-    series.find((point) => point.month === selectedMonth)!,
   );
   const compact = new Intl.NumberFormat("zh-TW", {
     notation: "compact",
@@ -73,11 +69,20 @@
 <section aria-label="現金流趨勢" class="min-w-0 border-b border-ink/10 pb-5">
   <div class="flex items-center justify-between gap-2">
     <h2 class="font-semibold">現金流趨勢</h2>
-    <span class="text-caption text-subtle"
-      >{points[0].month.replace("-", "/")} – {points[
-        points.length - 1
-      ].month.replace("-", "/")}</span
-    >
+    <div class="flex items-center gap-3">
+      {#if selectedMonth !== currentMonth}
+        <button
+          type="button"
+          class="-my-1.5 min-h-9 text-sm font-semibold text-steel"
+          onclick={() => onSelect(currentMonth)}>回到本月</button
+        >
+      {/if}
+      <span class="text-caption text-subtle"
+        >{points[0].month.replace("-", "/")} – {points[
+          points.length - 1
+        ].month.replace("-", "/")}</span
+      >
+    </div>
   </div>
   {#if dataIncomplete}
     <p class="py-8 text-center text-sm text-subtle">
@@ -89,13 +94,28 @@
         {incompleteMonths.join("、")} 缺少匯率，收支與淨流入僅計入可換算的金額。
       </p>
     {/if}
-    <div class="relative mb-12 ml-12 mt-7 h-40 md:h-52">
+    <div
+      aria-hidden="true"
+      class="mt-3 flex items-center gap-4 text-caption text-subtle"
+    >
+      <span class="flex items-center gap-1.5"
+        ><span class="size-2.5 rounded-sm bg-emerald-700 dark:bg-emerald-400"
+        ></span>收入</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span class="size-2.5 rounded-sm bg-coral"></span>支出</span
+      >
+      <span class="flex items-center gap-1.5"
+        ><span class="h-0.5 w-4 rounded-full bg-ink"></span>淨流入</span
+      >
+    </div>
+    <div class="relative mb-12 ml-12 mt-6 h-40 md:h-52">
       {#each scale.ticks as tick}
         <div
           aria-hidden="true"
           class="absolute inset-x-0 border-t {tick === 0
             ? 'border-ink/40'
-            : 'border-dashed border-ink/12'}"
+            : 'border-ink/8'}"
           style:top={y(tick) + "%"}
         >
           <span
@@ -118,17 +138,19 @@
             onclick={() => onSelect(point.month)}
           >
             <span
-              class="absolute inset-x-0 -bottom-10 -top-3 rounded-t-md {active
-                ? 'bg-steel/8 shadow-[inset_0_-2px_0_var(--color-steel)]'
+              class="absolute inset-x-0 -bottom-10 -top-3 mx-0.5 rounded-xl {active
+                ? 'bg-steel/10'
                 : 'group-hover:bg-ink/4'}"
             ></span>
             {#each [point.income, point.expense] as value, i}
               <span
-                class="absolute w-[30%] max-w-6 {i === 0
-                  ? 'right-[53%] bg-emerald-700 dark:bg-emerald-400'
-                  : 'left-[53%] bg-coral'} {value < 0
-                  ? 'rounded-b-sm'
-                  : 'rounded-t-sm'}"
+                class="absolute w-[30%] max-w-5 transition-opacity motion-reduce:transition-none {active
+                  ? ''
+                  : 'opacity-50 group-hover:opacity-80'} {i === 0
+                  ? 'right-[calc(50%+1px)] bg-emerald-700 dark:bg-emerald-400'
+                  : 'left-[calc(50%+1px)] bg-coral'} {value < 0
+                  ? 'rounded-b'
+                  : 'rounded-t'}"
                 style:top={Math.min(y(0), y(value)) + "%"}
                 style:height={Math.abs(y(0) - y(value)) + "%"}
               ></span>
@@ -146,7 +168,7 @@
       </div>
       <svg
         aria-hidden="true"
-        class="pointer-events-none absolute inset-0 size-full overflow-visible text-blue-700 dark:text-blue-300"
+        class="pointer-events-none absolute inset-0 size-full overflow-visible text-ink"
       >
         {#each series as point, i}
           {#if i > 0}
@@ -156,7 +178,8 @@
               x2={x(i) + "%"}
               y2={y(point.net) + "%"}
               stroke="currentColor"
-              stroke-width="2.5"
+              stroke-width="2"
+              stroke-linecap="round"
             />
           {/if}
         {/each}
@@ -166,47 +189,10 @@
             cy={y(point.net) + "%"}
             r={point.month === selectedMonth ? 5.5 : 4}
             class="fill-current stroke-paper"
-            stroke-width="1.5"
+            stroke-width="2"
           />
         {/each}
       </svg>
     </div>
-    <div
-      class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 pt-2 text-sm"
-    >
-      <span class="font-semibold">{selectedMonth.replace("-", "/")}</span>
-      <button
-        type="button"
-        class="min-h-9 font-semibold text-steel disabled:invisible"
-        disabled={currentMonth === selectedMonth}
-        onclick={() => onSelect(currentMonth)}>回到本月</button
-      >
-    </div>
-    <dl class="grid grid-cols-3 gap-2 text-sm tabular-nums" aria-live="polite">
-      {#each ["收入", "支出", "淨流入"] as label, i}
-        <div>
-          <dt class="flex items-center gap-1.5 text-caption text-subtle">
-            {#if i === 2}
-              <span
-                class="flex h-0.5 w-4 items-center justify-center bg-current text-blue-700 dark:text-blue-300"
-                ><span class="size-2 rounded-full bg-current"></span></span
-              >
-            {:else}
-              <span
-                class="size-2.5 rounded-sm {i === 0
-                  ? 'bg-emerald-700 dark:bg-emerald-400'
-                  : 'bg-coral'}"
-              ></span>
-            {/if}
-            {label}
-          </dt>
-          <dd class="mt-1 break-all font-semibold md:text-base">
-            {formatCurrency(
-              [selected.income, selected.expense, selected.net][i],
-            )}
-          </dd>
-        </div>
-      {/each}
-    </dl>
   {/if}
 </section>
