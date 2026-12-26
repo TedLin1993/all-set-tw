@@ -238,7 +238,8 @@
   {#if category}<button
       class="min-h-11 rounded-full bg-paper px-3 text-caption"
       onclick={() => (category = "")}
-      >{categories.find((c) => c.id === category)?.label ?? "發票"} ×</button
+      >{categories.find((c) => c.id === category)?.label ??
+        (category === "investment" ? "投資活動" : "發票")} ×</button
     >{/if}
   {#if amountLabel}<button
       class="min-h-11 rounded-full bg-paper px-3 text-caption"
