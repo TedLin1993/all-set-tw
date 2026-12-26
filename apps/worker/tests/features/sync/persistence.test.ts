@@ -2026,6 +2026,122 @@ describe("同步資料完整性（隔離 D1）", () => {
     ).toEqual([]);
   });
 
+  it("玉山未結帳明細結帳後改名仍保留單筆與使用者設定，同時存在的同額消費不合併", async () => {
+    const sourceId = "credit:esun:main";
+    const make = (
+      feed: "realtime" | "history",
+      name: string,
+      acfg: "未入帳" | "已入帳",
+    ) =>
+      bankTransactionRecord(
+        "esun",
+        {
+          accountId: sourceId,
+          sourceId: `2026-10-05T00:00:00.000Z:credit:esun:1234:${name}:252:TWD:1`,
+          authorizedAt:
+            feed === "realtime" ? "2026-10-05T04:30:00Z" : "2026-10-05",
+          postedDate:
+            feed === "realtime"
+              ? undefined
+              : acfg === "已入帳"
+                ? "2026-10-07"
+                : "2026-10-05",
+          status: feed === "realtime" ? "pending" : "posted",
+          amount: -252,
+          currency: "TWD",
+          description: name,
+          cardLast4: "1234",
+          raw: { esunFeed: feed, acfg },
+        },
+        now,
+      );
+    const realtime = make("realtime", "付款通道", "未入帳");
+    const unbilled = make("history", "原店名", "未入帳");
+    const billed = make("history", "正式分店", "已入帳");
+    const other = make("history", "另一家店", "未入帳");
+    const write = async (records: SyncWriteRecord[]) =>
+      persistStagedSyncWrite(
+        db,
+        await prepareEsunAuthorizationWrite(db, records),
+      );
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "esun",
+          { sourceId, accountType: "credit", currency: "TWD" },
+          now,
+        ),
+      ],
+    });
+    await write([realtime]);
+    await write([unbilled]);
+    expect(await listBankTransactions(db, 20)).toMatchObject([
+      { id: unbilled.recordKey, status: "posted" },
+    ]);
+    await db
+      .prepare(
+        "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, note, created_at, updated_at) VALUES (?, 1, '代墊', 't', 't')",
+      )
+      .bind(unbilled.recordKey)
+      .run();
+
+    const merged = {
+      id: billed.recordKey,
+      description: "正式分店",
+      status: "posted",
+      postedDate: "2026-10-07",
+      authorizedAt: "2026-10-05T04:30:00Z",
+      calculationPreference: 1,
+      note: "代墊",
+    };
+    // 結帳後改名；之後重送正式明細、只收到舊的未結帳資料或即時消費，都維持同一筆。
+    for (const records of [[billed], [billed], [unbilled], [realtime]]) {
+      await write(records);
+      expect(await listBankTransactions(db, 20)).toMatchObject([merged]);
+    }
+
+    // 同日同額但仍在未結帳清單中的是另一筆消費；結帳後店名不變也不會重複。
+    await write([billed, other]);
+    expect(await listBankTransactions(db, 20)).toHaveLength(2);
+    await write([billed, make("history", "另一家店", "已入帳")]);
+    await write([other]);
+    const rows = await listBankTransactions(db, 20);
+    expect(rows).toHaveLength(2);
+    expect(rows.find((row) => row.id === other.recordKey)).toMatchObject({
+      status: "posted",
+      postedDate: "2026-10-07",
+    });
+
+    // 首次同步即同時出現的同額消費，不因一筆已結帳而合併。
+    await db.batch([
+      db.prepare("DELETE FROM bank_transaction_preferences"),
+      db.prepare("DELETE FROM bank_transactions"),
+    ]);
+    await write([billed, unbilled]);
+    await write([billed, unbilled]);
+    expect(await listBankTransactions(db, 20)).toHaveLength(2);
+    // 未結帳的那筆之後改名結帳，設定跟到新出現的明細，不錯移到先前並存的消費。
+    await db
+      .prepare(
+        "INSERT INTO bank_transaction_preferences (transaction_id, note, created_at, updated_at) VALUES (?, '第二筆', 't', 't')",
+      )
+      .bind(unbilled.recordKey)
+      .run();
+    await write([billed]);
+    expect(await listBankTransactions(db, 20)).toHaveLength(2);
+    // 店名排序在既有明細之後，確認不是依排序碰巧配對正確。
+    const renamed = make("history", "＿改名分店", "已入帳");
+    expect(renamed.recordKey > billed.recordKey).toBe(true);
+    await write([billed, renamed]);
+    const separate = await listBankTransactions(db, 20);
+    expect(new Map(separate.map((row) => [row.id, row.note]))).toEqual(
+      new Map([
+        [billed.recordKey, null],
+        [renamed.recordKey, "第二筆"],
+      ]),
+    );
+  });
+
   it("華南存款以集保為準，保留交易與扣款設定，並由 migration 0092 清除誤建帳戶", async () => {
     const hncbDeposit = "bank:hncb:000000001234:TWD";
     const hncbOnly = "bank:hncb:000000005678:TWD";

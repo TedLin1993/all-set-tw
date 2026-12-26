@@ -165,6 +165,15 @@ test("總覽本月收支可直達收支明細與現金流，跨夜更新同期�
   await expect(list.getByText("下月薪資", { exact: true })).toBeVisible();
   await expect(list.getByText("下月消費", { exact: true })).toBeVisible();
   await expect(list.getByText("測試消費", { exact: true })).toHaveCount(0);
+  // 收支篩選換月後保留。
+  const flows = page.getByRole("group", { name: "收支篩選" });
+  await flows.getByRole("button", { name: "支出" }).click();
+  await expect(list.getByText("下月薪資", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "上個月" }).click();
+  await expect(list.getByText("測試消費", { exact: true })).toBeVisible();
+  await expect(list.getByText("測試薪資", { exact: true })).toHaveCount(0);
+  await flows.getByRole("button", { name: "全部" }).click();
+  await expect(list.getByText("測試薪資", { exact: true })).toBeVisible();
 });
 
 test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({
@@ -417,7 +426,7 @@ test("excludes a bank transaction from activity calculations and restores it", a
   await analysis.click();
   await expect(expenseSlice).toBeHidden();
   await expect(page.getByText("另有 1 筆不計入收支")).toBeVisible();
-  await page.getByRole("button", { name: "查看", exact: true }).click();
+  await page.getByRole("button", { name: "查看不計入收支的活動" }).click();
   await expect(
     page.getByRole("heading", {
       name: `${Number(month.slice(5))} 月 · 不計入`,
@@ -588,6 +597,13 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   });
 
   await page.goto("/#/activity");
+  // 從月收支提示只列出未配對發票，配對後提示消失。
+  const unmatched = page.getByText("支出含 1 筆未配對發票，共 NT$120");
+  await expect(unmatched).toBeVisible();
+  await page.getByRole("button", { name: "查看未配對發票" }).click();
+  await expect(
+    page.getByRole("button", { name: "查看 測試飲料店 活動詳情" }),
+  ).toHaveCount(0);
   await page
     .getByRole("button", { name: "查看 合成發票商店 活動詳情" })
     .click();
@@ -611,6 +627,7 @@ test("manually maps, manages, and separates a same-day invoice transaction on mo
   await page.getByRole("button", { name: "確認配對" }).click();
 
   await expect(page.getByText("已完成配對並儲存配對規則")).toBeVisible();
+  await expect(unmatched).toHaveCount(0);
   expect(summaryPrefix).toBe("測試飲料");
   await page.reload();
   await expect(

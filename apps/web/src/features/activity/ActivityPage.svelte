@@ -20,6 +20,7 @@
     ArrowDown,
     Check,
     Link2,
+    Repeat2,
     Unlink2,
     ArrowLeft,
     ChevronRight,
@@ -89,6 +90,7 @@
   } from "./model/list";
   import {
     filterActivities,
+    isCountedUnmatchedInvoice,
     type ActivityCategoryFilter,
     type ActivityFlowFilter,
     type ActivitySourceFilter,
@@ -122,7 +124,15 @@
     recentMonthKeys,
     shiftMonth,
   } from "@/shared/date-range";
-  let { api, subpageOpen }: { api: ApiClient; subpageOpen: boolean } = $props();
+  let {
+    api,
+    subpageOpen,
+    openRecurring,
+  }: {
+    api: ApiClient;
+    subpageOpen: boolean;
+    openRecurring: () => void;
+  } = $props();
   const isDesktop = new MediaQuery("(min-width: 744px)");
   const initialSelectedMonth = currentActivityMonthKey();
   // Keep API ranges and month options anchored to the same Taipei month key.
@@ -184,9 +194,11 @@
   let flow = $state<ActivityFlowFilter>(
     entry === "income" || entry === "expense" ? entry : "all",
   );
-  let excludedOnly = $state(false);
+  /** 從月收支摘要開啟的檢查清單，與收支、分類篩選互斥。 */
+  let reviewList = $state<ReviewList | null>(null);
   let source = $state<ActivitySourceFilter>("all");
   let search = $state("");
+  type ReviewList = "excluded" | "unmatchedInvoices";
   const analysisFlows = ["expense", "income"] as const;
   let monthlySummary = $state<HTMLElement>();
   let submittedSearch = $state("");
@@ -296,9 +308,8 @@
     selectedMonth: string;
     trendEnd: string;
     flow: ActivityFlowFilter;
-    source: ActivitySourceFilter;
     category: ActivityCategoryFilter | null;
-    excludedOnly: boolean;
+    reviewList: ReviewList | null;
     scroll: number;
     rootScroll: number;
   } | null = null;
@@ -307,16 +318,15 @@
       selectedMonth,
       trendEnd,
       flow,
-      source,
       category: selectedCategory,
-      excludedOnly,
+      reviewList,
       scroll: window.scrollY,
       rootScroll: document.getElementById("root")?.scrollTop ?? 0,
     };
     flow = "all";
     source = "all";
     selectedCategory = null;
-    excludedOnly = false;
+    reviewList = null;
     categorySheet.key = null;
     searchTime = "all";
     searchFrom = "";
@@ -327,6 +337,7 @@
     search = "";
     submittedSearch = "";
     minAmount = maxAmount = undefined;
+    source = "all";
     cashFlowInclusion = "all";
     detailKey = null;
     if (savedMonthly) {
@@ -335,9 +346,8 @@
       selectedMonth = saved.selectedMonth;
       trendEnd = saved.trendEnd;
       flow = saved.flow;
-      source = saved.source;
       selectedCategory = saved.category;
-      excludedOnly = saved.excludedOnly;
+      reviewList = saved.reviewList;
       void tick().then(() => {
         window.scrollTo({ top: saved.scroll, behavior: "instant" });
         document
@@ -717,10 +727,6 @@
             !linkedOnlyTransactionIds.has(item.transactionId),
         ),
   );
-  // 沒有手動記錄的使用者不會看到「手動」來源。
-  const hasManualItems = $derived(
-    source === "manual" || rawItems.some((item) => item.manual),
-  );
   const detailItem = $derived(
     rawItems.find((item) => activityKey(item) === detailKey),
   );
@@ -758,6 +764,9 @@
   const excludedMonthlyCount = $derived(
     monthlyCalculatedItems.filter((item) => item.excludedFromCalculation)
       .length,
+  );
+  const unmatchedInvoices = $derived(
+    monthlyCalculatedItems.filter(isCountedUnmatchedInvoice),
   );
   const incomeSlices = $derived(
     buildActivityCategorySlices(monthlyCalculatedItems, "income", rateValues),
@@ -803,7 +812,8 @@
       source,
       search: submittedSearch,
       category: selectedCategory,
-      excludedOnly,
+      excludedOnly: reviewList === "excluded",
+      unmatchedInvoicesOnly: reviewList === "unmatchedInvoices",
     }),
   );
   const fillingSearchBatch = $derived(
@@ -1078,7 +1088,7 @@
   }
   function chooseFlow(nextFlow: ActivityFlowFilter, clearCategory = true) {
     flow = nextFlow;
-    excludedOnly = false;
+    reviewList = null;
     if (clearCategory) selectedCategory = null;
   }
   function switchActivityView(view: "list" | "analysis") {
@@ -1086,10 +1096,10 @@
     // 由長列表中段切換時，讓新頁籤從摘要下方開始閱讀。
     monthlySummary?.scrollIntoView({ block: "nearest" });
   }
-  function showExcludedActivities() {
+  function showReviewList(list: ReviewList) {
     activityView = "list";
     chooseFlow("all");
-    excludedOnly = true;
+    reviewList = list;
     void tick().then(() =>
       activityListEl?.scrollIntoView({ behavior: "smooth", block: "start" }),
     );
@@ -1115,7 +1125,8 @@
       }
     }
     selectedMonth = month;
-    chooseFlow("all");
+    // 換月保留收支篩選；分類只屬於原月份，連同它帶入的收支一起清除。
+    chooseFlow(selectedCategory ? "all" : flow);
   }
   function retryActivityData() {
     if (searching && searchResults.isError) void searchResults.refetch();
@@ -1335,19 +1346,27 @@
   </div>
 {/snippet}
 
-{#snippet sources()}
-  <TabsList
-    aria-label="活動來源"
-    class={`grid h-auto w-full md:w-[22rem] ${hasManualItems ? "grid-cols-5" : "grid-cols-4"}`}
-    >{#each [{ key: "all", label: "全部" }, { key: "bank", label: "銀行" }, { key: "card", label: "信用卡" }, { key: "invoice", label: "發票" }, ...(hasManualItems ? [{ key: "manual", label: "手動" }] : [])] as filter (filter.key)}<TabsTrigger
-        class="min-h-9 min-w-0 px-1 text-caption md:text-sm"
-        active={source === filter.key}
-        onclick={() => {
-          source = filter.key as ActivitySourceFilter;
-          switchActivityView("list");
-        }}>{filter.label}</TabsTrigger
-      >{/each}</TabsList
-  >
+{#snippet listFilters()}
+  <div class="pb-2">
+    <div
+      role="group"
+      aria-label="收支篩選"
+      class="grid h-11 grid-cols-3 rounded-md bg-muted p-1 text-muted-foreground md:max-w-64"
+    >
+      {#each [{ key: "all", label: "全部" }, { key: "expense", label: "支出" }, { key: "income", label: "收入" }] as const as option (option.key)}
+        {@const active = flow === option.key && !reviewList}
+        <button
+          type="button"
+          aria-pressed={active}
+          class={`rounded-sm px-2 text-sm font-medium transition focus-visible:outline-2 focus-visible:outline-steel ${active ? "bg-background text-foreground shadow-xs" : "hover:text-foreground"}`}
+          onclick={() => {
+            chooseFlow(option.key);
+            switchActivityView("list");
+          }}>{option.label}</button
+        >
+      {/each}
+    </div>
+  </div>
 {/snippet}
 
 {#snippet dateHeading(dateKey: string, count: number)}
@@ -1526,48 +1545,83 @@
           </p>
         </div>
       </div>
-      {#if !activitySummaryIncomplete && excludedMonthlyCount > 0}<div
-          class="mt-4 flex min-w-0 items-center justify-between gap-3 border-t border-ink/8 pt-3"
+      {#if !activitySummaryIncomplete && (unmatchedInvoices.length > 0 || excludedMonthlyCount > 0)}<div
+          class="mt-4 grid gap-1 border-t border-ink/8 pt-3 text-caption text-subtle"
         >
-          <p class="min-w-0 text-caption text-subtle">
-            另有 {excludedMonthlyCount} 筆不計入收支<span
-              class="hidden md:inline">（如互轉、繳卡費、證券交割）</span
+          {#if unmatchedInvoices.length > 0}<div
+              class="flex min-w-0 items-center justify-between gap-3"
             >
-          </p>
-          <button
-            class="min-h-8 shrink-0 px-2 text-caption font-semibold text-steel"
-            aria-pressed={excludedOnly}
-            onclick={showExcludedActivities}>查看</button
-          >
+              <p class="min-w-0">
+                支出含 {unmatchedInvoices.length} 筆未配對發票，共 {formatCurrency(
+                  activityFlowTotalTwd(
+                    unmatchedInvoices,
+                    "expense",
+                    rateValues,
+                  ),
+                )}
+              </p>
+              <button
+                class="min-h-8 shrink-0 px-2 font-semibold text-steel"
+                aria-label="查看未配對發票"
+                aria-pressed={reviewList === "unmatchedInvoices"}
+                onclick={() => showReviewList("unmatchedInvoices")}>查看</button
+              >
+            </div>{/if}
+          {#if excludedMonthlyCount > 0}<div
+              class="flex min-w-0 items-center justify-between gap-3"
+            >
+              <p class="min-w-0">
+                另有 {excludedMonthlyCount} 筆不計入收支<span
+                  class="hidden md:inline">（如互轉、繳卡費、證券交割）</span
+                >
+              </p>
+              <button
+                class="min-h-8 shrink-0 px-2 font-semibold text-steel"
+                aria-label="查看不計入收支的活動"
+                aria-pressed={reviewList === "excluded"}
+                onclick={() => showReviewList("excluded")}>查看</button
+              >
+            </div>{/if}
         </div>{/if}
     </section>
 
     <div
-      class="sticky top-[calc(4.5rem+1px+env(safe-area-inset-top))] z-15 grid gap-2 bg-paper md:top-[calc(5.75rem+1px+env(safe-area-inset-top))] md:flex md:items-center md:justify-between md:border-b md:border-ink/10 md:py-2 xl:top-0"
+      class="sticky top-[calc(4.5rem+1px+env(safe-area-inset-top))] z-15 grid gap-2 bg-paper md:top-[calc(5.75rem+1px+env(safe-area-inset-top))] xl:top-0"
     >
-      <TabsList
-        aria-label="活動檢視"
-        class="grid h-11 w-full grid-cols-2 rounded-none border-b border-ink/10 bg-paper p-0 md:w-52 md:border-0"
-      >
-        <TabsTrigger
-          active={activityView === "list"}
-          class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
-          onclick={() => switchActivityView("list")}>明細</TabsTrigger
+      <div class="flex h-11 justify-between border-b border-ink/10">
+        <TabsList
+          aria-label="活動檢視"
+          class="grid h-11 grid-cols-[5.5rem_5.5rem] rounded-none bg-transparent p-0 md:grid-cols-[6.5rem_6.5rem]"
         >
-        <TabsTrigger
-          active={activityView === "analysis"}
-          class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
-          onclick={() => switchActivityView("analysis")}>分析</TabsTrigger
+          <TabsTrigger
+            active={activityView === "list"}
+            class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
+            onclick={() => switchActivityView("list")}>明細</TabsTrigger
+          >
+          <TabsTrigger
+            active={activityView === "analysis"}
+            class="h-11 rounded-none bg-transparent shadow-none aria-selected:border-b-2 aria-selected:border-steel aria-selected:font-semibold aria-selected:text-steel"
+            onclick={() => switchActivityView("analysis")}>分析</TabsTrigger
+          >
+        </TabsList>
+        <!-- 定期支出不分月份且另開子頁，因此是連結而非第三個檢視分頁。 -->
+        <button
+          type="button"
+          class="inline-flex h-11 items-center gap-1.5 text-sm font-semibold text-steel hover:underline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-steel"
+          onclick={openRecurring}
+          ><Repeat2 class="size-4" />定期支出<ChevronRight
+            class="size-4"
+          /></button
         >
-      </TabsList>
-      {#if activityView === "list"}{@render sources()}{/if}
+      </div>
+      {#if activityView === "list"}{@render listFilters()}{/if}
     </div>
   {/if}
   {#if monthlyLoading}
     <EmptyState title="載入活動中" body="正在整理銀行、投資與發票資料。" />
   {:else}
     <section
-      class="min-w-0 max-w-full scroll-mt-[calc(11rem+env(safe-area-inset-top))] overflow-hidden xl:scroll-mt-16"
+      class="min-w-0 max-w-full scroll-mt-[calc(11.5rem+env(safe-area-inset-top))] overflow-hidden md:scroll-mt-[calc(13rem+env(safe-area-inset-top))] xl:scroll-mt-28"
       hidden={!searching && activityView === "analysis"}
       aria-label="活動列表"
       bind:this={activityListEl}
@@ -1575,18 +1629,12 @@
       <header class="grid min-w-0 gap-3 pb-3 empty:pb-0 md:pb-4">
         {#if searching}
           <h2 class="text-base font-semibold">已載入 {filtered.length} 筆</h2>
-        {:else if excludedOnly}
-          <h2 class="font-semibold">{selectedMonthLabel} · 不計入</h2>
-        {:else if flow !== "all" && !selectedCategory}
-          <div class="flex items-center justify-between">
-            <h2 class="font-semibold">
-              {selectedMonthLabel} · {flow === "income" ? "收入" : "支出"}
-            </h2>
-            <button
-              class="min-h-9 px-2 text-sm font-semibold text-steel"
-              onclick={clearCategoryFilter}>清除篩選</button
-            >
-          </div>
+        {:else if reviewList}
+          <h2 class="font-semibold">
+            {selectedMonthLabel} · {reviewList === "excluded"
+              ? "不計入"
+              : "未配對發票"}
+          </h2>
         {/if}
         {#if selectedCategory}<div
             class="flex items-center justify-between border-y border-ink/8 py-2 text-sm"
@@ -1601,12 +1649,16 @@
               onclick={clearCategoryFilter}>清除分類</button
             >
           </div>{/if}
-        {#if excludedOnly}<div
+        {#if reviewList}<div
             class="flex items-center justify-between border-y border-ink/8 py-2 text-sm"
           >
-            <span>只顯示不計入收支的活動</span><button
+            <span
+              >{reviewList === "excluded"
+                ? "只顯示不計入收支的活動"
+                : "只顯示計入支出的未配對發票"}</span
+            ><button
               class="min-h-8 px-2 text-caption font-semibold text-steel"
-              onclick={() => (excludedOnly = false)}>清除</button
+              onclick={() => (reviewList = null)}>清除</button
             >
           </div>{/if}
         {#if calculationMutation.isError}<p

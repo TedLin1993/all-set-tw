@@ -22,9 +22,20 @@ export interface ActivityListFilters {
   category: ActivityCategoryFilter | null;
   /** 只列出已排除統計計算、不計入收支的活動。 */
   excludedOnly?: boolean;
+  /** 只列出計入支出的未配對發票。 */
+  unmatchedInvoicesOnly?: boolean;
   from?: string;
   to?: string;
   categoryId?: string;
+}
+
+/** 未配對到交易、以發票金額計入支出的活動；已排除計算的發票不算。 */
+export function isCountedUnmatchedInvoice(item: ActivityItem) {
+  return (
+    item.source === "invoice" &&
+    !item.excludedFromCalculation &&
+    activityCashFlow(item) === "expense"
+  );
 }
 
 export function filterActivities(
@@ -62,6 +73,7 @@ export function filterActivities(
         (item.categoryId ?? item.source) === filters.categoryId) &&
       matchesFlow &&
       (!filters.excludedOnly || item.excludedFromCalculation === true) &&
+      (!filters.unmatchedInvoicesOnly || isCountedUnmatchedInvoice(item)) &&
       matchesSource &&
       matchesSearch &&
       matchesCategory
