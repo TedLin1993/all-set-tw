@@ -391,6 +391,8 @@ export function normalizeEsunTimelineTransactions(
 
       for (const txn of month.txnList ?? []) {
         const lifecycle = txn.acfg?.trim() ?? "";
+        // 刷卡明細的「未入帳」是已請款但尚未結帳，只有即時消費才是待入帳授權。
+        const isPending = lifecycle === "未入帳" && txn.esunFeed !== "history";
         // Keep the legacy normalized value in the identity key.  The public
         // authorizedAt value may now be date-only, but changing this key
         // would turn every existing card transaction into a new row.
@@ -399,13 +401,9 @@ export function normalizeEsunTimelineTransactions(
           txn.consumerDt ?? txn.postingDt ?? "",
         );
         const authorizedAt = identityAuthorizedAt.slice(0, 10);
-        const postedDate =
-          lifecycle === "未入帳"
-            ? undefined
-            : normalizeEsunMonthDay(
-                year,
-                txn.postingDt ?? txn.consumerDt ?? "",
-              );
+        const postedDate = isPending
+          ? undefined
+          : normalizeEsunMonthDay(year, txn.postingDt ?? txn.consumerDt ?? "");
         const rawAmount = parseTwd(txn.payAmt ?? txn.consumerAmt ?? "0");
         const currency = txn.payCur?.trim() || txn.consumerCur?.trim() || "TWD";
         const description = txn.storeName?.trim() || "玉山信用卡交易";
@@ -432,7 +430,7 @@ export function normalizeEsunTimelineTransactions(
           description,
           sourceKey,
           lifecycle,
-          status: lifecycle === "未入帳" ? "pending" : "posted",
+          status: isPending ? "pending" : "posted",
           order: candidates.length,
         });
       }

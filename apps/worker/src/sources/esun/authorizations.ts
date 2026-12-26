@@ -107,8 +107,9 @@ export function matchEsunAuthorizations(
       isRealtimeAuthorization(row),
   );
   const history = rows.filter((row) => !isRealtimeAuthorization(row));
-  // The history feed can still be pending. Attach realtime to those rows first
-  // so a later posted name cannot leave a second pending copy visible.
+  // Rows stored by older versions can still be pending history. Attach realtime
+  // to those rows first so a later posted name cannot leave a second pending
+  // copy visible.
   const pendingLinks = matchCardAuthorizations(
     realtime.map(candidate),
     history

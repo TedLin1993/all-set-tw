@@ -131,6 +131,44 @@ describe("E.SUN credit card timeline normalization", () => {
     expect((rows[0].raw as EsunTimelineTransaction).acfg).toBe("已入帳");
   });
 
+  it("treats unbilled history as posted and only realtime purchases as pending", () => {
+    const history = (acfg: string) =>
+      transaction(acfg, { esunFeed: "history" });
+    const realtime = (overrides: Partial<EsunTimelineTransaction> = {}) =>
+      transaction("未入帳", {
+        esunFeed: "realtime",
+        consumerTime: "12:34:56",
+        ...overrides,
+      });
+    const rows = normalizeEsunTimelineTransactions([
+      page([
+        history("未入帳"),
+        realtime(),
+        realtime({ storeName: "尚未請款商店", payAmt: "80" }),
+      ]),
+    ]);
+
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({
+      amount: -252,
+      status: "posted",
+      authorizedAt: "2026-07-05T12:34:56+08:00",
+      postedDate: "2026-07-05T00:00:00.000Z",
+    });
+    expect(rows[1]).toMatchObject({ amount: -80, status: "pending" });
+    expect(rows[1].postedDate).toBeUndefined();
+
+    // 結帳後沿用同一識別碼，不會多出一筆。
+    const [billed] = normalizeEsunTimelineTransactions([
+      page([history("已入帳")]),
+    ]);
+    expect(billed).toMatchObject({
+      sourceId: rows[0].sourceId,
+      status: "posted",
+      postedDate: rows[0].postedDate,
+    });
+  });
+
   it("keeps negative history amounts as refunds instead of purchases", () => {
     const rows = normalizeEsunTimelineTransactions(
       buildEsunCreditTimelinePages({
