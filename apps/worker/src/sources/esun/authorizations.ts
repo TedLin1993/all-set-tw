@@ -17,20 +17,32 @@ export type EsunAuthorizationLink = CardAuthorizationLink;
 
 const CARD_SOURCE_PATTERN = "%:credit:esun:%";
 
-function isRealtimeAuthorization(row: EsunCardRow) {
-  let feed: unknown;
+function esunRaw(row: EsunCardRow): { esunFeed?: unknown; acfg?: unknown } {
   try {
-    feed = (JSON.parse(row.raw_payload || "{}") as { esunFeed?: unknown })
-      .esunFeed;
+    return JSON.parse(row.raw_payload || "{}") ?? {};
   } catch {
-    feed = undefined;
+    return {};
   }
+}
+
+function isRealtimeAuthorization(row: EsunCardRow) {
+  const feed = esunRaw(row).esunFeed;
   if (feed === "realtime") return true;
   if (feed === "history") return false;
   // Rows written before the feed marker existed: only realtime records carry
   // an authorization clock while still unposted.
   return (
     row.status === "pending" && /T\d{2}:\d{2}/.test(row.authorized_at ?? "")
+  );
+}
+
+/** 已請款但尚未結帳的明細。帳本視為已入帳，結帳改名時仍須銜接到正式明細。 */
+function isUnbilledHistory(row: EsunCardRow) {
+  if (isRealtimeAuthorization(row)) return false;
+  const lifecycle = esunRaw(row).acfg;
+  return (
+    row.status === "pending" ||
+    (typeof lifecycle === "string" && lifecycle.trim() === "未入帳")
   );
 }
 
@@ -81,6 +93,7 @@ function alignStoredEsunTransactionIds(
 // channel vs. merchant), so pairing relies on card, day, currency and amount.
 export function matchEsunAuthorizations(
   rows: EsunCardRow[],
+  incomingIds: ReadonlySet<string> = new Set(),
 ): EsunAuthorizationLink[] {
   const targeted = new Set(
     rows.map((row) => row.matched_transaction_id).filter(Boolean),
@@ -107,41 +120,43 @@ export function matchEsunAuthorizations(
       isRealtimeAuthorization(row),
   );
   const history = rows.filter((row) => !isRealtimeAuthorization(row));
-  // Rows stored by older versions can still be pending history. Attach realtime
-  // to those rows first so a later posted name cannot leave a second pending
-  // copy visible.
-  const pendingLinks = matchCardAuthorizations(
+  // Attach realtime to unbilled rows first so a later billed name cannot leave
+  // a second copy visible.
+  const unbilledLinks = matchCardAuthorizations(
     realtime.map(candidate),
     history
-      .filter((row) => row.status === "pending" && !targeted.has(row.id))
+      .filter((row) => isUnbilledHistory(row) && !targeted.has(row.id))
       .map(candidate),
   );
-  const usedRealtime = new Set(pendingLinks.map((link) => link.id));
+  const usedRealtime = new Set(unbilledLinks.map((link) => link.id));
   const realtimeLinks = [
-    ...pendingLinks,
+    ...unbilledLinks,
     ...matchCardAuthorizations(
       realtime.filter((row) => !usedRealtime.has(row.id)).map(candidate),
       history
-        .filter((row) => row.status === "posted" && !targeted.has(row.id))
+        .filter((row) => !isUnbilledHistory(row) && !targeted.has(row.id))
         .map(candidate),
     ),
   ];
   const byTarget = new Map(realtimeLinks.map((link) => [link.posted, link]));
-  const historicalPending = history
-    .filter((row) => row.status === "pending")
-    .map((row) => ({
-      ...row,
-      authorized_at: byTarget.get(row.id)?.authorizedAt ?? row.authorized_at,
-    }));
+  const unbilled = history.filter(isUnbilledHistory).map((row) => ({
+    ...row,
+    authorized_at: byTarget.get(row.id)?.authorizedAt ?? row.authorized_at,
+  }));
   const newTargets = new Set(realtimeLinks.map((link) => link.posted));
   const historyLinks = matchCardAuthorizations(
-    historicalPending
-      .filter((row) => !row.matched_transaction_id)
+    // 仍在本次明細中的未結帳列是另一筆消費，不與同日同額的正式明細合併。
+    unbilled
+      .filter(
+        (row) =>
+          !row.matched_transaction_id &&
+          (row.status === "pending" || !incomingIds.has(row.id)),
+      )
       .map(candidate),
     history
       .filter(
         (row) =>
-          row.status === "posted" &&
+          !isUnbilledHistory(row) &&
           !targeted.has(row.id) &&
           !newTargets.has(row.id),
       )
@@ -167,7 +182,7 @@ export function matchEsunAuthorizations(
     ...historyLinks,
     // A newly arrived realtime clock/preference must reach an established
     // history→posted link as well, without changing that relationship.
-    ...historicalPending
+    ...unbilled
       .filter((row) => row.matched_transaction_id && byTarget.has(row.id))
       .map((row) => ({
         id: row.id,
@@ -195,16 +210,33 @@ export async function prepareEsunAuthorizationWrite(
       .all<EsunCardRow>()
   ).results;
   const alignedRecords = alignStoredEsunTransactionIds(stored, records);
-  const preparedRecords = reuseMatchedCardTargets(stored, alignedRecords);
-  const incoming = preparedRecords.filter(
-    (record) =>
-      record.entityType === "bank_transaction" &&
-      record.payload.connector_id === "esun" &&
-      String(record.payload.source_id).includes(":credit:esun:"),
+  const storedById = new Map(stored.map((row) => [row.id, row]));
+  const isCardRecord = (record: SyncWriteRecord) =>
+    record.entityType === "bank_transaction" &&
+    record.payload.connector_id === "esun" &&
+    String(record.payload.source_id).includes(":credit:esun:");
+  const incomingIds = new Set(
+    alignedRecords.filter(isCardRecord).map((record) => record.recordKey),
   );
+  // 已銜接或已結帳的明細不得被晚到的未結帳資料覆寫。
+  const currentRecords = alignedRecords.filter((record) => {
+    const previous = storedById.get(record.recordKey);
+    if (
+      !previous ||
+      !isCardRecord(record) ||
+      !isUnbilledHistory(record.payload as EsunCardRow)
+    )
+      return true;
+    return (
+      !previous.matched_transaction_id &&
+      (isRealtimeAuthorization(previous) || isUnbilledHistory(previous))
+    );
+  });
+  const preparedRecords = reuseMatchedCardTargets(stored, currentRecords);
+  const incoming = preparedRecords.filter(isCardRecord);
   const rows = mergeCardTransactionRows(stored, incoming);
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const links = matchEsunAuthorizations(rows);
+  const links = matchEsunAuthorizations(rows, incomingIds);
   const realtimeLinks = links.filter((link) =>
     isRealtimeAuthorization(byId.get(link.id)!),
   );
@@ -215,6 +247,19 @@ export async function prepareEsunAuthorizationWrite(
     records: preparedRecords,
     afterPromoteStatements: [
       ...cardAuthorizationLinkStatements(db, "esun", realtimeLinks),
+      // 改名後的未結帳列轉回 pending，才能沿用共用配對隱藏舊列並移轉設定。
+      ...(historyLinks.length
+        ? [
+            db
+              .prepare(
+                `UPDATE bank_transactions SET status = 'pending'
+                WHERE connector_id = 'esun' AND status = 'posted'
+                  AND matched_transaction_id IS NULL
+                  AND id IN (SELECT json_extract(value, '$.id') FROM json_each(?))`,
+              )
+              .bind(JSON.stringify(historyLinks)),
+          ]
+        : []),
       ...cardAuthorizationLinkStatements(db, "esun", historyLinks),
     ],
   };
