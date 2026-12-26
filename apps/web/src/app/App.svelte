@@ -3,7 +3,6 @@
   import { MediaQuery } from "svelte/reactivity";
   import {
     ArrowLeft,
-    Repeat2,
     Ellipsis,
     Eye,
     EyeOff,
@@ -583,13 +582,6 @@
         </div>
         {#if headerView !== "about" && headerView !== "ai-assistant"}
           <div class="flex shrink-0 items-center gap-2">
-            {#if headerView === "activity" && !recurring}
-              <button
-                class="inline-flex min-h-10 items-center gap-1.5 rounded-full bg-steel/10 px-3 text-sm font-semibold text-steel hover:bg-steel/15"
-                onclick={openRecurring}
-                ><Repeat2 class="size-4" />定期支出</button
-              >
-            {/if}
             <Button
               class={headerSetting
                 ? "hidden rounded-full md:inline-flex"
@@ -618,7 +610,7 @@
   {:else if view === "activity"}
     {@const Page =
       module.default as typeof import("@/features/activity/ActivityPage.svelte").default}
-    <Page {api} subpageOpen={recurring} />
+    <Page {api} {openRecurring} subpageOpen={recurring} />
   {:else}
     {@const Page =
       module.default as typeof import("@/features/settings/SettingsPage.svelte").default}

@@ -1,5 +1,6 @@
 export {
   filterActivities,
+  isCountedUnmatchedInvoice,
   type ActivityFlowFilter,
   type ActivitySourceFilter,
   type ActivityCategoryFilter,
