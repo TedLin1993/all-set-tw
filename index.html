@@ -899,15 +899,27 @@
         padding: 14px 0;
         border-top: 1px solid #1f293314;
       }
+      .app .also + .also {
+        margin-top: 0;
+        padding-top: 0;
+        border: 0;
+      }
+      .app .link {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        color: #3e6f7c;
+        font-weight: 600;
+      }
       .app .also b,
       .app .tab b {
         color: #3e6f7c;
+        white-space: nowrap;
       }
       .app .tabs {
         display: flex;
         justify-content: space-between;
-        margin: 8px 0 28px;
-        padding-bottom: 8px;
+        margin: 8px 0;
         border-bottom: 1px solid #1f29331a;
         color: #67737e;
         font-size: 14px;
@@ -926,19 +938,26 @@
         border-bottom: 2px solid #3e6f7c;
       }
       .app .seg {
+        width: fit-content;
+        margin-bottom: 28px;
         padding: 4px;
+        color: #67737e;
+        font-size: 14px;
+        font-weight: 500;
+        text-align: center;
         border-radius: 6px;
         background: #f0f0eb;
       }
       .app .seg > * {
-        padding: 8px 20px;
+        width: 82px;
+        padding: 8px 0;
         border-radius: 4px;
         white-space: nowrap;
       }
       .app .seg b {
         background: #f7f7f2;
-        color: inherit;
-        font-weight: 500;
+        color: #1f2933;
+        font-weight: 600;
       }
       .app .tx {
         display: grid;
@@ -992,9 +1011,6 @@
         .app .body {
           padding-inline: 20px;
         }
-        .app .seg > * {
-          padding-inline: 13px;
-        }
         .app .tab > * {
           width: 72px;
         }
@@ -1036,22 +1052,14 @@
           padding: 10px 0;
         }
         .app .tabs {
-          display: block;
-          margin: 0 0 20px;
-          padding: 0;
-          border: 0;
+          margin-top: 0;
         }
-        .app .tab {
-          margin-bottom: 8px;
-          border-bottom: 1px solid #1f29331a;
+        .app .seg {
+          width: auto;
+          margin-bottom: 20px;
         }
-        .app .tab > *,
         .app .seg > * {
           flex: 1;
-          width: auto;
-        }
-        .app .seg > * {
-          padding-inline: 0;
         }
         .app .tx {
           grid-template:
@@ -2222,9 +2230,7 @@
                       >銀行、刷卡、投資與發票的統一時間軸。</span
                     >
                   </div>
-                  <span class="pill"
-                    ><svg class="i"><use href="#i-repeat" /></svg>定期支出</span
-                  ><span class="pill round"
+                  <span class="pill round"
                     ><svg class="i"><use href="#i-eye" /></svg
                   ></span>
                 </div>
@@ -2258,6 +2264,9 @@
                     <div class="in"><span>淨流入</span><b>NT$67,412</b></div>
                   </div>
                   <div class="also">
+                    <span>支出含 3 筆未配對發票，共 NT$4,815</span><b>查看</b>
+                  </div>
+                  <div class="also">
                     <span
                       >另有 1 筆不計入收支<span class="wide"
                         >（如互轉、繳卡費、證券交割）</span
@@ -2266,10 +2275,15 @@
                   </div>
                   <div class="tabs">
                     <div class="tab"><b>明細</b><span>分析</span></div>
-                    <div class="seg">
-                      <b>全部</b><span>銀行</span><span>信用卡</span
-                      ><span>發票</span>
-                    </div>
+                    <span class="link"
+                      ><svg class="i"><use href="#i-repeat" /></svg>定期支出<svg
+                        class="i"
+                      >
+                        <use href="#i-next" /></svg
+                    ></span>
+                  </div>
+                  <div class="seg">
+                    <b>全部</b><span>支出</span><span>收入</span>
                   </div>
                   <div class="day">
                     <span><b>12 月 23 日</b> 週三</span><span>1 筆</span>
