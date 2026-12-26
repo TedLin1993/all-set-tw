@@ -240,6 +240,18 @@ describe("證券成交與交割款合併", () => {
     });
     expect(settled.subtitle).toContain("元大台灣50 買進 200 股");
 
+    // 碎股不能四捨五入成整數，單獨顯示與合併到交割款時都一樣。
+    const fractional = { quantity: 0.25, price: 97.8 };
+    const [settledFraction, tradeOnly] = [
+      build(
+        [expense("fraction", "2026-11-13", -24)],
+        [trade("etf", "2026-11-13", -24, fractional)],
+      ),
+      build([], [trade("etf", "2026-11-13", -24, fractional)]),
+    ].map(([item]) => item!.subtitle);
+    expect(settledFraction).toContain("元大台灣50 買進 0.25 股");
+    expect(tradeOnly).toBe("買進 · 0.25 股");
+
     // 配對看入帳日：授權時間早於成交日（預先圈存）仍是這筆成交的交割款。
     const held = build(
       [
