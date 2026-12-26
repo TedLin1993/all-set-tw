@@ -3,6 +3,7 @@
     canUseRecurringSource,
     type CashFlowInclusion,
     buildActivityItems,
+    formatPreciseNumber,
     invoiceRuleSummary,
     STALE_CARD_AUTHORIZATION_MAX_DAYS,
   } from "@taiwan-fin-hub/shared";
@@ -117,7 +118,6 @@
     flowAmountSign,
     formatCurrency,
     formatDate,
-    formatNumber,
     rateMap,
   } from "@/shared/format/financial";
   import {
@@ -2187,10 +2187,10 @@
                       {[
                         trade.side,
                         trade.quantity != null
-                          ? `${formatNumber(trade.quantity)} 股`
+                          ? `${formatPreciseNumber(trade.quantity)} 股`
                           : undefined,
                         trade.price != null
-                          ? `成交價 ${formatNumber(trade.price)}`
+                          ? `成交價 ${formatPreciseNumber(trade.price)}`
                           : undefined,
                         `成交日 ${trade.date}`,
                       ]
@@ -2258,7 +2258,7 @@
                           </p>
                           <p class="mt-1 text-caption text-subtle">
                             {line.quantity != null
-                              ? `${formatNumber(line.quantity)} 件`
+                              ? `${formatPreciseNumber(line.quantity)} 件`
                               : "數量未提供"}{line.unitPrice != null
                               ? ` × ${formatCurrency(line.unitPrice)}`
                               : ""}
