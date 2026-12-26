@@ -33,6 +33,7 @@
   import Badge from "@/shared/ui/Badge.svelte";
   import Input from "@/shared/ui/Input.svelte";
   import Select from "@/shared/ui/Select.svelte";
+  import Switch from "@/shared/ui/Switch.svelte";
   import TabsList from "@/shared/ui/TabsList.svelte";
   import TabsTrigger from "@/shared/ui/TabsTrigger.svelte";
   import {
@@ -196,6 +197,25 @@
   );
   /** 從月收支摘要開啟的檢查清單，與收支、分類篩選互斥。 */
   let reviewList = $state<ReviewList | null>(null);
+  const showExcludedKey = "taiwan-fin-hub-activity-show-excluded";
+  /** 月份明細是否一併列出不計入收支的活動，記在此裝置。 */
+  let showExcluded = $state(readShowExcluded());
+  function readShowExcluded() {
+    try {
+      return localStorage.getItem(showExcludedKey) === "true";
+    } catch {
+      return false;
+    }
+  }
+  function setShowExcluded(value: boolean) {
+    showExcluded = value;
+    reviewList = null;
+    try {
+      localStorage.setItem(showExcludedKey, String(showExcluded));
+    } catch {
+      // 無法儲存時只套用於本次開啟。
+    }
+  }
   let source = $state<ActivitySourceFilter>("all");
   let search = $state("");
   type ReviewList = "excluded" | "unmatchedInvoices";
@@ -812,7 +832,13 @@
       source,
       search: submittedSearch,
       category: selectedCategory,
-      excludedOnly: reviewList === "excluded",
+      // 月份明細預設隱藏不計入收支的活動，可用開關或月收支下方的「查看」列出；搜尋已由 API 篩選。
+      cashFlowInclusion:
+        reviewList === "excluded"
+          ? "excluded"
+          : searching || showExcluded
+            ? "all"
+            : "included",
       unmatchedInvoicesOnly: reviewList === "unmatchedInvoices",
     }),
   );
@@ -1347,11 +1373,11 @@
 {/snippet}
 
 {#snippet listFilters()}
-  <div class="pb-2">
+  <div class="flex items-center justify-between gap-3 pb-2">
     <div
       role="group"
       aria-label="收支篩選"
-      class="grid h-11 grid-cols-3 rounded-md bg-muted p-1 text-muted-foreground md:max-w-64"
+      class="grid h-11 min-w-0 flex-1 grid-cols-3 rounded-md bg-muted p-1 text-muted-foreground md:max-w-64"
     >
       {#each [{ key: "all", label: "全部" }, { key: "expense", label: "支出" }, { key: "income", label: "收入" }] as const as option (option.key)}
         {@const active = flow === option.key && !reviewList}
@@ -1365,6 +1391,13 @@
           }}>{option.label}</button
         >
       {/each}
+    </div>
+    <div class="flex shrink-0 items-center gap-2 text-caption text-subtle">
+      <span aria-hidden="true">顯示不計入</span>
+      <Switch
+        aria-label="顯示不計入收支的活動"
+        bind:checked={() => showExcluded, setShowExcluded}
+      />
     </div>
   </div>
 {/snippet}
@@ -1545,10 +1578,10 @@
           </p>
         </div>
       </div>
-      {#if !activitySummaryIncomplete && (unmatchedInvoices.length > 0 || excludedMonthlyCount > 0)}<div
+      {#if (!activitySummaryIncomplete && unmatchedInvoices.length > 0) || (!monthlyLoading && excludedMonthlyCount > 0)}<div
           class="mt-4 grid gap-1 border-t border-ink/8 pt-3 text-caption text-subtle"
         >
-          {#if unmatchedInvoices.length > 0}<div
+          {#if !activitySummaryIncomplete && unmatchedInvoices.length > 0}<div
               class="flex min-w-0 items-center justify-between gap-3"
             >
               <p class="min-w-0">
