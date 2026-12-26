@@ -106,6 +106,7 @@ function accountSuffixFromSourceId(sourceId: string) {
   const account = parseBankAccountSource(sourceId).account;
   const digits = account?.replace(/\D/g, "") ?? "";
   if (!digits) return undefined;
-  const suffix = digits.slice(-5);
+  // 集保帳戶一律顯示末四碼。
+  const suffix = digits.slice(sourceId.startsWith("settlement:") ? -4 : -5);
   return `末${suffix.length <= 4 ? "四" : "五"}碼 ${suffix}`;
 }

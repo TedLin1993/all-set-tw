@@ -8,6 +8,7 @@ import type {
   NetWorthHistoryPoint,
 } from "../financial-types";
 import { z } from "zod";
+import { depositAccountName } from "../deposit-account-name";
 import { TAIWAN_BANK_NAMES } from "../taiwan-banks";
 import {
   EPassbookClient,
@@ -759,9 +760,10 @@ export function normalizeTdccSnapshot(input: {
     bankAccounts: dedupeBySourceId([
       ...holdings
         .filter((holding) => holding.cashBalance !== undefined)
-        .map(toSettlementBankAccount),
+        .map((holding) => toSettlementBankAccount(holding)),
       ...cashBalances.map((cash) => ({
-        ...toSettlementBankAccount(cash),
+        // 銀行存款的 brokerName 是集保回傳的帳戶種類。
+        ...toSettlementBankAccount(cash, cash.brokerName),
         // 銀行未提供幣別時集保回傳 `NAN`；沒有餘額就不顯示，之後有餘額會自動恢復。
         ...(cash.currency === "NAN" &&
         parseOptionalTdccNumber(String(cash.balance)) === 0
@@ -834,15 +836,18 @@ function toInvestmentPosition(
 
 function toSettlementBankAccount(
   input: TdccHolding | TdccCashBalance,
+  accountType?: string,
 ): Omit<BankAccount, "id" | "connectorId"> {
   const sourceId = settlementAccountSourceId(input);
   const settlement = parseSettlementSourceId(sourceId);
   const bankName = settlement.bankCode
     ? TAIWAN_BANK_NAMES[settlement.bankCode]
     : undefined;
-  const accountName = settlement.accountLast5
-    ? `末五碼 ${settlement.accountLast5}`
-    : "末五碼 -";
+  const accountName = depositAccountName(
+    accountType,
+    settlement.accountLast4,
+    `末四碼 ${settlement.accountLast4 ?? "-"}`,
+  );
   return {
     sourceId,
     institutionName:
@@ -914,12 +919,12 @@ function settlementAccountSourceId(input: {
 
 function parseSettlementSourceId(sourceId: string) {
   const match = sourceId.match(/^settlement:([^:]+):([^:]+)/);
-  if (!match) return { bankCode: undefined, accountLast5: undefined };
+  if (!match) return { bankCode: undefined, accountLast4: undefined };
 
   const accountDigits = match[2].replace(/\D/g, "");
   return {
     bankCode: match[1],
-    accountLast5: accountDigits ? accountDigits.slice(-5) : undefined,
+    accountLast4: accountDigits ? accountDigits.slice(-4) : undefined,
   };
 }
 

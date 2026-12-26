@@ -447,7 +447,7 @@ describe("同步資料完整性（隔離 D1）", () => {
   it("存款名稱：保留連接器組好的「名稱 末四碼」，泛稱改顯示末碼", async () => {
     // 合成帳號；國泰 sourceId 含完整帳號，顯示層的末碼為末五碼。
     const deposit = (
-      connectorId: "cathaybk" | "megabank",
+      connectorId: "cathaybk" | "megabank" | "tdcc",
       sourceId: string,
       accountName: string,
     ) =>
@@ -469,6 +469,8 @@ describe("同步資料完整性（隔離 D1）", () => {
           "bank:megabank:4321:aaaa:TWD",
           "兆豐存款末四碼 4321",
         ),
+        // 舊版同步寫入的集保名稱，重新同步前也顯示末四碼。
+        deposit("tdcc", "settlement:008:000000054321:TWD", "末五碼 54321"),
       ],
     });
     const names = Object.fromEntries(
@@ -478,6 +480,7 @@ describe("同步資料完整性（隔離 D1）", () => {
       "bank:cathaybk:100000012345": "子帳戶 末四碼 2345",
       "bank:cathaybk:100000067890": "末五碼 67890",
       "bank:megabank:4321:aaaa:TWD": "末四碼 4321",
+      "settlement:008:000000054321:TWD": "末四碼 4321",
     });
   });
 
@@ -2269,6 +2272,7 @@ describe("同步資料完整性（隔離 D1）", () => {
                 { accountNo: "000000001111", currency: "NAN", balanceAmt },
                 {
                   accountNo: "000000002222",
+                  accountType: "活期儲蓄存款",
                   currency: "TWD",
                   balanceAmt: "0.00",
                 },
@@ -2304,6 +2308,17 @@ describe("同步資料完整性（隔離 D1）", () => {
 
     await syncTdcc("0.5", "2026-12-03T00:00:00.000Z");
     expect(await visible()).toEqual([unknown, twd]);
+    expect(
+      Object.fromEntries(
+        (await getBankAccounts(db)).map((row) => [
+          row.sourceId,
+          row.accountName,
+        ]),
+      ),
+    ).toEqual({
+      [unknown]: "末四碼 1111",
+      [twd]: "活期儲蓄存款 末四碼 2222",
+    });
 
     const migrate = () =>
       db.batch(
