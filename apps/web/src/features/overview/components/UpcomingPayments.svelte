@@ -184,7 +184,7 @@
           >
             <time
               datetime={row.date}
-              class="grid w-11 shrink-0 gap-1 font-medium tabular-nums text-steel @xl:w-14"
+              class="grid w-12 shrink-0 gap-1 whitespace-nowrap font-medium tabular-nums text-steel @xl:w-14"
             >
               {row.offset === 0 ? "今天" : row.offset === 1 ? "明天" : date}
               <span class="text-caption font-normal text-subtle"
