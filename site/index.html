@@ -1169,13 +1169,55 @@
       }
       .more {
         display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
         gap: 28px 32px;
         margin-top: 44px;
       }
       .more p {
         margin-top: 6px;
         color: var(--soft);
+      }
+
+      /* 問 AI */
+      #ai {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 480px);
+        align-items: center;
+        gap: 36px 72px;
+        background: #fff0dd;
+      }
+      #ai .lead {
+        color: #3d566a;
+      }
+      .chat {
+        display: grid;
+        gap: 12px;
+      }
+      .chat li {
+        justify-self: start;
+        max-width: 88%;
+        padding: 12px 18px;
+        border-radius: 18px 18px 18px 4px;
+        background: #fff;
+        box-shadow: 0 18px 40px -26px #123f6680;
+      }
+      .chat .me {
+        justify-self: end;
+        border-radius: 18px 18px 4px;
+        background: var(--deep);
+        color: #fff;
+      }
+      .chat .me:not(:first-child) {
+        margin-top: 12px;
+      }
+      .chat small {
+        display: block;
+        color: var(--soft);
+        font-size: 13px;
+        line-height: 20px;
+      }
+      .chat .me small {
+        color: #bcd6e9;
       }
 
       /* 支援來源 */
@@ -1218,6 +1260,9 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 36px 64px;
         margin-top: 44px;
+      }
+      .qa > :last-child:nth-child(odd) {
+        grid-column: 1 / -1;
       }
       .qa dt {
         font: 22px/1.45 var(--round);
@@ -1432,7 +1477,6 @@
       }
 
       @media (max-width: 900px) {
-        .more,
         .banks {
           grid-template-columns: repeat(2, minmax(0, 1fr));
         }
@@ -1464,6 +1508,8 @@
           height: 150%;
         }
         .hero-in,
+        .more,
+        #ai,
         .qa,
         .know {
           grid-template-columns: minmax(0, 1fr);
@@ -1509,7 +1555,6 @@
           padding-inline: 12px;
           font-size: 15px;
         }
-        .more,
         .banks {
           grid-template-columns: minmax(0, 1fr);
         }
@@ -1862,7 +1907,7 @@
 
     <main>
       <section class="band film" id="video">
-        <h2>38 秒，看懂不用記帳</h2>
+        <h2>45 秒，看懂不用記帳</h2>
         <video
           controls
           playsinline
@@ -1870,7 +1915,7 @@
           poster="intro-poster.webp"
           width="1920"
           height="1080"
-          aria-label="不用記帳介紹影片，有配樂和字幕、沒有旁白：用手機看資產總覽、卡費提醒與發票配對，用電腦看支出分類與搜尋發票品項"
+          aria-label="不用記帳介紹影片，有配樂和字幕、沒有旁白：用手機看資產總覽、卡費提醒與發票配對，用電腦看支出分類與搜尋發票品項，再向 AI 助理查卡費、記現金"
         >
           <source src="intro.mp4" type="video/mp4" />
           你的瀏覽器無法播放影片，可以<a href="intro.mp4">下載觀看</a>。
@@ -2369,19 +2414,34 @@
           </li>
           <li>
             <h3>自動分類</h3>
-            <p>AI 幫你把消費分成餐飲、交通、購物等類別，分錯了可以自己改。</p>
+            <p>
+              在設定開啟後，AI
+              會把消費分成餐飲、交通、購物等類別，分錯了可以自己改。
+            </p>
           </li>
           <li>
             <h3>像 App 一樣用</h3>
             <p>加到手機主畫面就能點開，繳款和定存到期前會通知你。</p>
           </li>
+        </ul>
+      </section>
+
+      <section class="band" id="ai">
+        <div>
+          <h2>懶得點開看，<wbr />用問的也可以</h2>
+          <p class="lead">
+            接上 ChatGPT、Claude Code 等 AI
+            助理，用平常說話的方式查帳。沒有電子紀錄的現金花費，也可以說一句請它記下來。
+          </p>
+        </div>
+        <ul class="chat" aria-label="與 AI 助理的對話範例">
+          <li class="me"><small>你</small>最近有卡費要繳嗎？餘額夠不夠？</li>
           <li>
-            <h3>可以問 AI</h3>
-            <p>
-              接上 ChatGPT 等 AI
-              助理，直接問「這個月外食花多少」。查詢結果會傳給你使用的 AI 服務。
-            </p>
+            <small>AI 助理</small>12 月 28 日要繳玉山銀行信用卡
+            NT$26,840，扣款帳戶餘額足夠。
           </li>
+          <li class="me"><small>你</small>昨天夜市花了 350，幫我記一下。</li>
+          <li><small>AI 助理</small>記好了，12 月 22 日現金支出 NT$350。</li>
         </ul>
       </section>
 
@@ -2458,6 +2518,13 @@
             <dd>
               它只用來查詢餘額和明細，沒有轉帳、付款或下單的功能。Binance 和 MAX
               請申請「只能讀取」的金鑰。
+            </dd>
+          </div>
+          <div>
+            <dt>接上 AI 助理會怎樣？</dt>
+            <dd>
+              它能看到你的財務資料，也能幫你修改紀錄和設定，但一樣不能轉帳或付款。請只連接你信任的
+              AI 服務，也不要把銀行密碼貼給它。
             </dd>
           </div>
           <div>
