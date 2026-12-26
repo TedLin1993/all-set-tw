@@ -476,6 +476,8 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 排程與未帶人工驗證碼的手動同步以 Workers AI 辨識四位英數驗證碼，依共用自動驗證碼重試政策；只有 `ObankCaptchaRejectedError` 會重試。
 
+交易沒有備註時，銀行的 `displayMemo` 會是 `&nbsp;`，名稱改用「王道銀行交易」；sourceId 仍以銀行原始備註計算，避免既有交易重複新增。
+
 #### 定存生命週期
 
 依官方 FAO01012 頁面，以 `repeats` 取得完整存單清單，再以 `tdAccountNumber` 查詢各筆 `tdDetail`；`contractDate` 為起息日，`maturityDate` 為到期日。連接器沿用清單的帳戶識別碼與餘額，明細只補日期，不保存完整存單號碼。

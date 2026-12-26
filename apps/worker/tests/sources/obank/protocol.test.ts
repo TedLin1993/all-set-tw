@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { parseObankData } from "../../../src/sources/obank/protocol";
 
@@ -47,5 +48,54 @@ describe("王道帳戶名稱不含完整帳號", () => {
     const serialized = JSON.stringify(data.bankAccounts);
     expect(serialized).not.toContain(savingsNo);
     expect(serialized).not.toContain(timeDepositNo);
+  });
+});
+
+describe("王道交易名稱", () => {
+  it("備註為 &nbsp; 時顯示預設名稱，且 sourceId 不變", () => {
+    const data = parseObankData({
+      demandDeposits: {
+        rsData: {
+          userAccounts: [
+            {
+              accountNo: savingsNo,
+              accountItems: [
+                {
+                  accountItemNo: "ITEM-1",
+                  acctNo: savingsNo,
+                  curr: "TWD",
+                  actBal: 1000,
+                },
+              ],
+            },
+          ],
+        },
+      },
+      transactionResponses: [
+        {
+          rsData: {
+            subAccountItemNo: "ITEM-1",
+            curry: "TWD",
+            despositTxnDetails: [
+              {
+                txnDate: "2026/01/02",
+                txnAmount: "-100.0",
+                memo: "",
+                displayMemo: "&nbsp;",
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    const [transaction] = data.bankTransactions;
+    const hash = createHash("sha256")
+      .update(`${transaction?.accountId}:2026-01-02:-100:&nbsp;:`)
+      .digest("hex")
+      .slice(0, 16);
+    expect(data.bankTransactions).toHaveLength(1);
+    expect(transaction?.description).toBe("王道銀行交易");
+    expect(transaction?.sourceId).toBe(`obank:deposit:tx:${hash}:1`);
   });
 });

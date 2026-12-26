@@ -344,7 +344,7 @@ function parseTransactionResponse(
       "displayTxnAmount",
     ]);
     if (!accountId || !currency || !postedDate || amount == null) return [];
-    const description =
+    const rawDescription =
       firstString(value, [
         "memo",
         "displayMemo",
@@ -352,6 +352,9 @@ function parseTransactionResponse(
         "txnMemo",
         "transactionName",
       ]) || "王道銀行交易";
+    // 無備註時銀行會回傳 `&nbsp;`；識別碼沿用原始值，避免既有交易重複新增。
+    const description =
+      rawDescription.replace(/&nbsp;/gi, " ").trim() || "王道銀行交易";
     const direction = firstString(value, [
       "debitCredit",
       "txnDirection",
@@ -368,7 +371,7 @@ function parseTransactionResponse(
       accountId,
       postedDate,
       signedAmount,
-      description,
+      rawDescription,
       bankReference,
     ].join(":");
     const occurrence = (occurrences.get(identity) ?? 0) + 1;
