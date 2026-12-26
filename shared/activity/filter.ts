@@ -20,8 +20,8 @@ export interface ActivityListFilters {
   source: ActivitySourceFilter;
   search: string;
   category: ActivityCategoryFilter | null;
-  /** 只列出已排除統計計算、不計入收支的活動。 */
-  excludedOnly?: boolean;
+  /** 依是否排除統計計算篩選，預設全部列出。 */
+  cashFlowInclusion?: CashFlowInclusion;
   /** 只列出計入支出的未配對發票。 */
   unmatchedInvoicesOnly?: boolean;
   from?: string;
@@ -43,6 +43,7 @@ export function filterActivities(
   filters: ActivityListFilters,
 ) {
   const normalizedSearch = filters.search.trim().toLowerCase();
+  const inclusion = filters.cashFlowInclusion ?? "all";
 
   return items.filter((item) => {
     const itemFlow = activityCashFlow(item);
@@ -72,7 +73,8 @@ export function filterActivities(
       (!filters.categoryId ||
         (item.categoryId ?? item.source) === filters.categoryId) &&
       matchesFlow &&
-      (!filters.excludedOnly || item.excludedFromCalculation === true) &&
+      (inclusion === "all" ||
+        Boolean(item.excludedFromCalculation) === (inclusion === "excluded")) &&
       (!filters.unmatchedInvoicesOnly || isCountedUnmatchedInvoice(item)) &&
       matchesSource &&
       matchesSearch &&

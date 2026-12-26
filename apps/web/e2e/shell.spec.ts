@@ -426,8 +426,20 @@ test("excludes a bank transaction from activity calculations and restores it", a
     page.getByRole("checkbox", { name: "恢復 台新卡費 的統計計算" }),
   ).toBeChecked();
 
-  // 月收支列出不計入的筆數，「查看」後清單只剩已排除的活動。
+  // 明細預設隱藏不計入的活動，月收支列出筆數，「查看」後清單只剩已排除的活動。
   await page.getByRole("button", { name: "關閉活動明細" }).first().click();
+  await expect(transaction).toBeHidden();
+  // 開關可將不計入的活動併入明細，重新整理後仍保留。
+  const showExcluded = page.getByRole("switch", {
+    name: "顯示不計入收支的活動",
+  });
+  await showExcluded.click();
+  await expect(transaction).toBeVisible();
+  await page.reload();
+  await expect(showExcluded).toBeChecked();
+  await expect(transaction).toBeVisible();
+  await showExcluded.click();
+  await expect(transaction).toBeHidden();
   await analysis.click();
   await expect(expenseSlice).toBeHidden();
   await expect(page.getByText("另有 1 筆不計入收支")).toBeVisible();
