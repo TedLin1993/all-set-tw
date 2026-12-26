@@ -2120,6 +2120,26 @@ describe("同步資料完整性（隔離 D1）", () => {
     await write([billed, unbilled]);
     await write([billed, unbilled]);
     expect(await listBankTransactions(db, 20)).toHaveLength(2);
+    // 未結帳的那筆之後改名結帳，設定跟到新出現的明細，不錯移到先前並存的消費。
+    await db
+      .prepare(
+        "INSERT INTO bank_transaction_preferences (transaction_id, note, created_at, updated_at) VALUES (?, '第二筆', 't', 't')",
+      )
+      .bind(unbilled.recordKey)
+      .run();
+    await write([billed]);
+    expect(await listBankTransactions(db, 20)).toHaveLength(2);
+    // 店名排序在既有明細之後，確認不是依排序碰巧配對正確。
+    const renamed = make("history", "＿改名分店", "已入帳");
+    expect(renamed.recordKey > billed.recordKey).toBe(true);
+    await write([billed, renamed]);
+    const separate = await listBankTransactions(db, 20);
+    expect(new Map(separate.map((row) => [row.id, row.note]))).toEqual(
+      new Map([
+        [billed.recordKey, null],
+        [renamed.recordKey, "第二筆"],
+      ]),
+    );
   });
 
   it("華南存款以集保為準，保留交易與扣款設定，並由 migration 0092 清除誤建帳戶", async () => {

@@ -94,6 +94,7 @@ function alignStoredEsunTransactionIds(
 export function matchEsunAuthorizations(
   rows: EsunCardRow[],
   incomingIds: ReadonlySet<string> = new Set(),
+  storedIds: ReadonlySet<string> = new Set(),
 ): EsunAuthorizationLink[] {
   const targeted = new Set(
     rows.map((row) => row.matched_transaction_id).filter(Boolean),
@@ -144,24 +145,29 @@ export function matchEsunAuthorizations(
     authorized_at: byTarget.get(row.id)?.authorizedAt ?? row.authorized_at,
   }));
   const newTargets = new Set(realtimeLinks.map((link) => link.posted));
-  const historyLinks = matchCardAuthorizations(
-    // 仍在本次明細中的未結帳列是另一筆消費，不與同日同額的正式明細合併。
-    unbilled
-      .filter(
-        (row) =>
-          !row.matched_transaction_id &&
-          (row.status === "pending" || !incomingIds.has(row.id)),
-      )
-      .map(candidate),
-    history
-      .filter(
-        (row) =>
-          !isUnbilledHistory(row) &&
-          !targeted.has(row.id) &&
-          !newTargets.has(row.id),
-      )
-      .map(candidate),
+  const openUnbilled = unbilled.filter((row) => !row.matched_transaction_id);
+  const openBilled = history.filter(
+    (row) =>
+      !isUnbilledHistory(row) &&
+      !targeted.has(row.id) &&
+      !newTargets.has(row.id),
   );
+  // 曾同時存在的是不同消費：未結帳列離開明細後，只銜接本次才出現的正式明細。
+  const renamedLinks = matchCardAuthorizations(
+    openUnbilled
+      .filter((row) => row.status === "posted" && !incomingIds.has(row.id))
+      .map(candidate),
+    openBilled.filter((row) => !storedIds.has(row.id)).map(candidate),
+  );
+  const renamedTargets = new Set(renamedLinks.map((link) => link.posted));
+  // 舊版以 pending 保存的未結帳列沿用原本的配對範圍。
+  const historyLinks = [
+    ...renamedLinks,
+    ...matchCardAuthorizations(
+      openUnbilled.filter((row) => row.status === "pending").map(candidate),
+      openBilled.filter((row) => !renamedTargets.has(row.id)).map(candidate),
+    ),
+  ];
   // Pre-authorized purchases appear in the history feed on the capture day.
   // Pair the remaining realtime rows only after every same-day link is known.
   const linkedRealtime = new Set(realtimeLinks.map((link) => link.id));
@@ -236,7 +242,11 @@ export async function prepareEsunAuthorizationWrite(
   const incoming = preparedRecords.filter(isCardRecord);
   const rows = mergeCardTransactionRows(stored, incoming);
   const byId = new Map(rows.map((row) => [row.id, row]));
-  const links = matchEsunAuthorizations(rows, incomingIds);
+  const links = matchEsunAuthorizations(
+    rows,
+    incomingIds,
+    new Set(storedById.keys()),
+  );
   const realtimeLinks = links.filter((link) =>
     isRealtimeAuthorization(byId.get(link.id)!),
   );
