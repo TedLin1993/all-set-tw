@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { CashFlowInclusion } from "@taiwan-fin-hub/shared";
-  import { SlidersHorizontal, X } from "@lucide/svelte";
+  import { ChevronDown, SlidersHorizontal, X } from "@lucide/svelte";
   import Button from "@/shared/ui/Button.svelte";
   import Select from "@/shared/ui/Select.svelte";
   import Input from "@/shared/ui/Input.svelte";
@@ -51,6 +51,23 @@
     { id: "invoice", label: "發票" },
     { id: "manual", label: "手動" },
   ];
+  const hasFilters = $derived(
+    Boolean(amountLabel || category) ||
+      [time, source, flow, cashFlowInclusion].some((value) => value !== "all"),
+  );
+  // 桌面版為單列膠囊選單，以選項文字代替欄位標題；手機面板為左標題、右選項的列表。
+  const labelClass = (compact: boolean) =>
+    compact
+      ? "relative"
+      : "relative flex min-h-12 items-center justify-between gap-4 pl-4 text-base";
+  const selectClass = (compact: boolean, active: boolean) =>
+    compact
+      ? `h-9 w-auto cursor-pointer appearance-none rounded-full py-0 pl-4 pr-9 shadow-none field-sizing-content ${active ? "border-steel/30 bg-steel/10 font-medium text-steel" : "bg-card hover:bg-ink/5"}`
+      : `h-12 w-auto min-w-0 cursor-pointer appearance-none border-0 bg-transparent py-0 pl-2 pr-10 text-right shadow-none field-sizing-content ${active ? "font-medium text-steel" : "text-subtle"}`;
+  const dateClass = (compact: boolean) =>
+    compact
+      ? "h-9 w-auto rounded-full bg-card px-4 py-0 shadow-none"
+      : "h-12 w-auto min-w-0 border-0 bg-transparent py-0 pl-2 pr-4 text-right shadow-none";
   function focusSheet(node: HTMLDivElement) {
     const previous = document.activeElement as HTMLElement | null;
     const elements = () => [
@@ -92,72 +109,99 @@
   }
 </script>
 
-{#snippet fields()}
-  <label class="grid gap-1 text-caption text-subtle"
-    >時間範圍<Select aria-label="搜尋時間範圍" class="h-11" bind:value={time}
+{#snippet chevron(active: boolean)}
+  <ChevronDown
+    aria-hidden="true"
+    class={`pointer-events-none absolute right-3 top-1/2 size-4 -translate-y-1/2 ${active ? "text-steel" : "text-subtle"}`}
+  />
+{/snippet}
+
+{#snippet fields(compact: boolean)}
+  <label class={labelClass(compact)}
+    ><span class={compact ? "sr-only" : "shrink-0"}>時間範圍</span><Select
+      aria-label="搜尋時間範圍"
+      class={selectClass(compact, time !== "all")}
+      bind:value={time}
       >{#each times as option}<option value={option.id}>{option.label}</option
         >{/each}</Select
-    ></label
+    >{@render chevron(time !== "all")}</label
   >
   {#if time === "custom"}
-    <label class="grid min-w-0 gap-1 text-caption text-subtle"
-      >開始日期<Input
+    <label class={labelClass(compact)}
+      ><span class={compact ? "sr-only" : "shrink-0"}>開始日期</span><Input
         aria-label="搜尋開始日期"
         type="date"
-        class="h-11 min-w-0"
+        class={dateClass(compact)}
         bind:value={from}
       /></label
     >
-    <label class="grid min-w-0 gap-1 text-caption text-subtle"
-      >結束日期<Input
+    {#if compact}<span aria-hidden="true" class="text-caption text-subtle"
+        >～</span
+      >{/if}
+    <label class={labelClass(compact)}
+      ><span class={compact ? "sr-only" : "shrink-0"}>結束日期</span><Input
         aria-label="搜尋結束日期"
         type="date"
-        class="h-11 min-w-0"
+        class={dateClass(compact)}
         bind:value={to}
       /></label
     >
   {/if}
-  <label class="grid gap-1 text-caption text-subtle"
-    >來源<Select aria-label="搜尋來源" class="h-11" bind:value={source}
+  <label class={labelClass(compact)}
+    ><span class={compact ? "sr-only" : "shrink-0"}>來源</span><Select
+      aria-label="搜尋來源"
+      class={selectClass(compact, source !== "all")}
+      bind:value={source}
       >{#each sources as option}<option value={option.id}>{option.label}</option
         >{/each}</Select
-    ></label
+    >{@render chevron(source !== "all")}</label
   >
-  <label class="grid gap-1 text-caption text-subtle"
-    >收支<Select aria-label="搜尋收支" class="h-11" bind:value={flow}
+  <label class={labelClass(compact)}
+    ><span class={compact ? "sr-only" : "shrink-0"}>收支</span><Select
+      aria-label="搜尋收支"
+      class={selectClass(compact, flow !== "all")}
+      bind:value={flow}
       ><option value="all">全部收支</option><option value="income">收入</option
       ><option value="expense">支出</option></Select
-    ></label
+    >{@render chevron(flow !== "all")}</label
   >
-  <label class="grid gap-1 text-caption text-subtle"
-    >分類<Select aria-label="搜尋分類" class="h-11" bind:value={category}
+  <label class={labelClass(compact)}
+    ><span class={compact ? "sr-only" : "shrink-0"}>分類</span><Select
+      aria-label="搜尋分類"
+      class={selectClass(compact, category !== "")}
+      bind:value={category}
       ><option value="">所有分類</option>{#each categories as option}<option
           value={option.id}>{option.label}</option
         >{/each}<option value="invoice">發票</option><option value="investment"
         >投資活動</option
       ></Select
-    ></label
+    >{@render chevron(category !== "")}</label
   >
-  <label class="grid gap-1 text-caption text-subtle"
-    >收支統計
-    <Select
+  <label class={labelClass(compact)}
+    ><span class={compact ? "sr-only" : "shrink-0"}>收支統計</span><Select
       aria-label="搜尋收支統計"
-      class="h-11"
+      class={selectClass(compact, cashFlowInclusion !== "all")}
       bind:value={cashFlowInclusion}
-    >
-      <option value="all">全部</option>
-      <option value="included">計入收支</option>
-      <option value="excluded">不計入收支</option>
-    </Select>
-  </label>
+      ><option value="all">{compact ? "收支統計" : "全部"}</option><option
+        value="included">計入收支</option
+      ><option value="excluded">不計入收支</option></Select
+    >{@render chevron(cashFlowInclusion !== "all")}</label
+  >
 {/snippet}
 
-<div class="hidden flex-wrap items-end gap-3 md:flex">{@render fields()}</div>
-<div class="flex flex-wrap items-center gap-2">
-  <Button
-    variant="outline"
-    class="h-11 gap-2 md:hidden"
-    onclick={() => (open = true)}
+<div class="hidden flex-wrap items-center gap-2 md:flex">
+  {@render fields(true)}
+  {#if amountLabel}<button
+      class="h-9 rounded-full bg-steel/10 px-3 text-sm font-medium text-steel hover:bg-steel/15"
+      onclick={clearAmount}>{amountLabel} ×</button
+    >{/if}
+  {#if hasFilters}<button
+      class="h-9 px-2 text-sm text-steel hover:underline"
+      onclick={reset}>清除篩選</button
+    >{/if}
+</div>
+<div class="flex flex-wrap items-center gap-2 md:hidden">
+  <Button variant="outline" class="h-11 gap-2" onclick={() => (open = true)}
     ><SlidersHorizontal class="size-4" />篩選</Button
   >
   {#each times.slice(0, 2) as option (option.id)}
@@ -194,7 +238,8 @@
   {#if category}<button
       class="min-h-11 rounded-full bg-paper px-3 text-caption"
       onclick={() => (category = "")}
-      >{categories.find((c) => c.id === category)?.label ?? "發票"} ×</button
+      >{categories.find((c) => c.id === category)?.label ??
+        (category === "investment" ? "投資活動" : "發票")} ×</button
     >{/if}
   {#if amountLabel}<button
       class="min-h-11 rounded-full bg-paper px-3 text-caption"
@@ -205,7 +250,7 @@
       onclick={() => (cashFlowInclusion = "all")}
       >{cashFlowInclusion === "included" ? "計入收支" : "不計入收支"} ×</button
     >{/if}
-  {#if amountLabel || cashFlowInclusion !== "all" || time !== "all" || source !== "all" || flow !== "all" || category}<button
+  {#if hasFilters}<button
       class="min-h-11 px-2 text-caption text-steel"
       onclick={reset}>清除篩選</button
     >{/if}
@@ -239,7 +284,9 @@
           onclick={() => (open = false)}><X class="size-5" /></Button
         >
       </div>
-      <div class="grid grid-cols-1 gap-3">{@render fields()}</div>
+      <div class="divide-y divide-border rounded-xl border border-border">
+        {@render fields(false)}
+      </div>
       <Button class="mt-5 h-11 w-full" onclick={() => (open = false)}
         >查看結果</Button
       >
