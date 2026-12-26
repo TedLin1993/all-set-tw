@@ -2357,7 +2357,15 @@ describe("同步資料完整性（隔離 D1）", () => {
       twd,
     ]);
 
-    await syncTdcc("0", "2026-12-04T00:00:00.000Z");
+    // 餘額無效時無法確認為 0，同步與 migration 都不停用。
+    for (const invalid of ["", "--"]) {
+      await syncTdcc(invalid, "2026-12-03T12:00:00.000Z");
+      expect(await visible()).toContain(unknown);
+      await migrate();
+      expect(await visible()).toContain(unknown);
+    }
+
+    await syncTdcc("0.00", "2026-12-04T00:00:00.000Z");
     await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
     await migrate();
     expect(await visible()).toEqual(["bank:hncb:000000004444:TWD", twd]);

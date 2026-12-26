@@ -126,7 +126,7 @@ function parseDepositOverview(html: string, asOfAt: string) {
           ? "savings"
           : "checking",
       currency: parsed.currency,
-      // 幣別空白時無法確認是否為臺幣；沒有餘額就不顯示，之後有餘額會自動恢復。
+      // 沒有辨識出幣別（空白或不在辨識清單內）時無法確認是否為臺幣；沒有餘額就不顯示，之後有餘額會自動恢復。
       ...(parsed.currencyStr === "" &&
       parsed.balanceStr !== "" &&
       parsed.balance === 0
