@@ -676,6 +676,10 @@ function promotionStatement(
       }
       if (entityType === "bank_account" && column === "currency")
         return "currency = COALESCE(NULLIF(excluded.currency, ''), bank_accounts.currency)";
+      if (entityType === "bank_account" && column === "inactive_at")
+        // 持續停用時保留首次時間，避免每次同步都觸發分類結果全量重算。
+        return `inactive_at = CASE WHEN excluded.inactive_at IS NULL
+          THEN NULL ELSE COALESCE(bank_accounts.inactive_at, excluded.inactive_at) END`;
       if (entityType === "bank_account" && column.startsWith("autopay_"))
         // 來源本次沒取得扣款帳戶時整組保留；有明確結果（含未設定）時整組覆寫，
         // 避免新舊銀行代碼與末四碼混在一起。

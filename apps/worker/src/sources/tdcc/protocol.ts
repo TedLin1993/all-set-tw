@@ -760,7 +760,14 @@ export function normalizeTdccSnapshot(input: {
       ...holdings
         .filter((holding) => holding.cashBalance !== undefined)
         .map(toSettlementBankAccount),
-      ...cashBalances.map(toSettlementBankAccount),
+      ...cashBalances.map((cash) => ({
+        ...toSettlementBankAccount(cash),
+        // 銀行未提供幣別時集保回傳 `NAN`；沒有餘額就不顯示，之後有餘額會自動恢復。
+        ...(cash.currency === "NAN" &&
+        parseOptionalTdccNumber(String(cash.balance)) === 0
+          ? { inactiveAt: asOfAt }
+          : {}),
+      })),
     ]),
     bankBalanceSnapshots: dedupeByAccountAndSourceId([
       ...holdings.flatMap(toSettlementBalanceSnapshot),

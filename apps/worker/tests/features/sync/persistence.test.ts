@@ -43,6 +43,7 @@ import {
 } from "../../../src/sources/chb/protocol";
 import { deactivateMissingChbLoanAccountsStatement } from "../../../src/sources/chb/repository";
 import { parseHncbData } from "../../../src/sources/hncb/protocol";
+import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
 import { parseMegabankData } from "../../../src/sources/megabank/protocol";
 import {
   parseCathayCurrentBills,
@@ -2251,6 +2252,100 @@ describe("同步資料完整性（隔離 D1）", () => {
     // 之後任一來源同步都維持同樣的方向。
     await linkCanonicalBankAccountsStatement(db).run();
     await expectTdccPreferred();
+  });
+
+  it("集保幣別不明且餘額為 0 的帳戶不顯示，重複同步不觸發重算，有餘額時恢復；既有帳戶由 migration 0095 停用", async () => {
+    const syncTdcc = (balanceAmt: string, asOfAt: string) => {
+      const snapshot = normalizeTdccSnapshot({
+        stockPayload: {},
+        fundPayload: {},
+        trendPayload: null,
+        asOfAt,
+        bankBalancesPayload: {
+          tspAccountInfos: [
+            {
+              bankId: "008",
+              tspAccount: [
+                { accountNo: "000000001111", currency: "NAN", balanceAmt },
+                {
+                  accountNo: "000000002222",
+                  currency: "TWD",
+                  balanceAmt: "0.00",
+                },
+              ],
+            },
+          ],
+        } as Parameters<typeof normalizeTdccSnapshot>[0]["bankBalancesPayload"],
+      });
+      return persistStagedSyncWrite(db, {
+        records: [
+          ...snapshot.bankAccounts.map((row) =>
+            bankAccountRecord("tdcc", row, asOfAt),
+          ),
+          ...snapshot.bankBalanceSnapshots.map((row) =>
+            bankBalanceSnapshotRecord("tdcc", row, asOfAt),
+          ),
+        ],
+      });
+    };
+    const unknown = "settlement:008:000000001111:NAN";
+    const twd = "settlement:008:000000002222:TWD";
+    const visible = async () =>
+      (await getBankAccounts(db)).map((item) => item.sourceId).sort();
+    const revision = () =>
+      db.prepare("SELECT revision FROM bank_result_state").first("revision");
+
+    await syncTdcc("0", "2026-12-01T00:00:00.000Z");
+    expect(await visible()).toEqual([twd]);
+    const before = await revision();
+    await syncTdcc("0", "2026-12-02T00:00:00.000Z");
+    expect(await visible()).toEqual([twd]);
+    expect(await revision()).toBe(before);
+
+    await syncTdcc("0.5", "2026-12-03T00:00:00.000Z");
+    expect(await visible()).toEqual([unknown, twd]);
+
+    const migrate = () =>
+      db.batch(
+        unstable_splitSqlQuery(
+          readFileSync(
+            resolve(
+              process.cwd(),
+              "migrations/0095_deactivate_unknown_currency_accounts.sql",
+            ),
+            "utf8",
+          ),
+        )
+          .filter((statement) => statement.trim())
+          .map((statement) => db.prepare(statement)),
+      );
+    const hncb = parseHncbData(
+      {
+        depositOverviewHtml: `<table>
+          <tr><td>活存</td><td>000000003333</td><td>&nbsp;</td><td>0.00</td><td>0.00</td></tr>
+          <tr><td>活存</td><td>000000004444</td><td>&nbsp;</td><td>50.00</td><td>50.00</td></tr>
+        </table>`,
+      },
+      new Date(now),
+    );
+    await persistStagedSyncWrite(db, {
+      records: hncb.bankAccounts.map((row) =>
+        bankAccountRecord("hncb", row, now),
+      ),
+    });
+    // 還原成舊版寫入的狀態：所有帳戶都未停用。
+    await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
+    await migrate();
+    expect(await visible()).toEqual([
+      "bank:hncb:000000004444:TWD",
+      unknown,
+      twd,
+    ]);
+
+    await syncTdcc("0", "2026-12-04T00:00:00.000Z");
+    await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
+    await migrate();
+    expect(await visible()).toEqual(["bank:hncb:000000004444:TWD", twd]);
   });
 
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {

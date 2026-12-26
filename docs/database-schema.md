@@ -11,7 +11,7 @@
 - Tables：44
 - Explicit indexes：57
 - Other objects：33
-- Migrations：92
+- Migrations：93
 
 ## Tables
 
@@ -263,7 +263,7 @@ CREATE TABLE bank_account_payment_accounts (
 | 14 | `credit_limit` | 信用卡或授信帳戶的額度；非授信帳戶通常為 NULL。 | INTEGER | YES | — | — | — |
 | 15 | `opened_date` | 銀行提供的定存起息日；來源未提供時為 NULL。 | TEXT | YES | — | — | — |
 | 16 | `maturity_date` | 銀行提供的定存到期日；不作為自動結清的判定條件。 | TEXT | YES | — | — | — |
-| 17 | `inactive_at` | 同步確認來源不再列出定存的觀測時間，不是銀行實際結清日；有效帳戶為 NULL。 | TEXT | YES | — | — | — |
+| 17 | `inactive_at` | 同步確認帳戶停用的觀測時間（來源不再列出定存或貸款，或幣別不明且餘額為 0），不是銀行實際結清日；有效帳戶為 NULL。 | TEXT | YES | — | — | — |
 | 18 | `loan_interest_rate` | 貸款年利率百分比；銀行未提供或無法解析時為 NULL。 | REAL | YES | — | — | — |
 | 19 | `loan_category` | 貸款類別：housing（房屋貸款）、personal（信用貸款）或 other（其他貸款）。 | TEXT | YES | — | — | — |
 | 20 | `autopay_status` | 銀行頁面揭露的自動扣繳狀態：enabled（已設定）或 none（未設定）；來源未提供時為 NULL。 | TEXT | YES | — | — | — |
@@ -2355,6 +2355,7 @@ Migration 是 schema 演進的 source of truth；若要了解某欄位的變更�
 - [`0092_prefer_tdcc_for_hncb_deposits.sql`](../apps/worker/migrations/0092_prefer_tdcc_for_hncb_deposits.sql)
 - [`0093_bank_result_dirty_days.sql`](../apps/worker/migrations/0093_bank_result_dirty_days.sql)
 - [`0094_ai_recurring_merchants.sql`](../apps/worker/migrations/0094_ai_recurring_merchants.sql)
+- [`0095_deactivate_unknown_currency_accounts.sql`](../apps/worker/migrations/0095_deactivate_unknown_currency_accounts.sql)
 
 ## 程式碼導覽
 
