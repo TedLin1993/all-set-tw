@@ -344,17 +344,8 @@ function parseTransactionResponse(
       "displayTxnAmount",
     ]);
     if (!accountId || !currency || !postedDate || amount == null) return [];
-    const rawDescription =
-      firstString(value, [
-        "memo",
-        "displayMemo",
-        "description",
-        "txnMemo",
-        "transactionName",
-      ]) || "王道銀行交易";
-    // 無備註時銀行會回傳 `&nbsp;`；識別碼沿用原始值，避免既有交易重複新增。
     const description =
-      rawDescription.replace(/&nbsp;/gi, " ").trim() || "王道銀行交易";
+      obankMemo(value) || transferDescription(value) || "王道銀行交易";
     const direction = firstString(value, [
       "debitCredit",
       "txnDirection",
@@ -371,7 +362,8 @@ function parseTransactionResponse(
       accountId,
       postedDate,
       signedAmount,
-      rawDescription,
+      // 沿用銀行原始備註（含 `&nbsp;`），避免既有交易重複新增。
+      rawMemo(value) || "王道銀行交易",
       bankReference,
     ].join(":");
     const occurrence = (occurrences.get(identity) ?? 0) + 1;
@@ -426,6 +418,44 @@ function sanitizeAccount(account: ParsedAccount) {
   };
 }
 
+function rawMemo(value: JsonRecord) {
+  return firstString(value, [
+    "memo",
+    "displayMemo",
+    "description",
+    "txnMemo",
+    "transactionName",
+  ]);
+}
+
+/** 銀行在定存等系統交易填入的通用備註，沒有辨識意義。 */
+export function isObankAccountMemo(value: JsonRecord) {
+  return /^account$/i.test(cleanText(rawMemo(value)));
+}
+
+/** 有意義的備註；無備註時銀行回傳的 `&nbsp;` 與通用的「Account」視為空白。 */
+export function obankMemo(value: JsonRecord) {
+  return isObankAccountMemo(value) ? "" : cleanText(rawMemo(value));
+}
+
+/** 沒有備註時以交易說明與對方帳戶組成名稱；帳號只留末四碼，遮罩寫法供轉帳配對辨識。 */
+function transferDescription(value: JsonRecord) {
+  const last4 = firstString(value, ["ftAcctNo"]).match(/\d{4}$/)?.[0];
+  const target = [
+    cleanText(firstString(value, ["ftBankName"])),
+    last4 && `****${last4}`,
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return [cleanText(firstString(value, ["txnDesc"])), target]
+    .filter(Boolean)
+    .join("－");
+}
+
+function cleanText(value: string) {
+  return value.replace(/&nbsp;/gi, " ").trim();
+}
+
 function sanitizeTransaction(value: JsonRecord) {
   return Object.fromEntries(
     [
@@ -440,6 +470,9 @@ function sanitizeTransaction(value: JsonRecord) {
       "displayMemo",
       "description",
       "txnMemo",
+      "transactionName",
+      "txnDesc",
+      "ftBankName",
       "debitCredit",
       "txnDirection",
     ].flatMap((key) => (value[key] == null ? [] : [[key, value[key]]])),

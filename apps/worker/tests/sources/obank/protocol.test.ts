@@ -52,7 +52,7 @@ describe("王道帳戶名稱不含完整帳號", () => {
 });
 
 describe("王道交易名稱", () => {
-  it("備註為 &nbsp; 時顯示預設名稱，且 sourceId 不變", () => {
+  function parseTransaction(fields: Record<string, string>) {
     const data = parseObankData({
       demandDeposits: {
         rsData: {
@@ -82,20 +82,68 @@ describe("王道交易名稱", () => {
                 txnAmount: "-100.0",
                 memo: "",
                 displayMemo: "&nbsp;",
+                ...fields,
               },
             ],
           },
         },
       ],
     });
+    expect(data.bankTransactions).toHaveLength(1);
+    return data.bankTransactions[0]!;
+  }
 
-    const [transaction] = data.bankTransactions;
+  it.each([
+    [{}, "王道銀行交易"],
+    [{ txnDesc: "帳戶扣款", ftBankName: "", ftAcctNo: "" }, "帳戶扣款"],
+    [
+      { txnDesc: "轉出", ftBankName: "範例銀行", ftAcctNo: "0090123456785678" },
+      "轉出－範例銀行 ****5678",
+    ],
+    [
+      { txnDesc: "轉入", ftBankName: "範例銀行", ftAcctNo: "00901234***45678" },
+      "轉入－範例銀行 ****5678",
+    ],
+  ])("無備註時以轉帳資訊組成名稱，且 sourceId 不變：%j", (fields, name) => {
+    const transaction = parseTransaction(fields);
     const hash = createHash("sha256")
-      .update(`${transaction?.accountId}:2026-01-02:-100:&nbsp;:`)
+      .update(`${transaction.accountId}:2026-01-02:-100:&nbsp;:`)
       .digest("hex")
       .slice(0, 16);
-    expect(data.bankTransactions).toHaveLength(1);
-    expect(transaction?.description).toBe("王道銀行交易");
-    expect(transaction?.sourceId).toBe(`obank:deposit:tx:${hash}:1`);
+    expect(transaction.description).toBe(name);
+    expect(transaction.sourceId).toBe(`obank:deposit:tx:${hash}:1`);
+  });
+
+  it("備註為空字串時同樣使用轉帳資訊", () => {
+    expect(
+      parseTransaction({ displayMemo: "", txnDesc: "轉出" }).description,
+    ).toBe("轉出");
+  });
+
+  it("通用備註 Account 改用交易說明，且 sourceId 不變", () => {
+    const transaction = parseTransaction({
+      memo: "Account",
+      displayMemo: "Account",
+      txnDesc: "帳戶存入",
+    });
+    const hash = createHash("sha256")
+      .update(`${transaction.accountId}:2026-01-02:-100:Account:`)
+      .digest("hex")
+      .slice(0, 16);
+    expect(transaction.description).toBe("帳戶存入");
+    expect(transaction.sourceId).toBe(`obank:deposit:tx:${hash}:1`);
+  });
+
+  it("有備註時沿用備註，且不保存對方完整帳號", () => {
+    const transaction = parseTransaction({
+      memo: "房租",
+      displayMemo: "房租",
+      txnDesc: "轉出",
+      ftBankName: "範例銀行",
+      ftAcctNo: "0090123456785678",
+      diplayAcct: "範例銀行 0090123456785678",
+    });
+    expect(transaction.description).toBe("房租");
+    expect(JSON.stringify(transaction)).not.toContain("0090123456785678");
   });
 });

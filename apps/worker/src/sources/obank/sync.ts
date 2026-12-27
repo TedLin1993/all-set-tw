@@ -171,7 +171,7 @@ export async function syncObank(
     ...bankBalanceSnapshots.map((snapshot) =>
       bankBalanceSnapshotRecord(connectorId, snapshot, now),
     ),
-    ...bankTransactions.map((transaction) =>
+    ...timeDepositWrite.transactions.map((transaction) =>
       bankTransactionRecord(connectorId, transaction, now),
     ),
   ];
