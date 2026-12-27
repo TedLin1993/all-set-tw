@@ -162,4 +162,26 @@ describe("王道定存與活存交易配對", () => {
       await mf.dispose();
     }
   });
+
+  it("同額候選之一不再回傳時，仍保留歧義而不配對", async () => {
+    const { binding: db, mf } = await createTestD1();
+    try {
+      const deposit = { id: "td:1", balance: 30000, openedDate: "2026-01-05" };
+      const first = { id: "a", date: "2026-03-06", amount: 30000 };
+      const second = { id: "b", date: "2026-03-09", amount: 30000 };
+      await sync(db, "2026-03-05T00:30:00.000Z", [deposit], []);
+      const expected = [
+        ["a", "帳戶存入", 0],
+        ["b", "帳戶存入", 0],
+      ];
+      expect(
+        await sync(db, "2026-03-06T00:30:00.000Z", [], [first, second]),
+      ).toEqual(expected);
+      expect(await sync(db, "2026-06-08T00:30:00.000Z", [], [second])).toEqual(
+        expected,
+      );
+    } finally {
+      await mf.dispose();
+    }
+  });
 });

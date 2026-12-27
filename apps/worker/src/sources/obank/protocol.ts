@@ -470,6 +470,7 @@ function sanitizeTransaction(value: JsonRecord) {
       "displayMemo",
       "description",
       "txnMemo",
+      "transactionName",
       "txnDesc",
       "ftBankName",
       "debitCredit",

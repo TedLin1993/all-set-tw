@@ -40,7 +40,7 @@ export async function prepareObankTimeDepositWrite(
     (account) => account.accountType === "time_deposit",
   );
   const currentIds = new Set(deposits.map((account) => account.sourceId));
-  const [previous, paired] = await Promise.all([
+  const [previous, paired, stored] = await Promise.all([
     db
       .prepare(
         `SELECT a.source_id AS sourceId, a.currency, a.inactive_at AS inactiveAt,
@@ -63,6 +63,15 @@ export async function prepareObankTimeDepositWrite(
       AND p.connector_id = 'obank'`,
       )
       .all<DepositPair>(),
+    db
+      .prepare(
+        `SELECT p.source_id AS sourceId, d.source_id AS accountId,
+    p.posted_date AS postedDate, p.amount, p.currency, p.status
+    FROM bank_transactions p
+    JOIN bank_accounts d ON d.id = p.account_id
+    WHERE p.connector_id = 'obank' AND d.account_type = 'savings'`,
+      )
+      .all<Transaction>(),
   ]);
   const absent = previous.results.filter(
     (account) => !currentIds.has(account.sourceId),
@@ -82,7 +91,15 @@ export async function prepareObankTimeDepositWrite(
     accounts,
     openDeposits,
     absent,
-    demandTransactions,
+    // 併入已保存的交易：同額候選滑出回溯範圍後，不能讓剩下的一筆變成唯一候選。
+    [
+      ...new Map(
+        [...stored.results, ...demandTransactions].map((transaction) => [
+          transaction.sourceId,
+          transaction,
+        ]),
+      ).values(),
+    ],
     now,
     paired.results,
   );
