@@ -1,4 +1,7 @@
-import type { CashFlowInclusion } from "@taiwan-fin-hub/shared";
+import {
+  AUTO_INVOICE_MATCH_MAX_EARLY_DAYS,
+  type CashFlowInclusion,
+} from "@taiwan-fin-hub/shared";
 import {
   bankTransactionDay,
   visibleBankTransactionFilter,
@@ -70,7 +73,7 @@ export async function findActivitySearchDays(
   // 更早的銀行日期不可能進入合併後的前幾天。跨日配對仍以交易日篩選。
   const rows = await createDrizzle(db).all<{ day: string }>(sql`
     WITH matching_invoices AS (
-      SELECT id, invoice_date FROM invoices
+      SELECT id, amount, invoice_date FROM invoices
       WHERE ${amountOnly ? sql`${amountRange(sql`amount`)} AND` : sql.empty()} (instr(lower(COALESCE(seller_name, '') || ' ' || COALESCE(invoice_number, '') || ' 電子發票'), ${q}) > 0
         OR id IN (SELECT invoice_id FROM invoice_line_items WHERE ${q} <> '' AND instr(lower(description), ${q}) > 0))
     ), bank_days AS (
@@ -106,6 +109,20 @@ export async function findActivitySearchDays(
       JOIN invoice_transaction_preferences link
         ON link.invoice_id = matching_invoices.id AND link.decision = 'linked'
       JOIN bank_transactions txn ON txn.id = link.transaction_id
+      ${
+        // 自動跨日配對也呈現在刷卡日期；多出的日期若沒有配對，不會產生結果。空白關鍵字時 bank_days 已涵蓋。
+        q
+          ? sql`UNION ALL
+      SELECT ${bankTransactionDay} AS day
+      FROM matching_invoices
+      JOIN bank_transactions txn
+        ON ${bankTransactionDay} >= date(matching_invoices.invoice_date, '+8 hours', ${`-${AUTO_INVOICE_MATCH_MAX_EARLY_DAYS} days`})
+        AND ${bankTransactionDay} < date(matching_invoices.invoice_date, '+8 hours')
+      JOIN bank_accounts account ON account.id = txn.account_id
+      WHERE account.account_type = 'credit' AND txn.currency = 'TWD'
+        AND txn.amount = -matching_invoices.amount`
+          : sql.empty()
+      }
       UNION ALL
       SELECT substr(effective_date, 1, 10) AS day FROM investment_transactions
       WHERE instr(lower(COALESCE(name, '') || ' ' || COALESCE(symbol, '') || ' ' ||

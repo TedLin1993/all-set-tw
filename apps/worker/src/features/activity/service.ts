@@ -1,6 +1,9 @@
 import {
+  activityDateKey,
+  AUTO_INVOICE_MATCH_CONTEXT_DAYS,
   buildActivityItems,
   deduplicateBankTransactions,
+  isActivityDateTime,
   isManualInvoiceMatchCandidate,
   invoiceRuleSummary,
   matchInvoicesToTransactions,
@@ -15,6 +18,7 @@ import {
   findMappingTransaction,
   listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
+  shiftDate,
   upsertInvoiceTransactionPreference,
 } from "./repository";
 
@@ -31,9 +35,41 @@ type LinkPreference = {
   decision: "linked" | "separate";
 };
 
+/** 自動跨日配對需要的讀取範圍：前後各多讀判斷唯一性所需的天數。 */
+export function withInvoiceMatchContext(range: MonthDateRange): MonthDateRange {
+  return {
+    from: shiftDate(range.from, -AUTO_INVOICE_MATCH_CONTEXT_DAYS),
+    to: shiftDate(range.to, AUTO_INVOICE_MATCH_CONTEXT_DAYS),
+  };
+}
+
+/** 與 withInvoiceMatchContext 相同，供以個別日期讀取的呼叫端使用。 */
+export function invoiceMatchContextDays(days: Iterable<string>) {
+  const context = new Set<string>();
+  for (const day of days)
+    for (
+      let offset = -AUTO_INVOICE_MATCH_CONTEXT_DAYS;
+      offset <= AUTO_INVOICE_MATCH_CONTEXT_DAYS;
+      offset += 1
+    )
+      context.add(shiftDate(day, offset));
+  return [...context].sort();
+}
+
+/** 銀行交易的台北活動日期。 */
+export function bankActivityDay(transaction: {
+  authorizedAt?: string | null;
+  postedDate?: string | null;
+}) {
+  return activityDateKey({
+    date: transaction.authorizedAt ?? transaction.postedDate ?? "",
+    dateHasTime: isActivityDateTime(transaction.authorizedAt ?? undefined),
+    source: "bank",
+  });
+}
+
 /**
- * 自動配對只在同一天，跨日的配對一定是手動建立並存於配對表；
- * 依 linked 紀錄補讀不在本批資料中的另一端，讓配對結果不受讀取日期範圍影響。
+ * 手動配對可跨越數十天，不靠放寬日期範圍；依 linked 紀錄補讀不在本批資料中的另一端，讓配對結果不受讀取日期範圍影響。
  * 補讀的資料只供配對，呼叫端仍須依自己的範圍篩選要呈現的活動。
  */
 export async function loadLinkedCounterparts(
@@ -63,15 +99,16 @@ export async function loadLinkedCounterparts(
 
 /**
  * 依活動頁相同步驟組出區間內的活動：補帳戶類型、去重、配對發票後建立項目。
- * 呼叫端若只需要部分月份，應自行以活動日期篩選。
+ * 區間外的資料只供配對。呼叫端若只需要部分月份，應自行以活動日期篩選。
  */
 export async function getActivityItemsInRange(
   db: D1Database,
   range: MonthDateRange,
 ) {
+  const context = withInvoiceMatchContext(range);
   const [bank, invoiceRows, trades, preferences, rules] = await Promise.all([
-    getBankRange(db, range),
-    getInvoicesRange(db, range),
+    getBankRange(db, context),
+    getInvoicesRange(db, context),
     getInvestmentTransactionsRange(db, range),
     listInvoiceTransactionPreferences(db),
     listInvoiceMatchingRules(db),
@@ -103,7 +140,18 @@ export async function getActivityItemsInRange(
     preferences,
     rules,
   );
-  return buildActivityItems(transactions, invoices, trades, accounts, matches);
+  const inRange = (day: string) => day >= range.from && day < range.to;
+  return buildActivityItems(
+    transactions.filter((transaction) => inRange(bankActivityDay(transaction))),
+    invoices.filter((invoice) =>
+      inRange(
+        activityDateKey({ date: invoice.invoiceDate, source: "invoice" }),
+      ),
+    ),
+    trades,
+    accounts,
+    matches,
+  );
 }
 
 export async function linkInvoiceToTransaction(

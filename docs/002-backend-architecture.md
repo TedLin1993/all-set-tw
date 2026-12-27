@@ -514,13 +514,14 @@ ATM 提款因此不會和之後的現金支出重複計算：現金轉入與銀�
 
 ### 發票配對的讀取範圍
 
-- 手動決定優先，其次是同日同額。剩餘發票可依 `invoice_matching_rules` 的賣方全名與刷卡摘要前綴配對同日、實付高於發票的台幣刷卡支出。所有規則的候選合併後，僅保留雙向唯一的配對。活動、收支、搜尋、同步報告與 AI 分類共用此邏輯。
+- 手動決定優先，其次是同日同額。剩餘發票可依 `invoice_matching_rules` 的賣方全名與刷卡摘要前綴配對同日、實付高於發票的台幣刷卡支出。所有規則的候選合併後，僅保留雙向唯一的配對。最後才處理網購等晚開的發票：發票金額與台幣刷卡相同，且刷卡早於發票 1 至 3 天（`AUTO_INVOICE_MATCH_MAX_EARLY_DAYS`）時自動配對；發票日前 7 天（`AUTO_INVOICE_MATCH_CONTEXT_DAYS`）內有其他同額刷卡，或該筆刷卡後 7 天內有其他同額發票時不猜測。活動、收支、搜尋、同步報告與 AI 分類共用此邏輯。
 - 手動配對的 PUT 可選填 `summaryPrefix`。後端從該發票讀取賣方，並核對所選交易的摘要開頭，以同一個 D1 batch 儲存配對與規則。同一組賣方與前綴只保留一條規則。自動配對於讀取時計算，移除規則後重新計算，保留單筆手動決定。
 
-- 自動配對只在同一天；跨日配對一定是使用者手動建立，存於 `invoice_transaction_preferences`。手動連結的交易限於發票日前 14 天（`MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS`，網購等出貨後才開立發票）到其後 45 天，跨日須同額。
+- 自動跨日配對於讀取時計算，不寫入資料庫，因此 `getActivityItemsInRange`、活動搜尋、同步報告與 AI 分類在自己的日期前後各多讀 7 天，只供配對、不呈現也不計入，結果不受讀取範圍影響。
+- 手動配對存於 `invoice_transaction_preferences`，解除配對的決定也會阻止自動跨日配對。手動連結的交易限於發票日前 14 天（`MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS`，網購等出貨後才開立發票）到其後 45 天，跨日須同額。
 - `GET /api/activity/bounds` 回傳最早可見活動的月份（`earliestMonth`，無資料為 `null`）。未配對發票排除空日期，已連結發票依交易日計算，投資成交的民國年與西元年會轉成相同格式比較。月份區間查詢涵蓋兩種成交日期格式。
 - `GET /api/activity/invoice-mappings` 接受與其他區間 API 相同的 `from`／`to` 月份。跨日配對的活動以交易日期呈現，所以讀取發票日在區間開始前 45 天到區間結束後 14 天內的決定，使已連結較早發票的交易不會再被自動或規則配對；未帶區間時回傳全部。
-- 活動搜尋與 `getActivityItemsInRange` 依日期讀取後，以 `loadLinkedCounterparts` 依 linked 紀錄補讀不在本批的另一端，不靠放寬日期範圍。前端遇到區間內發票連結到區間前的交易時，以 `GET /api/bank/transactions?ids=`（可重複、最多 100 個）補讀。補讀的資料只供配對；搜尋以發票命中時一併回傳其連結交易的日期，活動仍只在交易日期呈現一次。
+- 活動搜尋與 `getActivityItemsInRange` 依日期讀取後，以 `loadLinkedCounterparts` 依 linked 紀錄補讀不在本批的另一端。前端遇到區間內發票連結到區間前的交易時，以 `GET /api/bank/transactions?ids=`（可重複、最多 100 個）補讀。補讀的資料只供配對；搜尋以發票命中時一併回傳其連結交易或可能自動配對的刷卡日期，活動仍只在交易日期呈現一次。
 
 ## Connector 同步架構
 

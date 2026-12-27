@@ -127,7 +127,8 @@
   const sync = createAssetSync(() => api);
   const { jobs, latestSyncReport } = sync;
   const today = $derived(sync.today);
-  const comparisonRange = $derived(monthRangeEndingAt(today.slice(0, 7), 2));
+  // 比較本月與上月，多讀前一個月讓上月初的發票能配到更早的刷卡。
+  const comparisonRange = $derived(monthRangeEndingAt(today.slice(0, 7), 3));
   const monthlyBank = createQuery(() =>
     bankRangeQuery(() => api, comparisonRange),
   );

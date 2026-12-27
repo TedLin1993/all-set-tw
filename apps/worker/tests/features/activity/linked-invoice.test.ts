@@ -142,6 +142,56 @@ describe("跨日手動配對的發票（隔離 D1）", () => {
     expect(await expense()).toBe(430);
   });
 
+  it("晚開的發票跨月自動配對，收支、分析與搜尋都只在刷卡日期呈現一次", async () => {
+    const stamp = "2026-07-02";
+    await db.batch([
+      db
+        .prepare(
+          "INSERT INTO bank_accounts (id, connector_id, source_id, account_type, currency, created_at, updated_at) VALUES ('shop-card', 'esun', 'shop-card', 'credit', 'TWD', ?, ?)",
+        )
+        .bind(stamp, stamp),
+      db
+        .prepare(
+          "INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date, amount, currency, description, created_at, updated_at) VALUES ('shop-tx', 'esun', 'shop-card', 'shop-tx', '2026-06-30', -700, 'TWD', '網購刷卡', ?, ?)",
+        )
+        .bind(stamp, stamp),
+      db
+        .prepare(
+          "INSERT INTO invoices (id, connector_id, source_id, invoice_date, seller_name, amount, created_at, updated_at) VALUES ('shop-invoice', 'einvoice', 'shop-invoice', '2026-07-01T10:00:00+08:00', '虛構購物網', 700, ?, ?)",
+        )
+        .bind(stamp, stamp),
+    ]);
+    try {
+      expect((await getMonthlyCashFlow(db, "2026-06")).expense).toBe(700);
+      expect((await getMonthlyCashFlow(db, "2026-07")).expense).toBe(0);
+      const july = analysisSchema.parse({
+        from: "2026-07-01",
+        to: "2026-07-31",
+        flow: "expense",
+        groupBy: ["month"],
+      });
+      expect((await analyzeActivities(db, july)).groups).toEqual([]);
+      for (const q of ["虛構購物網", "網購刷卡"])
+        expect(
+          (await searchActivity(db, { q })).items.map((item) => [
+            activityDateKey(item),
+            item.transactionId,
+            item.invoiceId,
+          ]),
+        ).toEqual([["2026-06-30", "shop-tx", "shop-invoice"]]);
+      expect(
+        (await searchActivity(db, { q: "虛構購物網", from: "2026-07-01" }))
+          .items,
+      ).toEqual([]);
+    } finally {
+      await db.batch([
+        db.prepare("DELETE FROM invoices WHERE id = 'shop-invoice'"),
+        db.prepare("DELETE FROM bank_transactions WHERE id = 'shop-tx'"),
+        db.prepare("DELETE FROM bank_accounts WHERE id = 'shop-card'"),
+      ]);
+    }
+  });
+
   it("扣款月份的配對決定包含較早發票的手動配對，避免交易被再配給其他發票", async () => {
     const response = await activityRoutes.request(
       "/activity/invoice-mappings?month=2026-10",

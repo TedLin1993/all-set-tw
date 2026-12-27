@@ -25,6 +25,8 @@ export {
   invoiceTransactionCandidates,
   invoiceTransactionDayGap,
   isManualInvoiceMatchCandidate,
+  AUTO_INVOICE_MATCH_CONTEXT_DAYS,
+  AUTO_INVOICE_MATCH_MAX_EARLY_DAYS,
   MANUAL_INVOICE_MATCH_MAX_DAYS,
   MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS,
   TRADE_SETTLEMENT_MAX_DAYS,

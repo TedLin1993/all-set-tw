@@ -7,6 +7,7 @@ import type { Env } from "../../platform/env";
 import { sanitizeDatabaseError } from "../../db/errors";
 import { getBankRange } from "../bank/service";
 import { getInvoicesRange } from "../invoices/service";
+import { bankActivityDay, withInvoiceMatchContext } from "../activity/service";
 import { listInvoiceItems } from "../invoices/repository";
 import {
   listInvoiceMatchingRules,
@@ -268,7 +269,8 @@ async function classifyMonth(
     stale: false,
   };
   const range = { from: `${month}-01`, to: `${shiftMonth(month, 1)}-01` };
-  const bank = await getBankRange(env.DB, range);
+  const context = withInvoiceMatchContext(range);
+  const bank = await getBankRange(env.DB, context);
   const transactions = deduplicateBankTransactions(bank.transactions);
   // What every deterministic step left unclassified, or only a system rule
   // that keeps the money in calculation caught. An AI answer is never
@@ -277,16 +279,19 @@ async function classifyMonth(
   // Pending rows are included so they show a category before posting; one
   // already linked to another row is hidden by getBankRange, and its posted
   // row is classified on its own merchant name.
-  const candidates = transactions.filter((transaction) =>
-    isAiClassifiable(transaction.classification),
+  // Days around the month are only context for matching invoices.
+  const candidates = transactions.filter(
+    (transaction) =>
+      bankActivityDay(transaction).startsWith(month) &&
+      isAiClassifiable(transaction.classification),
   );
   if (candidates.length === 0) return result;
 
   const candidateIds = candidates.map((transaction) => transaction.id);
   const [invoices, preferences, rules, stored, createdSince] =
     await Promise.all([
-      getInvoicesRange(env.DB, range),
-      listInvoiceTransactionPreferences(env.DB, range),
+      getInvoicesRange(env.DB, context),
+      listInvoiceTransactionPreferences(env.DB, context),
       listInvoiceMatchingRules(env.DB),
       listAiClassifications(env.DB, candidateIds),
       newSince

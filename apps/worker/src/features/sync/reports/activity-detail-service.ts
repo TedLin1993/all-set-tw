@@ -4,7 +4,6 @@ import {
   activityDateKey,
   buildActivityItems,
   deduplicateBankTransactions,
-  isActivityDateTime,
   matchInvoicesToTransactions,
   type ActivityTransaction,
   type ActivityInvoice,
@@ -24,6 +23,10 @@ import {
   listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
 } from "../../activity/repository";
+import {
+  bankActivityDay,
+  invoiceMatchContextDays,
+} from "../../activity/service";
 import {
   listActivityReportRuns,
   listActivityChanges,
@@ -90,20 +93,13 @@ export async function materializeActivityReport(
       .filter((c) => c.entityType === "investment_transaction")
       .map((c) => JSON.parse(c.snapshot) as ActivityTrade);
     const dates = new Set<string>();
-    for (const { item } of bankSnapshots)
-      dates.add(
-        activityDateKey({
-          date: item.authorizedAt ?? item.postedDate ?? "",
-          dateHasTime: isActivityDateTime(item.authorizedAt ?? undefined),
-          source: "bank",
-        }),
-      );
+    for (const { item } of bankSnapshots) dates.add(bankActivityDay(item));
     for (const item of invoiceSnapshots)
       dates.add(activityDateKey({ date: item.invoiceDate, source: "invoice" }));
     const bank = new Map<string, ActivityTransaction>();
     const invoices = new Map<string, ActivityInvoice>();
     // Bounded day groups preserve full matching context, including older transactions.
-    const days = [...dates].filter(Boolean).sort();
+    const days = invoiceMatchContextDays([...dates].filter(Boolean));
     for (let offset = 0; offset < days.length; offset += 16) {
       const slice = days.slice(offset, offset + 16);
       const range = { from: slice[0]!, to: slice.at(-1)! };

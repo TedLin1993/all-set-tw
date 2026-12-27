@@ -6,7 +6,6 @@ import {
   compareActivityItems,
   deduplicateBankTransactions,
   filterActivities,
-  isActivityDateTime,
   matchInvoicesToTransactions,
   type ActivityItem,
   type ActivityOrderKey,
@@ -24,7 +23,11 @@ import {
   listInvoiceMatchingRules,
   listInvoiceTransactionPreferences,
 } from "./repository";
-import { loadLinkedCounterparts } from "./service";
+import {
+  bankActivityDay,
+  invoiceMatchContextDays,
+  loadLinkedCounterparts,
+} from "./service";
 import {
   DAY_BATCH_SIZE,
   findActivitySearchDays,
@@ -89,10 +92,15 @@ export async function searchActivity(
         .includes(input.q.toLowerCase()),
     )
     .map((account) => String(account.id));
-  const bankTransactions: Awaited<
-    ReturnType<typeof getBankRange>
-  >["transactions"] = [];
-  const invoices: Awaited<ReturnType<typeof getInvoicesRange>> = [];
+  // 相鄰批次的配對範圍會重疊，以 ID 去重。
+  const bankTransactions = new Map<
+    string,
+    Awaited<ReturnType<typeof getBankRange>>["transactions"][number]
+  >();
+  const invoices = new Map<
+    string,
+    Awaited<ReturnType<typeof getInvoicesRange>>[number]
+  >();
   const trades: Awaited<ReturnType<typeof getInvestmentTransactionsRange>> = [];
   const matches: ActivityItem[] = [];
   let beforeDay = cursor ? activityDateKey(cursor) : undefined;
@@ -108,22 +116,19 @@ export async function searchActivity(
     const days = candidates.slice(0, DAY_BATCH_SIZE);
     if (!days.length) break;
     const range = { from: days.at(-1)!, to: days[0] }; // Exact day selection is used below.
+    const contextDays = invoiceMatchContextDays(days);
     const [bank, invoiceBatch, tradeBatch] = await Promise.all([
-      getBankRange(db, range, days, accountRows),
-      getInvoicesRange(db, range, days),
+      getBankRange(db, range, contextDays, accountRows),
+      getInvoicesRange(db, range, contextDays),
       getInvestmentTransactionsRange(db, range, days),
     ]);
-    // 跨日手動配對的另一端只補讀來配對；它的活動屬於另一個日期，由該日期呈現。
+    // 前後幾天與跨日手動配對的另一端只供配對；它們的活動由自己的日期呈現。
     const linked = await loadLinkedCounterparts(
       db,
       bank.transactions,
       invoiceBatch,
       preferences,
     );
-    const linkedTransactionIds = new Set(
-      linked.transactions.map(({ id }) => id),
-    );
-    const linkedInvoiceIds = new Set(linked.invoices.map(({ id }) => id));
     const transactions = deduplicateBankTransactions([
       ...bank.transactions,
       ...linked.transactions,
@@ -135,9 +140,14 @@ export async function searchActivity(
       preferences,
       rules,
     );
+    const batchDays = new Set(days);
     const items = buildActivityItems(
-      transactions,
-      batchInvoices,
+      transactions.filter((t) => batchDays.has(bankActivityDay(t))),
+      batchInvoices.filter((i) =>
+        batchDays.has(
+          activityDateKey({ date: i.invoiceDate, source: "invoice" }),
+        ),
+      ),
       tradeBatch,
       accountMap,
       invoiceMatches,
@@ -159,10 +169,6 @@ export async function searchActivity(
         category: null,
       }).filter(
         (item) =>
-          !(
-            item.transactionId && linkedTransactionIds.has(item.transactionId)
-          ) &&
-          !(item.source === "invoice" && linkedInvoiceIds.has(item.id)) &&
           (!eligible ||
             (item.transactionId && eligible.has(item.transactionId))) &&
           matchesFilters(item) &&
@@ -170,8 +176,8 @@ export async function searchActivity(
           (!cursor || compareActivityItems(item, cursor) > 0),
       ),
     );
-    bankTransactions.push(...transactions);
-    invoices.push(...batchInvoices);
+    for (const t of transactions) bankTransactions.set(t.id, t);
+    for (const i of batchInvoices) invoices.set(i.id, i);
     trades.push(...tradeBatch);
     if (candidates.length <= DAY_BATCH_SIZE) break;
     beforeDay = days.at(-1);
@@ -187,19 +193,12 @@ export async function searchActivity(
     items,
     bank: {
       accounts,
-      transactions: bankTransactions.filter(
+      transactions: [...bankTransactions.values()].filter(
         (t) =>
-          itemTransactionIds.has(t.id) ||
-          selectedDays.has(
-            activityDateKey({
-              date: t.authorizedAt ?? t.postedDate ?? "",
-              dateHasTime: isActivityDateTime(t.authorizedAt ?? undefined),
-              source: "bank",
-            }),
-          ),
+          itemTransactionIds.has(t.id) || selectedDays.has(bankActivityDay(t)),
       ),
     },
-    invoices: invoices.filter(
+    invoices: [...invoices.values()].filter(
       (i) =>
         itemInvoiceIds.has(i.id) ||
         selectedDays.has(

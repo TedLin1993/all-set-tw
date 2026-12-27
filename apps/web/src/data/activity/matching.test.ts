@@ -96,6 +96,62 @@ describe("發票手動配對", () => {
     ).toBe(0);
   });
 
+  it("晚開的發票自動配到前 3 天內唯一的同額刷卡，有其他候選或已解除配對時不猜測", () => {
+    const card = (id: string, postedDate: string, amount = -500) => ({
+      ...expense(id, postedDate, amount),
+      accountType: "credit",
+    });
+    const match = (
+      transactions: ActivityTransaction[],
+      invoices = [invoice],
+      preferences: Parameters<typeof matchInvoicesToTransactions>[2] = [],
+    ) => [
+      ...matchInvoicesToTransactions(transactions, invoices, preferences)
+        .invoiceToTransactionId,
+    ];
+    const early = card("early", "2026-09-14");
+
+    expect(match([early])).toEqual([[invoice.id, "early"]]);
+    // 同日同額優先，較早的刷卡不參與。
+    expect(match([early, card("same-day", "2026-09-17")])).toEqual([
+      [invoice.id, "same-day"],
+    ]);
+    // 7 天內有其他同額刷卡或發票時無法判斷。
+    expect(match([early, card("another", "2026-09-10")])).toEqual([]);
+    expect(
+      match(
+        [early],
+        [
+          invoice,
+          { ...invoice, id: "later", invoiceDate: "2026-09-21T10:00:00+08:00" },
+        ],
+      ),
+    ).toEqual([]);
+    for (const other of [
+      card("too-early", "2026-09-13"),
+      card("after", "2026-09-18"),
+      card("amount", "2026-09-16", -480),
+      card("refund", "2026-09-16", 500),
+      expense("deposit", "2026-09-16"),
+      { ...card("currency", "2026-09-16"), currency: "USD" },
+    ])
+      expect(match([other]), other.id).toEqual([]);
+    expect(
+      match(
+        [early],
+        [invoice],
+        [
+          {
+            invoiceId: invoice.id,
+            transactionId: null,
+            decision: "separate",
+            updatedAt: "2026-09-18",
+          },
+        ],
+      ),
+    ).toEqual([]);
+  });
+
   it("同日支出不限金額；發票日前 14 天到後 45 天的跨日支出須同額且未配對，依日期差排序", () => {
     const candidates = invoiceTransactionCandidates(
       [
