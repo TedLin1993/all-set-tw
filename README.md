@@ -1,18 +1,20 @@
 <p align="center">
-  <img src="apps/web/public/icon-512x512.png" alt="不用記帳 Logo" width="160">
+  <a href="https://tedlin1993.github.io/all-set-tw/"><img src="apps/web/public/icon-512x512.png" alt="不用記帳 Logo" width="160"></a>
 </p>
 
 # 不用記帳
 
 **ALL SET — 自動同步銀行、信用卡、投資與電子發票的自架個人財務整合工具。**
 
-**[看介紹與示範影片](https://tedlin1993.github.io/all-set-tw/)**
+[介紹頁](https://tedlin1993.github.io/all-set-tw/) · [支援資料來源](#支援資料來源) · [免費部署](#免費部署) · [安全機制](#安全機制) · [AI 助理](docs/006-mcp.md)
+
+<a href="https://tedlin1993.github.io/all-set-tw/#video"><img src="images/intro-cover.webp" alt="不用記帳介紹影片封面，點擊前往介紹頁觀看示範影片"></a>
+
+<p align="center"><a href="https://tedlin1993.github.io/all-set-tw/#video">▶ 觀看示範影片</a></p>
 
 [![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
 使用 [Cloudflare 免費方案](https://developers.cloudflare.com/workers/platform/pricing/) 即可使用全部功能，無需自行準備伺服器。每日用量受免費額度限制。
-
-[支援資料來源](#支援資料來源) · [免費部署](#免費部署) · [安全機制](#安全機制) · [AI 助理](docs/006-mcp.md)
 
 ## 目前介面
 
