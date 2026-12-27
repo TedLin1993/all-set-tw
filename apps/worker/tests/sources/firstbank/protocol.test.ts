@@ -324,6 +324,7 @@ describe("第一銀行信用卡帳單繳款", () => {
           {
             ...billRecord("202609", "20261018", 300, "20260928"),
             CardNo: "4111111111117890",
+            CreditLimit: 50000,
           },
         ]),
         cardUnbilled: cardResponse("CMSQRY0008", "Records", [
@@ -334,6 +335,7 @@ describe("第一銀行信用卡帳單繳款", () => {
       NOW,
     );
 
+    expect(result.bankAccounts).toMatchObject([{ creditLimit: 50000 }]);
     expect(result.bankAccounts).toHaveLength(1);
     expect(result.creditCardBills).toMatchObject([{ statementAmount: 1300 }]);
     expect(result.bankBalanceSnapshots).toMatchObject([{ balance: -1550 }]);

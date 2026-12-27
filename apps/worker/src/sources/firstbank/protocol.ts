@@ -747,7 +747,7 @@ function parseCreditCards(
 
   // 帳單與負債是各卡合併計算，而且沒有消費的期別拿不到卡號，因此固定使用
   // 單一共用帳戶；依卡號拆帳戶會留下不再更新的餘額並重複計算。
-  const creditLimits = bills.flatMap((bill) => bill.creditLimit ?? []);
+  const creditLimits = parsedBills.flatMap((bill) => bill.creditLimit ?? []);
   const bankAccounts: CardParseResult["bankAccounts"] = [
     {
       sourceId: FIRSTBANK_CREDIT_ACCOUNT_ID,
