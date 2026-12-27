@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="zh-Hant">
+  <head>
+    <meta charset="utf-8" />
+    <link rel="icon" href="icon.png" />
+    <meta
+      name="description"
+      content="一封來自開發者 Ted 的信。謝謝你使用不用記帳，歡迎請我喝杯咖啡，支持專案持續維護。"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>支持不用記帳 · ALL SET</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          16px/1.9 "PingFang TC",
+          "Microsoft JhengHei",
+          sans-serif;
+        color: #223f59;
+        background: #fffbf3;
+      }
+      main {
+        max-width: 920px;
+        margin: auto;
+        padding: 0 5%;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      nav,
+      nav a,
+      footer,
+      .cta {
+        display: flex;
+        align-items: center;
+      }
+      nav,
+      footer {
+        justify-content: space-between;
+      }
+      nav {
+        padding: 23px 0;
+        border-bottom: 1px solid #dfdbcf;
+      }
+      nav a {
+        gap: 8px;
+        font-size: 14px;
+        font-weight: 500;
+      }
+      nav a:first-child {
+        font-size: 19px;
+        font-weight: 750;
+        letter-spacing: 0.04em;
+      }
+      nav img {
+        width: 38px;
+        mix-blend-mode: multiply;
+        margin-left: -6px;
+      }
+      nav small {
+        font: 700 10px Arial;
+        letter-spacing: 0.15em;
+        color: #768994;
+      }
+      header {
+        display: grid;
+        grid-template-columns: 1fr 40%;
+        align-items: center;
+        margin: 32px 0 10px;
+      }
+      h1 {
+        font:
+          800 clamp(36px, 5.2vw, 53px)/1.42 "Songti TC",
+          "Noto Serif TC",
+          serif;
+        letter-spacing: 0.025em;
+        margin: 10px 0 15px;
+        color: #153856;
+      }
+      mark {
+        background: linear-gradient(
+          transparent 77%,
+          #ffd597 77% 94%,
+          transparent 94%
+        );
+        color: inherit;
+      }
+      aside {
+        font: italic bold 19px Georgia;
+        color: #ba581d;
+      }
+      header svg {
+        width: 110%;
+        margin-left: -5%;
+      }
+      article {
+        max-width: 650px;
+        margin: 0 auto;
+        padding: 8px 0 38px;
+      }
+      p {
+        margin: 0 0 15px;
+      }
+      strong {
+        font-weight: 650;
+      }
+      .sign {
+        display: block;
+        width: 84px;
+        margin: 0 12px 0 auto;
+        transform: rotate(-6deg);
+      }
+      section {
+        display: flex;
+        gap: 15px 26px;
+        align-items: center;
+        flex-wrap: wrap;
+        border-top: 1px dashed #c9bda8;
+        padding: 30px 0 24px;
+        margin-top: 24px;
+      }
+      .cta {
+        justify-content: center;
+        gap: 11px;
+        background: #174d78;
+        color: white;
+        padding: 13px 25px;
+        border-radius: 13px;
+        font-size: 17px;
+        font-weight: 650;
+        box-shadow: 0 3px #0f3656;
+        transition: 0.2s;
+      }
+      .cta:hover {
+        transform: translateY(-2px);
+        background: #206496;
+      }
+      section div,
+      footer {
+        font-size: 13px;
+        line-height: 1.8;
+        color: #62717b;
+      }
+      section b {
+        font-size: 15px;
+        color: #213e58;
+      }
+      .other {
+        font-size: 14px;
+        margin: 5px 0;
+        color: #536474;
+      }
+      .other a {
+        color: #14547e;
+        text-decoration: underline;
+        text-underline-offset: 4px;
+        font-weight: 600;
+      }
+      a:hover {
+        color: #ba581d;
+      }
+      .cta:hover {
+        color: white;
+      }
+      footer {
+        border-top: 1px solid #dfdbcf;
+        padding: 20px 0 28px;
+        gap: 16px;
+        font-size: 12px;
+      }
+      footer b {
+        white-space: nowrap;
+        letter-spacing: 0.12em;
+      }
+      @media (min-width: 950px) {
+        main {
+          padding: 0 52px;
+        }
+      }
+      @media (max-width: 590px) {
+        main {
+          padding: 0 23px;
+        }
+        nav {
+          padding: 15px 0;
+        }
+        nav small {
+          display: none;
+        }
+        header {
+          display: flex;
+          flex-direction: column-reverse;
+          text-align: center;
+          margin: 14px 0 0;
+        }
+        header svg {
+          width: 195px;
+          margin: 0;
+        }
+        aside {
+          font-size: 16px;
+        }
+        h1 {
+          font-size: 32px;
+          margin: 6px 0 22px;
+        }
+        article {
+          font-size: 15px;
+          padding-bottom: 24px;
+        }
+        section {
+          display: block;
+          text-align: center;
+          padding: 23px 0 16px;
+        }
+        .cta {
+          margin: 0 0 15px;
+        }
+        section br {
+          display: none;
+        }
+        section b {
+          margin-right: 6px;
+        }
+        footer b {
+          display: none;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <nav>
+        <a href="https://github.com/TedLin1993/all-set-tw"
+          ><img src="icon.png" alt="" />不用記帳 <small>ALL SET</small></a
+        ><a href="https://github.com/TedLin1993/all-set-tw"
+          ><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <path
+              d="M12 0a12 12 0 0 0-3.8 23.39c.6.11.82-.26.82-.58v-2.23c-3.34.73-4.04-1.42-4.04-1.42-.55-1.39-1.34-1.76-1.34-1.76-1.09-.75.09-.73.09-.73 1.2.09 1.84 1.24 1.84 1.24 1.07 1.83 2.81 1.3 3.49.99.11-.78.42-1.31.76-1.61-2.66-.3-5.47-1.33-5.47-5.93 0-1.31.47-2.38 1.24-3.22-.13-.3-.54-1.52.11-3.18 0 0 1.01-.32 3.3 1.23a11.5 11.5 0 0 1 6 0c2.29-1.55 3.3-1.23 3.3-1.23.65 1.66.24 2.88.12 3.18a4.62 4.62 0 0 1 1.23 3.22c0 4.61-2.81 5.62-5.48 5.92.43.37.81 1.1.81 2.22v3.31c0 .32.22.7.83.58A12 12 0 0 0 12 0"
+            /></svg
+          >GitHub ↗</a
+        >
+      </nav>
+      <header>
+        <div>
+          <aside>A note from Ted</aside>
+          <h1>謝謝你，<br />支持<mark>不用記帳</mark>。</h1>
+        </div>
+        <svg viewBox="0 0 320 255" aria-label="一杯有愛心拉花的咖啡" role="img">
+          <defs>
+            <path
+              id="star"
+              d="M0-14Q1-1 11 0Q1 1 0 14Q-2 1-11 0Q-1-1 0-14Z"
+              fill="#f4a032"
+            />
+            <g id="bean" stroke="#68391f" stroke-width="2">
+              <ellipse rx="13" ry="8" fill="#a96032" />
+              <path d="M-12 1Q-7-4 0 0T12-1" stroke="#ffe0aa" fill="none" />
+            </g>
+          </defs>
+          <ellipse
+            cx="164"
+            cy="202"
+            rx="122"
+            ry="30"
+            fill="#efd9b8"
+            transform="rotate(-5 164 202)"
+          />
+          <g
+            stroke="#173e5f"
+            stroke-width="3"
+            stroke-linejoin="round"
+            stroke-linecap="round"
+            transform="rotate(-6 150 145)"
+          >
+            <ellipse cx="145" cy="180" rx="120" ry="44" fill="#89b6cf" />
+            <ellipse cx="145" cy="174" rx="121" ry="43" fill="#fff6df" />
+            <ellipse
+              cx="145"
+              cy="176"
+              rx="91"
+              ry="29"
+              fill="#ffdfaa"
+              stroke-width="1.6"
+            />
+            <path
+              fill="#6099bc"
+              fill-rule="evenodd"
+              d="M212 112C290 69 284 167 205 165L210 145C253 144 269 100 214 130Z"
+            />
+            <path fill="#3079a6" d="M62 104Q64 193 129 195Q212 204 222 106Z" />
+            <path
+              fill="#20517b"
+              stroke="none"
+              d="M197 121Q188 184 122 193Q211 204 220 112Z"
+            />
+            <ellipse cx="142" cy="104" rx="80" ry="32" fill="#fff9e7" />
+            <ellipse
+              cx="142"
+              cy="107"
+              rx="70"
+              ry="25"
+              fill="#9b4c25"
+              stroke="#63341e"
+              stroke-width="2"
+            />
+            <ellipse
+              cx="142"
+              cy="111"
+              rx="64"
+              ry="20"
+              fill="#d98742"
+              stroke="none"
+            />
+            <path
+              fill="#fff1cf"
+              stroke="none"
+              d="M143 124C132 117 93 111 111 101Q125 94 142 105Q158 92 174 101C191 112 154 116 143 124"
+            />
+            <path
+              d="M84 107q6 10 30 13m83-12q-2 5-16 8"
+              fill="none"
+              stroke="#ffdda0"
+              stroke-width="2"
+            />
+            <path
+              d="M79 133q3 17 15 27"
+              stroke="#91c3d9"
+              stroke-width="5"
+              fill="none"
+            />
+            <path
+              d="M126 64c-22-22 19-26 1-48m22 47c-12-13 14-17 6-33"
+              fill="none"
+              stroke="#ae8060"
+              stroke-width="3"
+            />
+          </g>
+          <use href="#star" x="55" y="63" />
+          <use href="#star" x="258" y="51" />
+          <use href="#star" transform="translate(281 66) scale(.55)" />
+          <use href="#star" transform="translate(35 103) scale(.55)" />
+          <use href="#bean" transform="translate(242 216) rotate(-31)" />
+          <use href="#bean" transform="translate(268 225) rotate(23)" />
+          <use href="#bean" transform="translate(58 224) rotate(28)" />
+        </svg>
+      </header>
+      <article>
+        <p><strong>嗨，我是 Ted。</strong></p>
+        <p>
+          想知道這個月花了多少錢，得先打開銀行
+          App、翻信用卡帳單，再回頭找發票。明明每一筆都有紀錄，為什麼還得自己再記一次？
+        </p>
+        <p>做「不用記帳」，就是希望幫你省下這段時間。</p>
+        <p>
+          平常維護這個專案，有時是跟著銀行網站改版調整同步程式，有時是想辦法讓刷卡紀錄和發票對得上，免得一頓午餐算了兩次。
+        </p>
+        <p>
+          如果這些小地方也幫你省下了一點時間，歡迎請我喝杯咖啡。謝謝你願意用我做的工具，也謝謝你特地來到這裡。
+        </p>
+        <svg
+          class="sign"
+          viewBox="0 0 98 49"
+          aria-label="Ted"
+          role="img"
+          role="img"
+        >
+          <path
+            d="M3 13Q8 6 56 7M31 5Q19 22 15 42M21 33C44 29 44 14 33 22S21 48 48 30Q57 17 63 25C58 17 40 39 49 39C63 40 85-6 75 5Q57 48 73 38L92 27"
+            fill="none"
+            stroke="#194e78"
+            stroke-width="3"
+            stroke-linecap="round"
+          />
+          <path
+            d="M12 47Q38 42 79 45"
+            fill="none"
+            stroke="#e99740"
+            stroke-width="2"
+          />
+        </svg>
+        <section>
+          <a
+            class="cta"
+            href="https://p.ecpay.com.tw/8585CAF"
+            target="_blank"
+            rel="noopener noreferrer"
+            ><svg
+              width="23"
+              height="23"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+            >
+              <path
+                d="M3 8h14v6a6 6 0 0 1-6 6H9a6 6 0 0 1-6-6ZM17 9h2a3 3 0 0 1 0 6h-2M7 2v2m4-2v2m4-2v2"
+              /></svg
+            >請我喝杯咖啡 <span>↗</span></a
+          >
+          <div><b>NT$50 起，自由選擇金額</b><br />透過綠界科技一次性贊助</div>
+        </section>
+        <p class="other">
+          也可以在 GitHub
+          <a href="https://github.com/TedLin1993/all-set-tw">給個 Star</a>、<a
+            href="https://github.com/TedLin1993/all-set-tw/issues"
+            >回報問題</a
+          >，或把不用記帳分享給朋友。
+        </p>
+      </article>
+      <footer>
+        贊助純屬無條件支持，無對價關係，不含功能解鎖、商品寄送或技術支援。<b
+          >ALL SET</b
+        >
+      </footer>
+    </main>
+  </body>
+</html>
