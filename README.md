@@ -1,32 +1,22 @@
 <p align="center">
-  <a href="https://tedlin1993.github.io/all-set-tw/"><img src="apps/web/public/icon-512x512.png" alt="不用記帳 Logo" width="160"></a>
+  <img src="apps/web/public/icon-512x512.png" alt="不用記帳 Logo" width="160">
 </p>
 
 # 不用記帳
 
 **ALL SET — 自動同步銀行、信用卡、投資與電子發票的自架個人財務整合工具。**
 
-[介紹頁](https://tedlin1993.github.io/all-set-tw/) · [支援資料來源](#支援資料來源) · [免費部署](#免費部署) · [安全機制](#安全機制) · [AI 助理](docs/006-mcp.md)
-
-<a href="https://tedlin1993.github.io/all-set-tw/#video"><img src="images/intro-cover.webp" alt="不用記帳介紹影片封面，點擊前往介紹頁觀看示範影片"></a>
-
-<p align="center"><a href="https://tedlin1993.github.io/all-set-tw/#video">▶ 觀看示範影片</a></p>
-
 [![請我喝杯咖啡](images/sponsor.svg)](https://tedlin1993.github.io/all-set-tw/sponsor/)
 
-使用 [Cloudflare 免費方案](https://developers.cloudflare.com/workers/platform/pricing/) 即可使用全部功能，無需自行準備伺服器。每日用量受免費額度限制。
+使用 Cloudflare 免費方案即可運作，無需自備伺服器（每日用量受免費額度限制）。更多圖文說明見[介紹頁](https://tedlin1993.github.io/all-set-tw/)。
+
+https://github.com/user-attachments/assets/efbbef1e-a80b-4727-935a-c5f7ac783a04
 
 ## 目前介面
 
-桌機和手機都能查看淨資產與資產走勢。打開總覽，就能看到這個月存下多少錢、哪幾類支出最多。
-
-| 桌面版總覽                                                                                                                         | 手機版總覽                                                                                                                                     |
-| ---------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| <a href="images/screenshots/01-dashboard.png"><img src="images/screenshots/01-dashboard.png" alt="桌面版總覽畫面" width="720"></a> | <a href="images/screenshots/02-overview-mobile.png"><img src="images/screenshots/02-overview-mobile.png" alt="手機版總覽畫面" width="260"></a> |
-
-### 每一筆收支，都在同一頁
-
-銀行、信用卡、投資與發票依日期排在一起，刷卡和發票配對後只算一次。
+| 桌面版總覽                                                                       | 手機版總覽                                                                             |
+| -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| <img src="images/screenshots/01-dashboard.png" alt="桌面版總覽畫面" width="720"> | <img src="images/screenshots/02-overview-mobile.png" alt="手機版總覽畫面" width="260"> |
 
 <table>
   <tr>
@@ -34,14 +24,14 @@
     <th width="35%">資產清冊</th>
   </tr>
   <tr>
-    <td rowspan="3"><a href="images/screenshots/06-activity-list.png"><img src="images/screenshots/06-activity-list.png" alt="依日期列出銀行、信用卡、投資與發票活動，含分類、帳戶與金額"></a></td>
-    <td><a href="images/screenshots/03-assets.png"><img src="images/screenshots/03-assets.png" alt="按金融機構查看帳戶餘額與投資持倉"></a></td>
+    <td rowspan="3"><img src="images/screenshots/06-activity-list.png" alt="依日期列出銀行、信用卡、投資與發票活動，含分類、帳戶與金額"></td>
+    <td><img src="images/screenshots/03-assets.png" alt="按金融機構查看帳戶餘額與投資持倉"></td>
   </tr>
   <tr>
     <th>排程同步與 AI 自動分類</th>
   </tr>
   <tr>
-    <td><a href="images/screenshots/05-settings.png"><img src="images/screenshots/05-settings.png" alt="設定總覽顯示資料來源同步狀態、每日排程與 AI 分類結果"></a></td>
+    <td><img src="images/screenshots/05-settings.png" alt="設定總覽顯示資料來源同步狀態、每日排程與 AI 分類結果"></td>
   </tr>
 </table>
 
@@ -98,9 +88,7 @@
 
 ## 免費部署
 
-本專案使用的 Workers、D1、Queues、Workers AI 與 Browser Run 均提供免費額度。各項免費額度並非無限；超過服務限制時，相關功能可能暫停至額度重置。
-
-不用寫程式，也不用買主機，照著四個步驟按就可以。建議用電腦操作，設定好之後手機也能看。
+不用寫程式，也不用買主機，照著四個步驟操作即可（建議用電腦設定，完成後手機也能看）。本專案使用的 Workers、D1、Queues、Workers AI 與 Browser Run 均提供免費額度，超過限額時相關功能會暫停至額度重置。
 
 ### 步驟一：註冊兩個免費帳號
 
@@ -139,16 +127,16 @@
 2. 到「設定 → 資料來源」，按「新增資料來源」加入銀行或電子發票
 3. 按同步，取得最新資料
 
-<a href="images/deploy-success.png"><img src="images/deploy-success.png" alt="Cloudflare 部署成功畫面與右上角的 Visit 按鈕" width="700"></a>
+<img src="images/deploy-success.png" alt="Cloudflare 部署成功畫面與右上角的 Visit 按鈕" width="700">
 
-部署後可[延長登入期限](docs/005-deployment.md#延長登入期限)。登入遇到問題或需要更新版本時，請參考[進階部署與更新](docs/005-deployment.md)。
+延長登入期限、登入排錯或更新版本，請參考[進階部署與更新](docs/005-deployment.md)。
 
 ## 開發指南
 
 - **前端**：Svelte 5、TypeScript、Tailwind CSS 4、shadcn-svelte
 - **後端**：Cloudflare Workers、Hono、D1、Access、Browser Run、Workers AI、Cron Triggers、Queues
 
-[本機開發](docs/005-deployment.md#本機開發) · [前端架構](docs/003-frontend-architecture.md) · [後端架構](docs/002-backend-architecture.md) · [連接器開發](docs/004-connector-development.md) · [提交前檢查](AGENTS.md#提交與-pr-前必跑檢查)
+本機開發見[進階部署與更新](docs/005-deployment.md#本機開發)，架構與開發約定見 [AGENTS.md](AGENTS.md)。
 
 ## 安全機制
 
