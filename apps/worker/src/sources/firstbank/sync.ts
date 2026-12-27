@@ -23,6 +23,11 @@ import {
   FirstbankConnectionError,
 } from "./connector";
 import {
+  alignStoredFirstbankCardTransactionIds,
+  consolidateFirstbankCreditAccounts,
+  firstbankCardId,
+} from "./repository";
+import {
   updateConnectorEncryptedConfig,
   connectorStateStatement,
   linkCanonicalBankAccountsStatement,
@@ -189,16 +194,14 @@ export async function syncFirstbank(
       ),
     );
   }
+  await consolidateFirstbankCreditAccounts(env.DB, now);
   const prepared = await prepareUnbilledCardWrite(
     env.DB,
     connectorId,
-    records,
+    await alignStoredFirstbankCardTransactionIds(env.DB, records),
     {
       sourcePattern: "firstbank:card:tx:%",
-      cardId: (row) =>
-        row.source_id.startsWith("firstbank:card:tx:")
-          ? row.account_id.match(/:credit:firstbank:(\d{4})$/)?.[1]
-          : undefined,
+      cardId: firstbankCardId,
       mergeAcrossIds: result.cardUnbilledComplete === true,
     },
   );

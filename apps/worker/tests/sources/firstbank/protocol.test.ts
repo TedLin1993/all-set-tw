@@ -278,4 +278,75 @@ describe("第一銀行信用卡帳單繳款", () => {
     );
     expect(result.bankTransactions[1]?.sourceId).toMatch(/:2$/);
   });
+
+  it("帳單沒有消費、讀不到卡號時仍使用同一個帳戶與繳款識別，且不把上期繳款算成溢繳", () => {
+    const payment = { PayDate: "20260525", Amount: 700 };
+    const billed = parseCardData(
+      [billRecord("202605", "20260525", 700, "20260510")],
+      [payment],
+    );
+    const empty = parseCardData(
+      [
+        {
+          BillingPeriod: "202606",
+          PayEndDate: "20260625",
+          BillDate: "20260610",
+          TotalAmount: 0,
+        },
+      ],
+      [payment],
+    );
+
+    for (const result of [billed, empty]) {
+      expect(result.bankAccounts.map((account) => account.sourceId)).toEqual([
+        "credit:firstbank:main",
+      ]);
+      expect(result.bankBalanceSnapshots).toMatchObject([
+        { accountId: "credit:firstbank:main", balance: 0 },
+      ]);
+    }
+    expect(empty.bankTransactions[0]?.sourceId).toBe(
+      billed.bankTransactions[0]?.sourceId,
+    );
+  });
+
+  it("多張卡共用帳戶，消費標示末四碼且負債合併計算", () => {
+    const purchase = (cardNo: string, amount: number) => ({
+      CardNo: cardNo,
+      TransDate: "2026/10/01",
+      AcctAmount: amount,
+      TransDetail: "合成商店",
+    });
+    const result = parseFirstbankData(
+      {
+        cardBill: cardResponse("CMSQRY0014", "BillRecords", [
+          billRecord("202609", "20261018", 1000, "20260928"),
+          {
+            ...billRecord("202609", "20261018", 300, "20260928"),
+            CardNo: "4111111111117890",
+            CreditLimit: 50000,
+          },
+        ]),
+        cardUnbilled: cardResponse("CMSQRY0008", "Records", [
+          purchase(CARD_NUMBER, 200),
+          purchase("4111111111117890", 50),
+        ]),
+      },
+      NOW,
+    );
+
+    expect(result.bankAccounts).toMatchObject([{ creditLimit: 50000 }]);
+    expect(result.bankAccounts).toHaveLength(1);
+    expect(result.creditCardBills).toMatchObject([{ statementAmount: 1300 }]);
+    expect(result.bankBalanceSnapshots).toMatchObject([{ balance: -1550 }]);
+    expect(
+      result.bankTransactions.map(({ cardLast4, amount }) => [
+        cardLast4,
+        amount,
+      ]),
+    ).toEqual([
+      ["3456", -200],
+      ["7890", -50],
+    ]);
+  });
 });

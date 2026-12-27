@@ -123,6 +123,9 @@ const SUPPORTED_CURRENCIES = new Set([
   "ZAR",
 ]);
 
+/** 各卡共用的信用卡帳戶；沿用舊版讀不到卡號時的 sourceId。 */
+export const FIRSTBANK_CREDIT_ACCOUNT_ID = "credit:firstbank:main";
+
 /** Provider HTML/JSON 變動時不得猜測欄位，交由同步流程顯示可重試的協定錯誤。 */
 export class FirstbankProtocolError extends Error {
   constructor(message = "第一銀行回應格式已變更，暫時無法同步。") {
@@ -691,7 +694,10 @@ type CardBill = {
 };
 
 type CardTransaction = {
+  /** 識別與結帳銜接用的卡號；列上沒有時沿用同張帳單的卡號。 */
   cardKey: string;
+  /** 銀行在該列提供的末四碼；繳款、回饋等列沒有。 */
+  cardLast4?: string;
   currency: string;
   authorizedAt: string;
   postedDate?: string;
@@ -714,86 +720,46 @@ function parseCreditCards(
   recentPaymentsPayload: unknown,
   asOfAt: string,
 ): CardParseResult {
-  const bills = parseCardBills(cardBillPayload);
+  const parsedBills = parseCardBills(cardBillPayload);
   const pending = parseCardUnbilled(cardUnbilledPayload);
   const payments = parseRecentPayments(recentPaymentsPayload);
-  // 0006 繳款回應通常不帶卡號；只有一張卡時沿用該卡的穩定末四碼，
-  // 避免同一張卡被拆成一個「main」與一個末四碼帳戶。
+  // 未出帳列缺卡號時，只有一張卡才沿用該卡的末四碼，讓結帳後能銜接帳單明細。
   const identifiedCardKeys = new Set(
     [
-      ...bills.map((bill) => bill.cardKey),
+      ...parsedBills.map((bill) => bill.cardKey),
       ...pending.map((tx) => tx.cardKey),
     ].filter((key) => key !== "main"),
   );
   if (identifiedCardKeys.size === 1) {
     const [identifiedCardKey] = identifiedCardKeys;
-    if (identifiedCardKey) {
-      for (const payment of payments) {
-        if (payment.cardKey === "main") payment.cardKey = identifiedCardKey;
-      }
-      for (const transaction of pending) {
-        if (transaction.cardKey === "main") {
-          transaction.cardKey = identifiedCardKey;
-        }
-      }
-      for (const bill of bills) {
-        if (bill.cardKey === "main") bill.cardKey = identifiedCardKey;
+    for (const transaction of pending) {
+      if (identifiedCardKey && transaction.cardKey === "main") {
+        transaction.cardKey = identifiedCardKey;
       }
     }
   }
+  const bills = combineCardBills(parsedBills);
   assignPaymentsToBills(bills, payments);
-  const cardKeys = new Set<string>([
-    ...bills.map((bill) => bill.cardKey),
-    ...pending.map((transaction) => transaction.cardKey),
-    ...payments.map((payment) => payment.cardKey),
-  ]);
-  if (cardKeys.size === 0) {
+  const currency = (bills[0] ?? pending[0] ?? payments[0])?.currency;
+  if (!currency) {
     return { bankAccounts: [], snapshots: [], transactions: [], bills: [] };
   }
 
-  const cardsByKey = new Map<
-    string,
-    { currency: string; creditLimit?: number }
-  >();
-  for (const bill of bills) {
-    const previous = cardsByKey.get(bill.cardKey);
-    cardsByKey.set(bill.cardKey, {
-      currency: previous?.currency || bill.currency,
-      creditLimit:
-        previous?.creditLimit === undefined
-          ? bill.creditLimit
-          : bill.creditLimit === undefined
-            ? previous.creditLimit
-            : Math.max(previous.creditLimit, bill.creditLimit),
-    });
-  }
-  for (const transaction of pending) {
-    if (!cardsByKey.has(transaction.cardKey)) {
-      cardsByKey.set(transaction.cardKey, { currency: transaction.currency });
-    }
-  }
-  for (const payment of payments) {
-    if (!cardsByKey.has(payment.cardKey)) {
-      cardsByKey.set(payment.cardKey, { currency: payment.currency });
-    }
-  }
-
-  const bankAccounts: CardParseResult["bankAccounts"] = [];
-  for (const [cardKey, metadata] of cardsByKey) {
-    const accountId = cardAccountId(cardKey);
-    bankAccounts.push({
-      sourceId: accountId,
+  // 帳單與負債是各卡合併計算，而且沒有消費的期別拿不到卡號，因此固定使用
+  // 單一共用帳戶；依卡號拆帳戶會留下不再更新的餘額並重複計算。
+  const creditLimits = parsedBills.flatMap((bill) => bill.creditLimit ?? []);
+  const bankAccounts: CardParseResult["bankAccounts"] = [
+    {
+      sourceId: FIRSTBANK_CREDIT_ACCOUNT_ID,
       institutionName: "第一銀行",
-      accountName:
-        cardKey === "main"
-          ? "第一銀行信用卡"
-          : `第一銀行信用卡末四碼 ${cardKey}`,
+      accountName: "第一銀行信用卡",
       accountType: "credit",
-      currency: metadata.currency,
-      creditLimit: metadata.creditLimit,
-      raw: { cardLast4: cardKey === "main" ? undefined : cardKey },
-    });
-  }
+      currency,
+      creditLimit:
+        creditLimits.length > 0 ? Math.max(...creditLimits) : undefined,
+      raw: {},
+    },
+  ];
 
   const transactions: CardParseResult["transactions"] = [];
   for (const bill of bills) {
@@ -803,10 +769,9 @@ function parseCreditCards(
   transactions.push(...cardPaymentRecords(payments));
 
   const creditCardBills: CardParseResult["bills"] = bills.map((bill) => {
-    const accountId = cardAccountId(bill.cardKey);
     return {
-      accountId,
-      sourceId: `firstbank:card:bill:${stableHash(`${bill.cardKey}|${bill.billingPeriod}|${bill.currency}`)}`,
+      accountId: FIRSTBANK_CREDIT_ACCOUNT_ID,
+      sourceId: `firstbank:card:bill:${stableHash(`main|${bill.billingPeriod}|${bill.currency}`)}`,
       billingPeriod: bill.billingPeriod,
       statementAmount: bill.statementAmount,
       minimumPayment: bill.minimumPayment,
@@ -816,7 +781,6 @@ function parseCreditCards(
       statementClosingDate: bill.statementClosingDate,
       currency: bill.currency,
       raw: {
-        cardLast4: bill.cardKey === "main" ? undefined : bill.cardKey,
         billingPeriod: bill.billingPeriod,
         statementAmount: bill.statementAmount,
         minimumPayment: bill.minimumPayment,
@@ -825,40 +789,29 @@ function parseCreditCards(
   });
 
   const snapshots: CardParseResult["snapshots"] = [];
-  for (const [cardKey, metadata] of cardsByKey) {
-    const accountBills = bills
-      .filter((bill) => bill.cardKey === cardKey)
-      .sort((left, right) =>
-        right.billingPeriod.localeCompare(left.billingPeriod),
-      );
-    const currentBill = accountBills[0];
-    const pendingForCard = pending.filter(
-      (transaction) => transaction.cardKey === cardKey,
-    );
-    const pendingLiability = pendingForCard.reduce(
+  const currentBill = [...bills].sort((left, right) =>
+    right.billingPeriod.localeCompare(left.billingPeriod),
+  )[0];
+  if (currentBill || pending.length > 0) {
+    const pendingLiability = pending.reduce(
       (sum, transaction) => sum + -transaction.amount,
       0,
     );
-    const statementAmount = currentBill?.statementAmount ?? 0;
-    const paidAmount = currentBill?.paidAmount ?? 0;
     const balance = creditCardLiabilityBalance(
-      statementAmount - paidAmount,
+      (currentBill?.statementAmount ?? 0) - (currentBill?.paidAmount ?? 0),
       pendingLiability,
     );
-    if (!currentBill && pendingForCard.length === 0) continue;
-    const accountId = cardAccountId(cardKey);
     snapshots.push({
-      accountId,
-      sourceId: `snapshot:firstbank:card:${stableHash(`${cardKey}:${asOfAt.slice(0, 10)}`)}`,
+      accountId: FIRSTBANK_CREDIT_ACCOUNT_ID,
+      sourceId: `snapshot:firstbank:card:${stableHash(`main:${asOfAt.slice(0, 10)}`)}`,
       balance,
       statementBalance: currentBill?.statementAmount,
       paymentDueDate: currentBill?.paymentDueDate,
       statementClosingDate: currentBill?.statementClosingDate,
       noPaymentNeeded: balance >= 0,
-      currency: metadata.currency,
+      currency,
       asOfAt,
       raw: {
-        cardLast4: cardKey === "main" ? undefined : cardKey,
         statementAmount: currentBill?.statementAmount,
         paidAmount: currentBill?.paidAmount,
         pendingLiability,
@@ -866,8 +819,8 @@ function parseCreditCards(
     });
   }
   return {
-    bankAccounts: dedupeBySourceId(bankAccounts),
-    snapshots: dedupeBySourceId(snapshots),
+    bankAccounts,
+    snapshots,
     transactions: dedupeBySourceId(transactions),
     bills: dedupeBySourceId(creditCardBills),
   };
@@ -882,7 +835,7 @@ function cardPaymentRecords(
     const occurrence = (occurrences.get(identity) ?? 0) + 1;
     occurrences.set(identity, occurrence);
     return {
-      accountId: cardAccountId(payment.cardKey),
+      accountId: FIRSTBANK_CREDIT_ACCOUNT_ID,
       // 同日同額的合法分次繳款沒有可靠的付款識別欄位可區分；保留第一筆
       // 既有 ID，後續以序號區分，避免交易清單與已繳金額筆數不一致。
       sourceId: occurrence === 1 ? identity : `${identity}:${occurrence}`,
@@ -930,7 +883,7 @@ function cardTransactionRecord(
     identityStage,
   ].join("|");
   return {
-    accountId: cardAccountId(transaction.cardKey),
+    accountId: FIRSTBANK_CREDIT_ACCOUNT_ID,
     sourceId: `firstbank:card:tx:${stableHash(identity)}`,
     postedDate: transaction.postedDate,
     authorizedAt: transaction.authorizedAt,
@@ -938,6 +891,7 @@ function cardTransactionRecord(
     currency: transaction.currency,
     description: transaction.description,
     status: "posted",
+    cardLast4: transaction.cardLast4,
     raw: {
       cardLast4:
         transaction.cardKey === "main" ? undefined : transaction.cardKey,
@@ -1007,9 +961,10 @@ function parseCardBills(payload: unknown): CardBill[] {
         );
       }
       if (rawAmount === 0 || isCardSummary(description)) continue;
-      const cardKey = last4(propertyString(value, "CardNo")) || firstCardKey;
+      const cardLast4 = last4(propertyString(value, "CardNo")) || undefined;
       transactions.push({
-        cardKey,
+        cardKey: cardLast4 ?? firstCardKey,
+        cardLast4,
         currency,
         authorizedAt,
         postedDate: postedDate || authorizedAt,
@@ -1045,6 +1000,34 @@ function parseCardBills(payload: unknown): CardBill[] {
   });
 }
 
+/** 同一期若依不同卡片各回一張帳單，合計為共用帳戶的一張，避免漏算其中一張。 */
+function combineCardBills(bills: CardBill[]): CardBill[] {
+  const byPeriod = new Map<string, CardBill>();
+  const seenCards = new Set<string>();
+  const add = (left?: number, right?: number) =>
+    left === undefined || right === undefined ? undefined : left + right;
+  for (const bill of bills) {
+    const period = `${bill.billingPeriod}|${bill.currency}`;
+    const card = `${period}|${bill.cardKey}`;
+    const combined = byPeriod.get(period);
+    if (combined && !seenCards.has(card)) {
+      combined.statementAmount = add(
+        combined.statementAmount,
+        bill.statementAmount,
+      );
+      combined.minimumPayment = add(
+        combined.minimumPayment,
+        bill.minimumPayment,
+      );
+      combined.transactions = [...combined.transactions, ...bill.transactions];
+    } else if (!combined) {
+      byPeriod.set(period, { ...bill });
+    }
+    seenCards.add(card);
+  }
+  return [...byPeriod.values()];
+}
+
 function parseCardUnbilled(payload: unknown): CardTransaction[] {
   const records = cardEnvelopeRecords(payload, "0008", "Records");
   const output: CardTransaction[] = [];
@@ -1068,8 +1051,10 @@ function parseCardUnbilled(payload: unknown): CardTransaction[] {
       );
     }
     if (rawAmount === 0 || isCardSummary(description)) continue;
+    const cardLast4 = last4(propertyString(record, "CardNo")) || undefined;
     output.push({
-      cardKey: last4(propertyString(record, "CardNo")) || "main",
+      cardKey: cardLast4 ?? "main",
+      cardLast4,
       currency:
         normalizeCurrency(property(record, "Currency", "currency")) || TWD,
       authorizedAt: date,
@@ -1127,8 +1112,7 @@ function assignPaymentsToBills(bills: CardBill[], payments: CardPayment[]) {
   for (const payment of chronologicalPayments) {
     const paymentPeriod = payment.date.slice(0, 7);
     const cardBills = bills.filter(
-      (bill) =>
-        bill.currency === payment.currency && bill.cardKey === payment.cardKey,
+      (bill) => bill.currency === payment.currency,
     );
     const dueDateMatches = cardBills.filter(
       (bill) => bill.paymentDueDate?.slice(0, 7) === paymentPeriod,
@@ -1255,10 +1239,6 @@ function signedCardAmount(rawAmount: number, description: string) {
     return Math.abs(rawAmount);
   }
   return -Math.abs(rawAmount);
-}
-
-function cardAccountId(cardKey: string) {
-  return `credit:firstbank:${cardKey}`;
 }
 
 function cardEnvelopeRecords(
