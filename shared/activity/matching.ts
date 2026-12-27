@@ -39,6 +39,13 @@ type ExpenseDayTransaction = Pick<
 export const MANUAL_INVOICE_MATCH_MAX_DAYS = 45;
 /** 手動配對時，刷卡可早於發票日的最多天數（網購等出貨後才開立發票）。 */
 export const MANUAL_INVOICE_MATCH_MAX_EARLY_DAYS = 14;
+/** 自動配對時，刷卡可早於發票日的最多天數；更早的同額刷卡多為巧合，留給手動配對。 */
+export const AUTO_INVOICE_MATCH_MAX_EARLY_DAYS = 3;
+/**
+ * 自動跨日配對判斷唯一性的天數：這段期間內有其他同額刷卡或發票就不配對。
+ * 依日期分批讀取時，前後各多讀這麼多天，配對結果才不受批次邊界影響。
+ */
+export const AUTO_INVOICE_MATCH_CONTEXT_DAYS = 7;
 const TAIPEI_DAY_FORMATTER = new Intl.DateTimeFormat("en", {
   timeZone: "Asia/Taipei",
   year: "numeric",
@@ -143,6 +150,15 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
     );
   }
 
+  addEarlierCardMatches(
+    autoInvoices.filter((invoice) => !invoiceToTransactionId.has(invoice.id)),
+    autoTransactions.filter(
+      (transaction) => !transactionToInvoice.has(transaction.id),
+    ),
+    invoiceToTransactionId,
+    transactionToInvoice,
+  );
+
   return { invoiceToTransactionId, transactionToInvoice };
 }
 
@@ -196,10 +212,55 @@ function addRuleMatches<I extends MatchingInvoice>(
     }
   }
   // 先彙整所有規則命中的候選再判斷唯一性，避免重疊前綴或不同賣方搶到同一筆刷卡。
+  addUniqueMatches(pairs, invoiceToTransactionId, transactionToInvoice);
+}
+
+/** 網購常在刷卡後隔幾天才開立發票：把剩餘發票配到稍早的同額台幣刷卡。 */
+function addEarlierCardMatches<I extends MatchingInvoice>(
+  invoices: I[],
+  transactions: MatchingTransaction[],
+  invoiceToTransactionId: Map<string, string>,
+  transactionToInvoice: Map<string, I>,
+) {
+  const cardsByAmount = groupByMatchKey(
+    transactions.filter(
+      (transaction) =>
+        transaction.accountType === "credit" && transaction.amount < 0,
+    ),
+    (transaction) => -transaction.amount,
+  );
+  const pairs: { invoice: I; transactionId: string; daysEarly: number }[] = [];
+  for (const invoice of invoices) {
+    for (const transaction of cardsByAmount.get(invoice.amount) ?? []) {
+      const gap = invoiceTransactionDayGap(transaction, invoice);
+      if (gap != null && gap < 0 && gap >= -AUTO_INVOICE_MATCH_CONTEXT_DAYS)
+        pairs.push({ invoice, transactionId: transaction.id, daysEarly: -gap });
+    }
+  }
+  addUniqueMatches(
+    pairs,
+    invoiceToTransactionId,
+    transactionToInvoice,
+    ({ daysEarly }) => daysEarly <= AUTO_INVOICE_MATCH_MAX_EARLY_DAYS,
+  );
+}
+
+/** 只採用發票與交易雙向唯一的候選；accept 在判斷唯一性之後才套用。 */
+function addUniqueMatches<
+  I extends MatchingInvoice,
+  P extends { invoice: I; transactionId: string },
+>(
+  pairs: P[],
+  invoiceToTransactionId: Map<string, string>,
+  transactionToInvoice: Map<string, I>,
+  accept: (pair: P) => boolean = () => true,
+) {
   const byInvoice = groupByMatchKey(pairs, (pair) => pair.invoice.id);
   const byTransaction = groupByMatchKey(pairs, (pair) => pair.transactionId);
-  for (const { invoice, transactionId } of pairs) {
+  for (const pair of pairs) {
+    const { invoice, transactionId } = pair;
     if (
+      accept(pair) &&
       byInvoice.get(invoice.id)?.length === 1 &&
       byTransaction.get(transactionId)?.length === 1
     ) {

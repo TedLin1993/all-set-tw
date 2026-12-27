@@ -137,7 +137,7 @@ export async function listInvoiceTransactionPreferences(
     .all();
 }
 
-function shiftDate(date: string, days: number) {
+export function shiftDate(date: string, days: number) {
   const shifted = new Date(`${date}T00:00:00Z`);
   shifted.setUTCDate(shifted.getUTCDate() + days);
   return shifted.toISOString().slice(0, 10);
