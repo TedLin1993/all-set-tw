@@ -1451,6 +1451,131 @@ describe("同步資料完整性（隔離 D1）", () => {
     },
   );
 
+  it("第一銀行多個卡號帳戶合併時合計帳單與負債，且同額繳款不共用既有交易", async () => {
+    const cards = ["credit:firstbank:1234", "credit:firstbank:5678"];
+    const main = "credit:firstbank:main";
+    const earlier = "2026-08-10T00:00:00Z";
+    const latest = "2026-08-11T00:00:00Z";
+    const payment = (accountId: string, hash: string) =>
+      bankTransactionRecord(
+        "firstbank",
+        {
+          accountId,
+          sourceId: `firstbank:card:payment:${hash.repeat(16)}`,
+          postedDate: "2026-08-18",
+          amount: 100,
+          currency: "TWD",
+          description: "第一銀行信用卡繳款",
+        },
+        now,
+      );
+    const bill = (
+      accountId: string,
+      billingPeriod: string,
+      statementAmount: number,
+      isPaid: boolean,
+    ) =>
+      creditCardBillRecord(
+        "firstbank",
+        {
+          accountId,
+          sourceId: `bill:${accountId}:${billingPeriod}`,
+          billingPeriod,
+          statementAmount,
+          paidAmount: isPaid ? statementAmount : undefined,
+          isPaid,
+          currency: "TWD",
+        },
+        now,
+      );
+    const snapshot = (accountId: string, balance: number, asOfAt: string) =>
+      bankBalanceSnapshotRecord(
+        "firstbank",
+        {
+          accountId,
+          sourceId: `snapshot:${accountId}:${asOfAt}`,
+          balance,
+          currency: "TWD",
+          asOfAt,
+        },
+        now,
+      );
+    await persistStagedSyncWrite(db, {
+      records: [
+        ...cards.map((sourceId) =>
+          bankAccountRecord(
+            "firstbank",
+            { sourceId, accountType: "credit", currency: "TWD" },
+            now,
+          ),
+        ),
+        bill(cards[0]!, "2026-07", 700, true),
+        bill(cards[1]!, "2026-07", 300, false),
+        bill(cards[0]!, "2026-06", 50, true),
+        bill(cards[1]!, "2026-06", 60, true),
+        snapshot(cards[0]!, -600, earlier),
+        snapshot(cards[1]!, -300, earlier),
+        snapshot(cards[0]!, -700, latest),
+        payment(cards[0]!, "a"),
+      ],
+    });
+    const debt = async () =>
+      (await calculateCurrentFinancialSnapshot(db)).creditCardDebtTwd;
+    expect(await debt()).toBe(1000);
+
+    await consolidateFirstbankCreditAccounts(db, now);
+
+    // 尚未寫入新餘額時，負債仍是各卡合計。
+    expect(await debt()).toBe(1000);
+    expect(
+      (
+        await db
+          .prepare(
+            "SELECT DISTINCT as_of_at, balance FROM bank_balance_snapshots ORDER BY as_of_at",
+          )
+          .all()
+      ).results,
+    ).toEqual([
+      { as_of_at: earlier, balance: -900 },
+      { as_of_at: latest, balance: -1000 },
+    ]);
+    expect(
+      (
+        await db
+          .prepare(
+            "SELECT billing_period, statement_amount, paid_amount, is_paid FROM credit_card_bills ORDER BY billing_period",
+          )
+          .all()
+      ).results,
+    ).toEqual([
+      {
+        billing_period: "2026-06",
+        statement_amount: 110,
+        paid_amount: 110,
+        is_paid: 1,
+      },
+      {
+        billing_period: "2026-07",
+        statement_amount: 1000,
+        paid_amount: 700,
+        is_paid: 0,
+      },
+    ]);
+
+    // 識別相同的沿用既有列，另一張卡的同額繳款獨立保存。
+    const [first, second] = await alignStoredFirstbankCardTransactionIds(db, [
+      payment(main, "a"),
+      payment(main, "b"),
+    ]);
+    expect(first!.recordKey).toBe(payment(cards[0]!, "a").recordKey);
+    expect(second!.recordKey).toBe(payment(main, "b").recordKey);
+    // 兩筆都無法以識別對應時不猜測。
+    const ambiguous = [payment(main, "c"), payment(main, "d")];
+    expect(await alignStoredFirstbankCardTransactionIds(db, ambiguous)).toEqual(
+      ambiguous,
+    );
+  });
+
   it("第一銀行舊的卡號帳戶與無卡號帳戶併入共用帳戶，不留下過期溢繳並保留使用者設定", async () => {
     const response = (code: string, key: string, records: unknown[]) => ({
       HEAD: { MSGID: code, RETURNCODE: "0000" },
@@ -1587,6 +1712,17 @@ describe("同步資料完整性（隔離 D1）", () => {
         )
         .bind(),
     ]);
+    const recurringItem = (accountId: string) => ({
+      key: `["firstbank:${legacyCard}","TWD","合成電信"]`,
+      accountId: `firstbank:${accountId}`,
+      history: [{ transactionId: legacyPurchase.recordKey }],
+    });
+    await db
+      .prepare(
+        "INSERT OR REPLACE INTO recurring_expense_snapshot (id, token, items) VALUES (1, 'before', ?)",
+      )
+      .bind(JSON.stringify([recurringItem(legacyCard)]))
+      .run();
     expect(await calculateCurrentFinancialSnapshot(db)).toMatchObject({
       creditCardDebtTwd: 200,
     });
@@ -1660,6 +1796,11 @@ describe("同步資料完整性（隔離 D1）", () => {
         .prepare("SELECT account_id FROM recurring_expense_preferences")
         .first("account_id"),
     ).toBe("firstbank:credit:firstbank:main");
+    const recurring = await db
+      .prepare("SELECT token, items FROM recurring_expense_snapshot")
+      .first<{ token: string; items: string }>();
+    expect(recurring?.token).not.toBe("before");
+    expect(JSON.parse(recurring!.items)).toEqual([recurringItem(main)]);
     expect(
       (
         await db

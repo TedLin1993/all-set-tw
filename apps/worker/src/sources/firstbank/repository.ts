@@ -38,25 +38,39 @@ export async function consolidateFirstbankCreditAccounts(
   db: D1Database,
   now: string,
 ) {
-  const legacy = await db.prepare(`${LEGACY_ACCOUNTS} LIMIT 1`).first();
-  if (!legacy) return;
+  const legacyIds = (
+    await db.prepare(LEGACY_ACCOUNTS).all<{ id: string }>()
+  ).results.map((row) => row.id);
+  if (legacyIds.length === 0) return;
 
-  // 同期帳單保留最近更新的一列，缺少的欄位由另一列補上。
-  const billOrder = `ORDER BY other.updated_at DESC, other.id`;
-  const samePeriodBills = `FROM credit_card_bills other
-    WHERE other.account_id IN (${CREDIT_ACCOUNTS})
-      AND other.billing_period = credit_card_bills.billing_period`;
-  const billFields = [
+  // 同一次同步寫入的同期帳單分屬不同卡片，金額須合計；較早寫入的是同一張帳單
+  // 換了識別前的副本，只用來補缺少的欄位。
+  const copies = `WITH copies AS MATERIALIZED (
+      SELECT billing_period, currency, updated_at, MIN(id) AS id, COUNT(*) AS cards,
+        CASE WHEN COUNT(statement_amount) = COUNT(*) THEN SUM(statement_amount) END AS statement_amount,
+        CASE WHEN COUNT(minimum_payment) = COUNT(*) THEN SUM(minimum_payment) END AS minimum_payment,
+        SUM(paid_amount) AS paid_amount,
+        CASE WHEN MIN(is_paid) = 0 THEN 0
+          WHEN COUNT(is_paid) = COUNT(*) THEN 1 END AS is_paid,
+        MAX(payment_due_date) AS payment_due_date,
+        MAX(statement_closing_date) AS statement_closing_date
+      FROM credit_card_bills WHERE account_id IN (${CREDIT_ACCOUNTS})
+      GROUP BY billing_period, currency, updated_at
+    ), ranked AS MATERIALIZED (
+      SELECT *, ROW_NUMBER() OVER (
+        PARTITION BY billing_period ORDER BY updated_at DESC, id) AS position
+      FROM copies
+    )`;
+  const olderCopy = `FROM ranked older
+    WHERE older.billing_period = kept.billing_period
+      AND older.currency = kept.currency`;
+  const billColumns = [
     "statement_amount",
     "minimum_payment",
     "paid_amount",
     "payment_due_date",
     "statement_closing_date",
-  ].map(
-    (column) => `${column} = COALESCE(${column}, (
-      SELECT other.${column} ${samePeriodBills}
-        AND other.${column} IS NOT NULL ${billOrder} LIMIT 1))`,
-  );
+  ];
 
   await db.batch([
     db.prepare(
@@ -105,20 +119,69 @@ export async function consolidateFirstbankCreditAccounts(
             AND current.source_id = bank_transactions.source_id)`,
     ),
     db.prepare(
-      `UPDATE credit_card_bills SET ${billFields.join(", ")},
-        is_paid = (SELECT MAX(other.is_paid) ${samePeriodBills})
-      WHERE account_id IN (${CREDIT_ACCOUNTS})
-        AND (SELECT COUNT(*) ${samePeriodBills}) > 1`,
+      `${copies}, merged AS MATERIALIZED (
+        SELECT kept.id, ${billColumns
+          .map(
+            (column) => `(SELECT older.${column} ${olderCopy}
+              AND older.${column} IS NOT NULL
+              ORDER BY older.position LIMIT 1) AS ${column}`,
+          )
+          .join(", ")},
+          (SELECT MAX(older.is_paid) ${olderCopy}
+            AND (older.position = kept.position
+              OR older.statement_amount IS NULL
+              OR kept.statement_amount IS NULL
+              OR older.statement_amount = kept.statement_amount)) AS is_paid
+        FROM ranked kept WHERE kept.position = 1
+          AND (kept.cards > 1 OR EXISTS (SELECT 1 ${olderCopy}
+            AND older.position > 1))
+      )
+      UPDATE credit_card_bills SET ${[...billColumns, "is_paid"]
+        .map((column) => `${column} = merged.${column}`)
+        .join(", ")}
+      FROM merged WHERE credit_card_bills.id = merged.id`,
     ),
     db.prepare(
-      `DELETE FROM credit_card_bills
+      `${copies}
+      DELETE FROM credit_card_bills
       WHERE account_id IN (${CREDIT_ACCOUNTS})
-        AND id <> (SELECT other.id ${samePeriodBills} ${billOrder} LIMIT 1)`,
+        AND id NOT IN (SELECT id FROM ranked WHERE position = 1)`,
     ),
     db.prepare(
       `UPDATE credit_card_bills SET account_id = '${SHARED_ACCOUNT_ID}'
       WHERE account_id IN (${LEGACY_ACCOUNTS})`,
     ),
+    // 共用帳戶只取最新一筆餘額；搬移前先換算成各卡當時的合計，即使後續寫入
+    // 失敗，負債仍是完整金額。同一時間的無卡號餘額不含在內，由合計取代。
+    db.prepare(
+      `DELETE FROM bank_balance_snapshots
+      WHERE account_id = '${SHARED_ACCOUNT_ID}'
+        AND as_of_at IN (SELECT as_of_at FROM bank_balance_snapshots
+          WHERE account_id IN (${LEGACY_ACCOUNTS}))`,
+    ),
+    ...(legacyIds.length > 1
+      ? [
+          db.prepare(
+            `WITH totals AS MATERIALIZED (
+              SELECT snapshot.id, SUM(latest.balance) AS balance,
+                SUM(latest.statement_balance) AS statement_balance
+              FROM bank_balance_snapshots snapshot
+              JOIN bank_accounts card ON card.id IN (${LEGACY_ACCOUNTS})
+              JOIN bank_balance_snapshots latest ON latest.id = (
+                SELECT id FROM bank_balance_snapshots
+                WHERE account_id = card.id AND as_of_at <= snapshot.as_of_at
+                ORDER BY as_of_at DESC, updated_at DESC LIMIT 1)
+              WHERE snapshot.account_id IN (${LEGACY_ACCOUNTS})
+              GROUP BY snapshot.id
+            )
+            UPDATE bank_balance_snapshots
+            SET balance = totals.balance,
+              statement_balance = totals.statement_balance,
+              no_payment_needed = totals.balance >= 0
+            FROM totals WHERE bank_balance_snapshots.id = totals.id`,
+          ),
+        ]
+      : []),
     db.prepare(
       `UPDATE OR REPLACE bank_balance_snapshots
       SET account_id = '${SHARED_ACCOUNT_ID}'
@@ -144,6 +207,18 @@ export async function consolidateFirstbankCreditAccounts(
           WHERE account_id IN (${LEGACY_ACCOUNTS})`,
         ),
     ),
+    // 刪除帳戶的 trigger 會移除快照中的項目，之後重新辨識就找不到原本的設定鍵。
+    // 只換帳戶參照，保留 key；更換 token 讓進行中的分析不會寫回舊帳戶。
+    ...legacyIds.map((id) => {
+      const reference = `"accountId":${JSON.stringify(id)}`;
+      return db
+        .prepare(
+          `UPDATE recurring_expense_snapshot
+          SET token = lower(hex(randomblob(16))), items = replace(items, ?1, ?2)
+          WHERE instr(items, ?1) > 0`,
+        )
+        .bind(reference, `"accountId":${JSON.stringify(SHARED_ACCOUNT_ID)}`);
+    }),
     // 使用者設定互相衝突而無法合併的交易留在原帳戶；帳戶停用，不再計入負債。
     db
       .prepare(
@@ -199,10 +274,21 @@ export async function alignStoredFirstbankCardTransactionIds(
       .all<StoredCardTransaction>()
   ).results;
   const bySourceId = new Map(stored.map((row) => [row.source_id, row]));
-  const byPayment = new Map(
-    stored
-      .filter((row) => row.source_id.startsWith(PAYMENT_PREFIX))
-      .map((row) => [paymentKey(row), row]),
+  const incoming = records
+    .filter(
+      (record) =>
+        record.entityType === "bank_transaction" &&
+        record.payload.account_id === SHARED_ACCOUNT_ID,
+    )
+    .map((record) => record.payload as StoredCardTransaction);
+  const incomingSourceIds = new Set(incoming.map((row) => row.source_id));
+  // 識別完全相同的先配對；其餘繳款只在兩側都唯一時才視為同一筆，
+  // 避免不同卡片的同日同額繳款共用既有列而漏存。
+  const storedPayments = uniquePayments(
+    stored.filter((row) => !incomingSourceIds.has(row.source_id)),
+  );
+  const incomingPayments = uniquePayments(
+    incoming.filter((row) => !bySourceId.has(row.source_id)),
   );
   return records.map((record) => {
     if (
@@ -211,10 +297,11 @@ export async function alignStoredFirstbankCardTransactionIds(
     )
       return record;
     const row = record.payload as StoredCardTransaction;
+    const key = paymentKey(row);
     const existing =
       bySourceId.get(row.source_id) ??
-      (row.source_id.startsWith(PAYMENT_PREFIX)
-        ? byPayment.get(paymentKey(row))
+      (incomingPayments.get(key)?.source_id === row.source_id
+        ? storedPayments.get(key)
         : undefined);
     if (!existing) return record;
     return {
@@ -227,4 +314,15 @@ export async function alignStoredFirstbankCardTransactionIds(
       },
     };
   });
+}
+
+/** 同日、同額、同摘要且同序號的繳款只有一筆時才保留。 */
+function uniquePayments(rows: StoredCardTransaction[]) {
+  const unique = new Map<string, StoredCardTransaction | undefined>();
+  for (const row of rows) {
+    if (!row.source_id.startsWith(PAYMENT_PREFIX)) continue;
+    const key = paymentKey(row);
+    unique.set(key, unique.has(key) ? undefined : row);
+  }
+  return unique;
 }
