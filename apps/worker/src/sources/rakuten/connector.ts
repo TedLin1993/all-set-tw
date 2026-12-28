@@ -26,6 +26,7 @@ import puppeteer, {
 } from "@cloudflare/puppeteer";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 import { reportSyncProgress } from "../sync-progress";
+import { withTimeout } from "../timeout";
 import { parseRakutenData, type RakutenConfig } from "./protocol";
 
 // 網址與 API 端點定義
@@ -1854,25 +1855,6 @@ async function withActionTimeout<T>(action: Promise<T>): Promise<T> {
     ACTION_TIMEOUT_MS,
     () => new RakutenActionTimeoutError(),
   );
-}
-
-async function withTimeout<T>(
-  action: Promise<T>,
-  timeoutMs: number,
-  onTimeout: () => Error,
-): Promise<T> {
-  action.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      action,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(() => reject(onTimeout()), timeoutMs);
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
 }
 
 async function gotoAllowingTimeout(

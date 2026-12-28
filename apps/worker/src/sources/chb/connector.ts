@@ -1,6 +1,7 @@
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
+import { withTimeout } from "../timeout";
 import {
   BrowserRunCapacityError,
   launchBrowserWithRetry,
@@ -1426,25 +1427,11 @@ async function closeChbBrowser(browser: Browser, binding: Fetcher) {
   }
 }
 
-async function withActionTimeout<T>(
+function withActionTimeout<T>(
   action: Promise<T>,
   timeoutMs = ACTION_TIMEOUT_MS,
 ): Promise<T> {
-  action.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      action,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new ChbActionTimeoutError()),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  return withTimeout(action, timeoutMs, () => new ChbActionTimeoutError());
 }
 
 function requireCredentials(config: ChbConfig) {

@@ -24,6 +24,7 @@ import {
 } from "./protocol";
 import { isNoCreditCardMessage } from "../credit-card-status";
 import { reportSyncProgress } from "../sync-progress";
+import { withTimeout } from "../timeout";
 import { retryPostLoginStep } from "../post-login-retry";
 
 const ORIGIN = "https://ibank.firstbank.com.tw";
@@ -3467,25 +3468,15 @@ function assertSerializedTransactionTables(html: string) {
   return html;
 }
 
-async function withActionTimeout<T>(
+function withActionTimeout<T>(
   action: Promise<T>,
   timeoutMs = ACTION_TIMEOUT_MS,
-) {
-  action.catch(() => undefined);
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      action,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new FirstbankActionTimeoutError()),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+): Promise<T> {
+  return withTimeout(
+    action,
+    timeoutMs,
+    () => new FirstbankActionTimeoutError(),
+  );
 }
 
 function bytesToBase64(bytes: Uint8Array | string) {

@@ -9,6 +9,7 @@ import {
   type ReportBrowserLoginStage,
 } from "../browser.js";
 import { reportSyncProgress } from "../sync-progress";
+import { withTimeout } from "../timeout";
 import puppeteer, {
   type Browser,
   type Frame,
@@ -967,22 +968,12 @@ async function closeKgibankBrowser(browser: Browser, binding: Fetcher) {
   }
 }
 
-async function withActionTimeout<T>(action: Promise<T>): Promise<T> {
-  action.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      action,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new KgibankActionTimeoutError()),
-          ACTION_TIMEOUT_MS,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+function withActionTimeout<T>(action: Promise<T>): Promise<T> {
+  return withTimeout(
+    action,
+    ACTION_TIMEOUT_MS,
+    () => new KgibankActionTimeoutError(),
+  );
 }
 
 function requireCredentials(config: KgibankConfig) {
