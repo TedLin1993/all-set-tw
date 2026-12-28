@@ -127,6 +127,14 @@ describe("發票手動配對", () => {
         ],
       ),
     ).toEqual([]);
+    // 其他同額刷卡或發票已同日配對時也算在內。
+    for (const day of ["2026-09-15", "2026-09-18"])
+      expect(
+        match(
+          [early, card("paired", day)],
+          [invoice, { ...invoice, id: "other", invoiceDate: day }],
+        ),
+      ).toEqual([["other", "paired"]]);
     for (const other of [
       card("too-early", "2026-09-13"),
       card("after", "2026-09-18"),
