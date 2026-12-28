@@ -21,6 +21,7 @@ import {
   type SinotradePlatform,
 } from "./session-protocol";
 import { isSinotradeServiceSuspendedMessage } from "./protocol";
+import { withTimeout } from "../timeout";
 
 const CERTIFICATE_HOST = "ca.sinotrade.com.tw";
 /** Passed into the page: evaluated functions cannot capture module scope. */
@@ -715,26 +716,11 @@ async function inspect(
 }
 
 /** Gives up instead of waiting forever on a page that cannot answer. */
-async function withinTimeout<T>(
+function withinTimeout<T>(
   work: Promise<T>,
   timeoutMs = INSPECT_TIMEOUT_MS,
-) {
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  // A failure that arrives after the timeout is not worth an unhandled rejection.
-  work.catch(() => undefined);
-  try {
-    return await Promise.race([
-      work,
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(
-          () => reject(new PageUnresponsiveError()),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } finally {
-    clearTimeout(timer);
-  }
+): Promise<T> {
+  return withTimeout(work, timeoutMs, () => new PageUnresponsiveError());
 }
 
 /** Best-effort handle cleanup: never mask the operation error or hang on a dead target. */

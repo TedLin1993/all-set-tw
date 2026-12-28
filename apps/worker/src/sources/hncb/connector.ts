@@ -16,6 +16,7 @@ import puppeteer, {
 } from "@cloudflare/puppeteer";
 import { isNoCreditCardMessage } from "../credit-card-status";
 import { reportSyncProgress } from "../sync-progress";
+import { withTimeout } from "../timeout";
 import { parseHncbData, type HncbConfig } from "./protocol";
 
 const LOGIN_URL =
@@ -827,25 +828,11 @@ async function submitMainFrameAction(
   return readMainFrameHtml(page);
 }
 
-async function withActionTimeout<T>(
+function withActionTimeout<T>(
   action: Promise<T>,
   timeoutMs = ACTION_TIMEOUT_MS,
 ): Promise<T> {
-  action.catch(() => {});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    return await Promise.race([
-      action,
-      new Promise<never>((_resolve, reject) => {
-        timer = setTimeout(
-          () => reject(new HncbActionTimeoutError()),
-          timeoutMs,
-        );
-      }),
-    ]);
-  } finally {
-    if (timer) clearTimeout(timer);
-  }
+  return withTimeout(action, timeoutMs, () => new HncbActionTimeoutError());
 }
 
 async function readMainFrameHtml(page: Page): Promise<string> {
