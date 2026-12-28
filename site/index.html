@@ -27,7 +27,7 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="theme-color" content="#123f66" />
+    <meta name="theme-color" content="#d9eaf6" />
     <link rel="canonical" href="https://tedlin1993.github.io/all-set-tw/" />
     <link rel="icon" href="icon.png" />
     <link rel="apple-touch-icon" href="icon.png" />
@@ -153,8 +153,8 @@
       /* 首屏 */
       .hero {
         position: relative;
-        background: var(--deep);
-        color: #fff;
+        background: var(--sky);
+        color: var(--deep);
         overflow: hidden;
       }
       .facets {
@@ -180,7 +180,7 @@
         display: inline-flex;
         align-items: center;
         min-height: 44px;
-        color: #fff;
+        color: var(--deep);
         font-size: 15px;
         text-decoration: none;
       }
@@ -204,7 +204,7 @@
       .brand small {
         display: block;
         margin-top: 2px;
-        color: #bcd6e9;
+        color: var(--soft);
         font:
           500 11px/1.2 Inter,
           sans-serif;
@@ -225,8 +225,13 @@
       .hero-in > div {
         padding-bottom: 28px;
       }
+      .free {
+        margin-top: 18px;
+        color: var(--ink);
+        font-size: clamp(18px, 1.8vw, 22px);
+      }
       .hero .cta {
-        margin-top: 32px;
+        margin-top: 28px;
       }
       .art {
         width: 100%;
@@ -1430,7 +1435,6 @@
         min-height: 44px;
         padding: 8px 18px;
         border-radius: 14px;
-        background: #fff;
         color: var(--deep);
         font-size: 16px;
         font-weight: 700;
@@ -1438,23 +1442,17 @@
         white-space: nowrap;
       }
       a.gh {
-        background: transparent;
         box-shadow: inset 0 0 0 2px currentColor;
-        color: #fff;
-      }
-      nav a.gh {
-        margin-right: -14px;
       }
       a.gh:hover {
-        background: #ffffff26;
+        background: #123f661a;
         text-decoration: none;
       }
-      a.coffee:hover {
-        background: var(--sky);
-        text-decoration: none;
-      }
-      .foot a.gh {
-        color: var(--deep);
+      /* 首屏的贊助只放文字連結，不搶「完全免費」的焦點 */
+      nav a.coffee {
+        padding-inline: 0;
+        font-size: 15px;
+        font-weight: 400;
       }
       .foot a.coffee,
       .foot a.gh {
@@ -1542,7 +1540,6 @@
           gap: 10px;
         }
         nav a.gh {
-          margin-right: 0;
           width: 44px;
           padding: 0;
           justify-content: center;
@@ -1552,8 +1549,6 @@
         }
         nav a.coffee {
           gap: 6px;
-          padding-inline: 12px;
-          font-size: 15px;
         }
         .banks {
           grid-template-columns: minmax(0, 1fr);
@@ -1576,7 +1571,6 @@
           width: 32px;
         }
         nav a.coffee {
-          padding-inline: 9px;
           font-size: 14px;
         }
       }
@@ -1652,14 +1646,14 @@
         preserveAspectRatio="xMaxYMid slice"
         aria-hidden="true"
       >
-        <path d="M640 0 820 0 740 260Z" fill="#174a76" />
-        <path d="M820 0 1200 0 1010 210Z" fill="#1f679f" />
-        <path d="M820 0 1010 210 740 260Z" fill="#1b5a8c" />
-        <path d="M1200 0V330L1010 210Z" fill="#2b7cba" />
-        <path d="M740 260 1010 210 900 480Z" fill="#1f679f" />
-        <path d="M1010 210 1200 330 900 480Z" fill="#1b5a8c" />
-        <path d="M740 260 900 480 610 540Z" fill="#164873" />
-        <path d="M610 540 900 480 760 700H560Z" fill="#1b5a8c" />
+        <path d="M640 0 820 0 740 260Z" fill="#c6dff0" />
+        <path d="M820 0 1200 0 1010 210Z" fill="#a9cfe8" />
+        <path d="M820 0 1010 210 740 260Z" fill="#b8d7ec" />
+        <path d="M1200 0V330L1010 210Z" fill="#97c4e3" />
+        <path d="M740 260 1010 210 900 480Z" fill="#a9cfe8" />
+        <path d="M1010 210 1200 330 900 480Z" fill="#b8d7ec" />
+        <path d="M740 260 900 480 610 540Z" fill="#c9e1f1" />
+        <path d="M610 540 900 480 760 700H560Z" fill="#b8d7ec" />
         <path d="M900 480 1200 330V560Z" fill="#f7922f" />
         <path d="M900 480 1200 560V700H1040Z" fill="#e87518" />
         <path d="M900 480 1040 700H760Z" fill="#ffab4d" />
@@ -1712,6 +1706,7 @@
       <div class="hero-in">
         <div>
           <h1>不用記帳，<br />也知道錢去哪了</h1>
+          <p class="free"><strong>完全免費</strong>，程式碼公開</p>
           <a class="cta" href="#start">免費開始使用</a>
         </div>
         <svg
@@ -1730,7 +1725,7 @@
             </linearGradient>
           </defs>
           <g transform="rotate(-9 110 300)">
-            <path d="M42 144h164v336H42z" fill="#0b2c49" opacity=".45" />
+            <path d="M42 144h164v336H42z" fill="#0b2c49" opacity=".28" />
             <path
               d="M30 130h164v328l-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-12 9-12-9-10 9-10-9Z"
               fill="#fffdf6"
@@ -1772,7 +1767,7 @@
               height="136"
               rx="15"
               fill="#0b2c49"
-              opacity=".45"
+              opacity=".28"
             />
             <rect
               x="366"
@@ -1830,7 +1825,7 @@
               height="150"
               rx="9"
               fill="#0b2c49"
-              opacity=".4"
+              opacity=".28"
             />
             <rect x="388" y="358" width="180" height="150" rx="9" fill="#fff" />
             <path
@@ -1873,7 +1868,7 @@
             height="600"
             rx="36"
             fill="#0b2c49"
-            opacity=".5"
+            opacity=".28"
           />
           <rect
             x="180"
