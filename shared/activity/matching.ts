@@ -150,11 +150,10 @@ export function matchInvoicesToTransactions<I extends MatchingInvoice>(
     );
   }
 
+  // 已配對的發票與刷卡也傳入，才能判斷附近是否有其他同額紀錄。
   addEarlierCardMatches(
-    autoInvoices.filter((invoice) => !invoiceToTransactionId.has(invoice.id)),
-    autoTransactions.filter(
-      (transaction) => !transactionToInvoice.has(transaction.id),
-    ),
+    autoInvoices,
+    autoTransactions,
     invoiceToTransactionId,
     transactionToInvoice,
   );
@@ -241,7 +240,10 @@ function addEarlierCardMatches<I extends MatchingInvoice>(
     pairs,
     invoiceToTransactionId,
     transactionToInvoice,
-    ({ daysEarly }) => daysEarly <= AUTO_INVOICE_MATCH_MAX_EARLY_DAYS,
+    ({ invoice, transactionId, daysEarly }) =>
+      daysEarly <= AUTO_INVOICE_MATCH_MAX_EARLY_DAYS &&
+      !invoiceToTransactionId.has(invoice.id) &&
+      !transactionToInvoice.has(transactionId),
   );
 }
 
