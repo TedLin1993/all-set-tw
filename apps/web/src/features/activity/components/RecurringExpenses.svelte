@@ -10,6 +10,7 @@
     ArrowLeft,
     X,
     CalendarDays,
+    CircleQuestionMark,
     Clock3,
     RefreshCw,
     Plus,
@@ -137,15 +138,24 @@
             label: "即將扣款",
             icon: CalendarDays,
             past: false,
+            paused: false,
             items: summary.active.filter((i) => i.next >= summary.today),
           },
           {
             label: "已過預計扣款日",
             icon: Clock3,
             past: true,
+            paused: false,
             items: summary.active
               .filter((i) => i.next < summary.today)
               .reverse(),
+          },
+          {
+            label: "扣款待確認",
+            icon: CircleQuestionMark,
+            past: false,
+            paused: true,
+            items: summary.paused,
           },
         ]
       : [],
@@ -543,28 +553,6 @@
           </div>
         {/if}
       {/each}
-      {#each summary.paused as item (item.key)}
-        <div class="rounded-xl bg-amber-50 px-4 py-2 text-amber-900">
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0 break-words">
-              <strong>扣款待確認 · {name(item)}</strong>
-              <p class="font-semibold">{monthlyAmount(item)}</p>
-              <p class="text-caption">
-                {item.sourceConflict
-                  ? "同一筆扣款已有其他設定，這項暫不計入預估。"
-                  : "連續兩期未見扣款，暫不計入預估。"}
-              </p>
-            </div>
-            <button
-              class="min-h-11 shrink-0 font-semibold"
-              disabled={busy}
-              aria-haspopup="dialog"
-              onclick={(event) => open(event.currentTarget, item)}
-              >查看 ›</button
-            >
-          </div>
-        </div>
-      {/each}
       <div>
         {#each groups as group}
           {@const GroupIcon = group.icon}
@@ -574,7 +562,9 @@
                 <GroupIcon
                   class={group.past
                     ? "size-[18px] text-amber-700"
-                    : "size-[18px] text-steel"}
+                    : group.paused
+                      ? "size-[18px] text-subtle"
+                      : "size-[18px] text-steel"}
                 />
                 {group.label}
                 <span
@@ -610,31 +600,44 @@
                       >{name(item)}</span
                     >
                     <span class="mt-0.5 block text-caption text-subtle">
-                      <time class="md:hidden" datetime={item.next}
-                        >{dateLabel(item.next, summary.today)} ·
-                      </time>{item.kind}{item.mergedKey
+                      {#if !group.paused}<time
+                          class="md:hidden"
+                          datetime={item.next}
+                          >{dateLabel(item.next, summary.today)} ·
+                        </time>{/if}{item.kind}{item.mergedKey
                         ? " · 已合併"
                         : item.manual
                           ? " · 手動"
                           : ""}
                     </span>
-                    {#if item.priceChanged}
+                    {#if group.paused}
+                      <span class="block text-caption text-subtle"
+                        >{item.sourceConflict
+                          ? "同一筆扣款已有其他設定，暫不計入預估"
+                          : "連續兩期未見扣款，暫不計入預估"}</span
+                      >
+                    {:else if item.priceChanged}
                       <span class="text-caption text-amber-700"
                         >扣款金額變動</span
                       >
                     {/if}
                   </span>
-                  <time
-                    datetime={item.next}
-                    class="hidden w-20 shrink-0 text-center text-caption font-medium md:block"
-                    class:text-subtle={group.past}
-                    class:text-steel={!group.past}
-                    >{dateLabel(item.next, summary.today)}</time
-                  >
+                  {#if !group.paused}
+                    <time
+                      datetime={item.next}
+                      class="hidden w-20 shrink-0 text-center text-caption font-medium md:block"
+                      class:text-subtle={group.past}
+                      class:text-steel={!group.past}
+                      >{dateLabel(item.next, summary.today)}</time
+                    >
+                  {/if}
                   <span
                     class="min-w-0 max-w-[48%] break-words text-right md:w-48"
                   >
-                    <span class="text-base font-semibold">
+                    <span
+                      class="text-base font-semibold"
+                      class:text-subtle={group.paused}
+                    >
                       {monthlyAmount(item)}
                     </span>
                     {#if item.interval > 1}
