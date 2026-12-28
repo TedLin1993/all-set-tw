@@ -1073,12 +1073,12 @@ test("定期支出可查看扣款、保留名稱及復原取消決定", async ({
     page.locator('time[datetime="2026-06-10T04:00:00Z"]'),
   ).toBeVisible();
   const dialog = page.getByRole("dialog");
-  await panel.getByRole("button", { name: /查看/ }).click();
+  await panel.getByRole("button", { name: /測試月刊/ }).click();
   await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
   await dialog.getByLabel("定期支出名稱").fill("暫時修改");
   await dialog.getByRole("button", { name: "取消", exact: true }).click();
   await expect(dialog).toBeHidden();
-  await panel.getByRole("button", { name: /查看/ }).click();
+  await panel.getByRole("button", { name: /測試月刊/ }).click();
   await expect(dialog.getByLabel("定期支出名稱")).toHaveValue("測試月刊");
   await dialog.getByText("確認已取消").click();
   await expect(dialog).toBeHidden();
