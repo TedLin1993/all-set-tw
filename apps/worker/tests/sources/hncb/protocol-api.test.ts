@@ -322,10 +322,40 @@ describe("華南 App API 信用卡解析", () => {
     );
 
     expect(data.bankTransactions.map((tx) => tx.sourceId)).toEqual([
-      "hncb:card:tx:v2:4242:2026-10-05:500:0",
-      "hncb:card:tx:v2:4242:2026-10-05:500:1",
-      "hncb:card:tx:v2:4242:2026-10-05:500:0:credit",
+      "hncb:card:tx:v3:4242:2026-10-05:500:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:1",
+      "hncb:card:tx:v3:4242:2026-10-05:500:0:credit",
     ]);
+  });
+
+  it("消費與退款分屬帳單／未出帳清單時 ID 仍區分，不互相覆蓋", () => {
+    const detail = (memo: string, amount: string) => ({
+      txDateMM: "10",
+      txDateDD: "05",
+      txMemo: memo,
+      txAmount: amount,
+      cardNoMask: "****4242",
+    });
+    const data = parseHncbApiData(
+      {
+        cardHome,
+        bills: [
+          {
+            billYear: 2026,
+            billMonth: 10,
+            paymentAmount: "500",
+            details: [detail("商店甲", "500")],
+          },
+        ],
+        unbilled: { details: [detail("商店退款", "-500")] },
+      },
+      now,
+    );
+    expect(data.bankTransactions.map((tx) => tx.sourceId).sort()).toEqual([
+      "hncb:card:tx:v3:4242:2026-10-05:500:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:0:credit",
+    ]);
+    expect(data.bankTransactions).toHaveLength(2);
   });
 
   it("12 月消費在 1 月帳單推回前一年，1 月繳款截止推次年", () => {
@@ -358,7 +388,7 @@ describe("華南 App API 信用卡解析", () => {
     expect(data.bankTransactions[0]).toMatchObject({
       authorizedAt: "2026-12-20",
       postedDate: "2026-12-22",
-      sourceId: "hncb:card:tx:v2:4242:2026-12-20:800:0",
+      sourceId: "hncb:card:tx:v3:4242:2026-12-20:800:0",
     });
     expect(data.creditCardBills[0]).toMatchObject({
       statementClosingDate: "2027-01-05",

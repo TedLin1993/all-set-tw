@@ -176,7 +176,9 @@ export async function syncHncb(
               );
             }
           },
-    ).sync(config, settings.sync_cursor ?? undefined);
+    ).sync(config, settings.sync_cursor ?? undefined, {
+      signal: env.syncSignal,
+    });
     const payloads = apiResult.payloads;
     result = {
       ...parseHncbApiData({

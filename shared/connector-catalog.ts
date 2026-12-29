@@ -189,7 +189,7 @@ export const connectorCatalog = {
     id: "sinopac",
     title: "永豐行動銀行",
     bankCode: "807",
-    connectionMode: "api_captcha_session",
+    connectionMode: "browser_captcha_session",
     scopes: ["all"],
     capabilities: [
       "bank_account",
@@ -322,7 +322,7 @@ export const connectorCatalog = {
     id: "hncb",
     title: "華南銀行",
     bankCode: "008",
-    connectionMode: "browser_captcha_session",
+    connectionMode: "api_captcha_session",
     scopes: ["all"],
     capabilities: [
       "bank_account",

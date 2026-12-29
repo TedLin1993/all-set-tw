@@ -47,6 +47,65 @@ merges AS (
 )`;
 
 /**
+ * 舊網銀 v2 交易序號是銀行列號，App API v3 是同卡同日同額出現序號，
+ * 兩者不相容。僅在同卡、同授權日、同簽名金額、同描述的舊／新筆數
+ * 完全相等時依序配對合併（唯一性檢查），筆數不等不合併，避免誤刪
+ * 真正的同額同日消費。分類、偏好與關聯由 mergeTransactionStatements
+ * 移至保留的 v3 交易。
+ */
+const HNCB_LEGACY_TRANSACTION_MERGES_CTE = `WITH legacy AS (
+  SELECT
+    t.id,
+    COALESCE(t.card_last4, '') AS card_key,
+    substr(t.authorized_at, 1, 10) AS day_key,
+    t.amount,
+    trim(t.description) AS desc_key,
+    ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
+        t.amount, trim(t.description)
+      ORDER BY t.id ASC
+    ) AS rn,
+    COUNT(*) OVER (
+      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
+        t.amount, trim(t.description)
+    ) AS cnt
+  FROM bank_transactions t
+  WHERE t.connector_id = 'hncb'
+    AND t.source_id LIKE 'hncb:card:tx:v2:%'
+),
+current_tx AS (
+  SELECT
+    t.id,
+    COALESCE(t.card_last4, '') AS card_key,
+    substr(t.authorized_at, 1, 10) AS day_key,
+    t.amount,
+    trim(t.description) AS desc_key,
+    ROW_NUMBER() OVER (
+      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
+        t.amount, trim(t.description)
+      ORDER BY t.id ASC
+    ) AS rn,
+    COUNT(*) OVER (
+      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
+        t.amount, trim(t.description)
+    ) AS cnt
+  FROM bank_transactions t
+  WHERE t.connector_id = 'hncb'
+    AND t.source_id LIKE 'hncb:card:tx:v3:%'
+),
+merges AS (
+  SELECT l.id AS old_id, c.id AS new_id
+  FROM legacy l
+  JOIN current_tx c
+    ON c.card_key = l.card_key
+    AND c.day_key = l.day_key
+    AND c.amount = l.amount
+    AND c.desc_key = l.desc_key
+    AND c.rn = l.rn
+    AND c.cnt = l.cnt
+)`;
+
+/**
  * 冪等收斂任何殘留的華南實體卡帳戶（credit:hncb:<last4>）至共用主帳戶。
  * 舊版以主要卡末四碼建帳戶（credit:hncb:<last4>），主要卡改變就多一個帳戶；
  * 收斂至歸戶帳戶 credit:hncb:main，避免資產頁重複計算負債。
@@ -69,6 +128,126 @@ export function reconcileHncbCreditAccountStatements(db: D1Database) {
       LIMIT 1
     )
   )`;
+
+  const mergeTransactionStatements = (cte: string) => [
+    `${cte}
+    INSERT INTO bank_transaction_preferences (
+      transaction_id, excluded_from_calculation, note, created_at, updated_at
+    )
+    SELECT m.new_id, p.excluded_from_calculation, p.note, p.created_at, p.updated_at
+    FROM merges m
+    JOIN bank_transaction_preferences p ON p.transaction_id = m.old_id
+    WHERE true
+    ON CONFLICT(transaction_id) DO UPDATE SET
+      excluded_from_calculation = COALESCE(
+        bank_transaction_preferences.excluded_from_calculation,
+        excluded.excluded_from_calculation
+      ),
+      note = CASE
+        WHEN bank_transaction_preferences.note IS NULL THEN excluded.note
+        WHEN excluded.note IS NULL OR excluded.note = bank_transaction_preferences.note
+          THEN bank_transaction_preferences.note
+        ELSE bank_transaction_preferences.note || char(10) || excluded.note
+      END,
+      updated_at = max(bank_transaction_preferences.updated_at, excluded.updated_at)`,
+    `${cte}
+    INSERT INTO classification_overrides (
+      id, target_type, target_id, category_id, created_at, updated_at
+    )
+    SELECT
+      'override:bank_transaction:' || m.new_id, 'bank_transaction',
+      m.new_id, o.category_id, o.created_at, o.updated_at
+    FROM merges m
+    JOIN classification_overrides o
+      ON o.target_type = 'bank_transaction' AND o.target_id = m.old_id
+    WHERE true
+    ON CONFLICT(target_type, target_id) DO NOTHING`,
+    `${cte}
+    INSERT OR IGNORE INTO ai_classifications (
+      transaction_id, category_id, probability, excluded_from_calculation,
+      input_hash, model, created_at, updated_at
+    )
+    SELECT
+      m.new_id, c.category_id, c.probability, c.excluded_from_calculation,
+      c.input_hash, c.model, c.created_at, c.updated_at
+    FROM merges m
+    JOIN ai_classifications c ON c.transaction_id = m.old_id`,
+    `${cte} ${MOVE_RECURRING_SOURCE}`,
+    `${cte}
+    UPDATE invoice_transaction_preferences
+    SET transaction_id = (
+      SELECT m.new_id FROM merges m WHERE m.old_id = invoice_transaction_preferences.transaction_id
+    )
+    WHERE transaction_id IN (SELECT old_id FROM merges)
+      AND (
+        decision <> 'linked'
+        OR (
+          NOT EXISTS (
+            SELECT 1
+            FROM invoice_transaction_preferences existing
+            JOIN merges m ON m.new_id = existing.transaction_id
+            WHERE existing.decision = 'linked'
+              AND m.old_id = invoice_transaction_preferences.transaction_id
+          )
+          AND (
+            SELECT COUNT(*)
+            FROM invoice_transaction_preferences peer
+            JOIN merges m ON m.old_id = peer.transaction_id
+            WHERE peer.decision = 'linked'
+              AND m.new_id = (
+                SELECT m2.new_id FROM merges m2 WHERE m2.old_id = invoice_transaction_preferences.transaction_id
+              )
+          ) = 1
+        )
+      )`,
+    `${cte}
+    UPDATE invoice_transaction_preferences
+    SET decision = 'separate', transaction_id = NULL
+    WHERE transaction_id IN (SELECT old_id FROM merges)`,
+    `${cte}
+    UPDATE bank_transactions
+    SET
+      transfer_peer_id = CASE
+        WHEN transfer_peer_id IN (SELECT old_id FROM merges) THEN (
+          SELECT CASE WHEN m.new_id = bank_transactions.id THEN NULL ELSE m.new_id END
+          FROM merges m WHERE m.old_id = bank_transactions.transfer_peer_id
+        )
+        ELSE transfer_peer_id
+      END,
+      matched_transaction_id = CASE
+        WHEN matched_transaction_id IN (SELECT old_id FROM merges) THEN (
+          SELECT CASE WHEN m.new_id = bank_transactions.id THEN NULL ELSE m.new_id END
+          FROM merges m WHERE m.old_id = bank_transactions.matched_transaction_id
+        )
+        ELSE matched_transaction_id
+      END
+    WHERE transfer_peer_id IN (SELECT old_id FROM merges)
+       OR matched_transaction_id IN (SELECT old_id FROM merges)`,
+    `${cte}
+    UPDATE bank_transactions
+    SET card_last4 = COALESCE(
+      card_last4,
+      (
+        SELECT old.card_last4
+        FROM merges m
+        JOIN bank_transactions old ON old.id = m.old_id
+        WHERE m.new_id = bank_transactions.id
+          AND old.card_last4 IS NOT NULL
+        ORDER BY old.updated_at DESC, old.id ASC
+        LIMIT 1
+      )
+    )
+    WHERE id IN (SELECT new_id FROM merges)`,
+    `${cte}
+    DELETE FROM bank_transaction_preferences WHERE transaction_id IN (SELECT old_id FROM merges)`,
+    `${cte}
+    DELETE FROM classification_overrides
+    WHERE target_type = 'bank_transaction' AND target_id IN (SELECT old_id FROM merges)`,
+    `${cte}
+    DELETE FROM ai_classifications WHERE transaction_id IN (SELECT old_id FROM merges)`,
+    `${cte}
+    DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
+  ];
 
   return [
     `INSERT OR IGNORE INTO bank_accounts (
@@ -107,123 +286,8 @@ export function reconcileHncbCreditAccountStatements(db: D1Database) {
           AND account_type = 'credit'
           AND source_id GLOB 'credit:hncb:[0-9][0-9][0-9][0-9]'
       )`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    INSERT INTO bank_transaction_preferences (
-      transaction_id, excluded_from_calculation, note, created_at, updated_at
-    )
-    SELECT m.new_id, p.excluded_from_calculation, p.note, p.created_at, p.updated_at
-    FROM merges m
-    JOIN bank_transaction_preferences p ON p.transaction_id = m.old_id
-    WHERE true
-    ON CONFLICT(transaction_id) DO UPDATE SET
-      excluded_from_calculation = COALESCE(
-        bank_transaction_preferences.excluded_from_calculation,
-        excluded.excluded_from_calculation
-      ),
-      note = CASE
-        WHEN bank_transaction_preferences.note IS NULL THEN excluded.note
-        WHEN excluded.note IS NULL OR excluded.note = bank_transaction_preferences.note
-          THEN bank_transaction_preferences.note
-        ELSE bank_transaction_preferences.note || char(10) || excluded.note
-      END,
-      updated_at = max(bank_transaction_preferences.updated_at, excluded.updated_at)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    INSERT INTO classification_overrides (
-      id, target_type, target_id, category_id, created_at, updated_at
-    )
-    SELECT
-      'override:bank_transaction:' || m.new_id, 'bank_transaction',
-      m.new_id, o.category_id, o.created_at, o.updated_at
-    FROM merges m
-    JOIN classification_overrides o
-      ON o.target_type = 'bank_transaction' AND o.target_id = m.old_id
-    WHERE true
-    ON CONFLICT(target_type, target_id) DO NOTHING`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    INSERT OR IGNORE INTO ai_classifications (
-      transaction_id, category_id, probability, excluded_from_calculation,
-      input_hash, model, created_at, updated_at
-    )
-    SELECT
-      m.new_id, c.category_id, c.probability, c.excluded_from_calculation,
-      c.input_hash, c.model, c.created_at, c.updated_at
-    FROM merges m
-    JOIN ai_classifications c ON c.transaction_id = m.old_id`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE} ${MOVE_RECURRING_SOURCE}`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    UPDATE invoice_transaction_preferences
-    SET transaction_id = (
-      SELECT m.new_id FROM merges m WHERE m.old_id = invoice_transaction_preferences.transaction_id
-    )
-    WHERE transaction_id IN (SELECT old_id FROM merges)
-      AND (
-        decision <> 'linked'
-        OR (
-          NOT EXISTS (
-            SELECT 1
-            FROM invoice_transaction_preferences existing
-            JOIN merges m ON m.new_id = existing.transaction_id
-            WHERE existing.decision = 'linked'
-              AND m.old_id = invoice_transaction_preferences.transaction_id
-          )
-          AND (
-            SELECT COUNT(*)
-            FROM invoice_transaction_preferences peer
-            JOIN merges m ON m.old_id = peer.transaction_id
-            WHERE peer.decision = 'linked'
-              AND m.new_id = (
-                SELECT m2.new_id FROM merges m2 WHERE m2.old_id = invoice_transaction_preferences.transaction_id
-              )
-          ) = 1
-        )
-      )`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    UPDATE invoice_transaction_preferences
-    SET decision = 'separate', transaction_id = NULL
-    WHERE transaction_id IN (SELECT old_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    UPDATE bank_transactions
-    SET
-      transfer_peer_id = CASE
-        WHEN transfer_peer_id IN (SELECT old_id FROM merges) THEN (
-          SELECT CASE WHEN m.new_id = bank_transactions.id THEN NULL ELSE m.new_id END
-          FROM merges m WHERE m.old_id = bank_transactions.transfer_peer_id
-        )
-        ELSE transfer_peer_id
-      END,
-      matched_transaction_id = CASE
-        WHEN matched_transaction_id IN (SELECT old_id FROM merges) THEN (
-          SELECT CASE WHEN m.new_id = bank_transactions.id THEN NULL ELSE m.new_id END
-          FROM merges m WHERE m.old_id = bank_transactions.matched_transaction_id
-        )
-        ELSE matched_transaction_id
-      END
-    WHERE transfer_peer_id IN (SELECT old_id FROM merges)
-       OR matched_transaction_id IN (SELECT old_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    UPDATE bank_transactions
-    SET card_last4 = COALESCE(
-      card_last4,
-      (
-        SELECT old.card_last4
-        FROM merges m
-        JOIN bank_transactions old ON old.id = m.old_id
-        WHERE m.new_id = bank_transactions.id
-          AND old.card_last4 IS NOT NULL
-        ORDER BY old.updated_at DESC, old.id ASC
-        LIMIT 1
-      )
-    )
-    WHERE id IN (SELECT new_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    DELETE FROM bank_transaction_preferences WHERE transaction_id IN (SELECT old_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    DELETE FROM classification_overrides
-    WHERE target_type = 'bank_transaction' AND target_id IN (SELECT old_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    DELETE FROM ai_classifications WHERE transaction_id IN (SELECT old_id FROM merges)`,
-    `${HNCB_DUPLICATE_TRANSACTIONS_CTE}
-    DELETE FROM bank_transactions WHERE id IN (SELECT old_id FROM merges)`,
+    ...mergeTransactionStatements(HNCB_DUPLICATE_TRANSACTIONS_CTE),
+    ...mergeTransactionStatements(HNCB_LEGACY_TRANSACTION_MERGES_CTE),
     `UPDATE bank_transactions
     SET account_id = '${HNCB_MAIN_ACCOUNT_ID}'
     WHERE connector_id = 'hncb'
@@ -342,6 +406,14 @@ export function reconcileHncbCreditAccountStatements(db: D1Database) {
     LIMIT 1`,
     `DELETE FROM bank_account_payment_accounts
     WHERE account_id IN (${LEGACY_HNCB_CARD_ACCOUNT_IDS_SQL})`,
+    `UPDATE recurring_expense_preferences
+    SET account_id = '${HNCB_MAIN_ACCOUNT_ID}'
+    WHERE account_id IN (${LEGACY_HNCB_CARD_ACCOUNT_IDS_SQL})
+      AND EXISTS (SELECT 1 FROM bank_accounts WHERE id = '${HNCB_MAIN_ACCOUNT_ID}')`,
+    `UPDATE manual_recurring_expenses
+    SET account_id = '${HNCB_MAIN_ACCOUNT_ID}'
+    WHERE account_id IN (${LEGACY_HNCB_CARD_ACCOUNT_IDS_SQL})
+      AND EXISTS (SELECT 1 FROM bank_accounts WHERE id = '${HNCB_MAIN_ACCOUNT_ID}')`,
     `UPDATE bank_accounts
     SET canonical_account_id = '${HNCB_MAIN_ACCOUNT_ID}'
     WHERE canonical_account_id IN (${LEGACY_HNCB_CARD_ACCOUNT_IDS_SQL})`,

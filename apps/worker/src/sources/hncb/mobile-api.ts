@@ -138,6 +138,8 @@ export interface HncbApiPayloads {
 export interface HncbApiSyncOptions {
   /** 帳單月份的基準時間（預設現在），供測試注入。 */
   now?: Date;
+  /** 整次同步取消訊號；取消後不再啟動登入或資料請求。 */
+  signal?: AbortSignal;
 }
 
 type HncbCredentials = Required<
@@ -194,6 +196,8 @@ export function classifyHncbApiError(error: unknown) {
 export interface HncbApiPrepareOptions {
   /** SYS0042 退避等待（wall-clock sleep，不耗 CPU）；供測試注入。 */
   sleep?: (ms: number) => Promise<void>;
+  /** 整次同步取消訊號。 */
+  signal?: AbortSignal;
 }
 
 /** 登入前 SYS0042 最多握手次數（含首次）；登入尚未送出，不扣登入額度。 */
@@ -210,7 +214,8 @@ export async function prepareHncbApiCaptcha(
     ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await prepareHncbApiCaptchaOnce(config, fetcher);
+      options.signal?.throwIfAborted();
+      return await prepareHncbApiCaptchaOnce(config, fetcher, options.signal);
     } catch (error) {
       // SYS0042 為登入前 session 逾時（App 顯示 before-login.session.timeout
       // 後 reloadApp 重來，2026-12-29 實測 homelogin 步驟回此碼，19:55 更
@@ -236,8 +241,9 @@ export async function prepareHncbApiCaptcha(
 async function prepareHncbApiCaptchaOnce(
   config: HncbApiConfig,
   fetcher: HncbFetch,
+  signal?: AbortSignal,
 ): Promise<HncbApiCaptchaChallenge> {
-  const session = new HncbIxteinSession(fetcher, config);
+  const session = new HncbIxteinSession(fetcher, config, signal);
   try {
     await session.bootstrap();
     const home = await session.callRsData(HOME_PATH, {});
@@ -280,7 +286,7 @@ export function createHncbApiConnector(
     async sync(
       config: HncbApiConfig,
       _cursor?: string,
-      _options: HncbApiSyncOptions = {},
+      syncOptions: HncbApiSyncOptions = {},
     ): Promise<SyncResult<never> & { payloads: HncbApiPayloads }> {
       const credentials = requireHncbApiCredentials(config);
       try {
@@ -299,9 +305,11 @@ export function createHncbApiConnector(
               "請輸入華南圖片中的四位數字驗證碼。",
             );
           }
+          syncOptions.signal?.throwIfAborted();
           const session = HncbIxteinSession.deserialize(
             config.pendingSession,
             fetcher,
+            syncOptions.signal,
           );
           return await loginAndFetch(session, credentials, config.captcha);
         }
@@ -310,11 +318,10 @@ export function createHncbApiConnector(
         let orgStringRejected = false;
         return await runAutoCaptchaAttempts(
           async () => {
-            const prepared = await prepareHncbApiCaptcha(
-              config,
-              fetcher,
-              options,
-            );
+            const prepared = await prepareHncbApiCaptcha(config, fetcher, {
+              ...options,
+              signal: syncOptions.signal ?? options.signal,
+            });
             let captcha: string;
             let source: "org_string" | "ocr";
             if (
@@ -340,9 +347,11 @@ export function createHncbApiConnector(
             }
             // 只記來源不記值，供日後分辨明文失效或 OCR 辨錯。
             logHncbApiEvent("captcha_source", { stage: "login", source });
+            syncOptions.signal?.throwIfAborted();
             const session = HncbIxteinSession.deserialize(
               prepared.pendingSession,
               fetcher,
+              syncOptions.signal,
             );
             try {
               return await loginAndFetch(session, credentials, captcha);
@@ -629,6 +638,7 @@ class HncbIxteinSession {
   constructor(
     private readonly fetcher: HncbFetch,
     config: Pick<HncbApiConfig, "deviceCode" | "randomNumber"> = {},
+    private readonly signal?: AbortSignal,
   ) {
     this.deviceCode = isNonEmptyString(config.deviceCode)
       ? config.deviceCode
@@ -638,7 +648,11 @@ class HncbIxteinSession {
       : crypto.randomUUID();
   }
 
-  static deserialize(serialized: string, fetcher: HncbFetch) {
+  static deserialize(
+    serialized: string,
+    fetcher: HncbFetch,
+    signal?: AbortSignal,
+  ) {
     let state: HncbSessionState;
     try {
       state = JSON.parse(serialized) as HncbSessionState;
@@ -662,10 +676,14 @@ class HncbIxteinSession {
         "華南驗證工作階段已失效，請重新取得圖形驗證碼。",
       );
     }
-    const session = new HncbIxteinSession(fetcher, {
-      deviceCode: state.deviceCode,
-      randomNumber: state.randomNumber,
-    });
+    const session = new HncbIxteinSession(
+      fetcher,
+      {
+        deviceCode: state.deviceCode,
+        randomNumber: state.randomNumber,
+      },
+      signal,
+    );
     session.accessToken = state.accessToken;
     session.fixNumberS = state.fixNumberS;
     session.enableChecksum = state.enableChecksum !== false;
@@ -763,6 +781,7 @@ class HncbIxteinSession {
   }
 
   async login(credentials: HncbCredentials, captcha: string) {
+    this.signal?.throwIfAborted();
     const envelope = await this.call(
       LOGIN_PATH,
       {
@@ -1038,9 +1057,15 @@ class HncbIxteinSession {
   ): Promise<Response> {
     let response: Response;
     try {
+      this.signal?.throwIfAborted();
       response = await this.fetcher(url, {
         ...init,
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal: this.signal
+          ? AbortSignal.any([
+              AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+              this.signal,
+            ])
+          : AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       });
     } catch (error) {
       logHncbApiEvent("request_failed", { stage });

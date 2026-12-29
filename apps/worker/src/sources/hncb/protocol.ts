@@ -565,7 +565,9 @@ function parseApiCardDetails(
   const transactions: ApiTransaction[] = [];
   // 序號只在同一份明細清單內遞增：同一筆交易同時出現在未出帳與帳單時
   // 兩邊序號一致，才能靠 sourceId 去重／配對；同日同額同卡多筆消費
-  // 第一筆沿用 :0、後續遞增，退款另計並以 :credit 區分撞號。
+  // 第一筆沿用 :0、後續遞增。退款固定加 :credit（即使與消費分屬不同
+  // 清單也不撞號）。v3 與舊網銀 v2（銀行列號）序號不相容，舊交易由
+  // repository 以唯一配對合併至 v3，避免重複計入。
   const occurrences = new Map<string, number>();
 
   for (const detail of details) {
@@ -578,7 +580,7 @@ function parseApiCardDetails(
       firstKnownLast4;
     // 銀行正數為消費（存為負數），負數為繳款／退款（存為正數）。
     const amount = -bankAmount;
-    const base = `hncb:card:tx:v2:${cardLast4}:${authorizedAt}:${Math.abs(amount)}`;
+    const base = `hncb:card:tx:v3:${cardLast4}:${authorizedAt}:${Math.abs(amount)}`;
     const bucket = `${base}|${amount > 0 ? "credit" : "spend"}`;
     const sequence = occurrences.get(bucket) ?? 0;
     occurrences.set(bucket, sequence + 1);
@@ -587,7 +589,7 @@ function parseApiCardDetails(
       (isUnbilled ? undefined : authorizedAt);
     transactions.push({
       accountId: HNCB_CREDIT_ACCOUNT_ID,
-      sourceId: `${base}:${sequence}`,
+      sourceId: `${base}:${sequence}${amount > 0 ? ":credit" : ""}`,
       authorizedAt,
       postedDate,
       description: maskApiText(
@@ -607,7 +609,6 @@ function parseApiCardDetails(
       },
     });
   }
-  distinguishUnnumberedCredits(transactions);
   return transactions;
 }
 

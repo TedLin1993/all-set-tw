@@ -372,6 +372,17 @@ describe("華南 App API 登入與抓取", () => {
     ).toBe(false);
   });
 
+  it("同步取消訊號已取消時不啟動任何銀行請求", async () => {
+    const server = createFakeHncbServer();
+    const connector = createHncbApiConnector(server.fetcher);
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      connector.sync(config, undefined, { signal: controller.signal }),
+    ).rejects.toThrow();
+    expect(server.requests).toHaveLength(0);
+  });
+
   it("單月帳單 VAL0014 略過該期，不中斷同步", async () => {
     const server = createFakeHncbServer({
       onAdapter: (path, envelope) => {
