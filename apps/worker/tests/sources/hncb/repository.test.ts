@@ -392,7 +392,7 @@ describe("華南舊版交易合併生命週期保護", () => {
     ]);
   });
 
-  it("描述連續空白正規化後相同才合併，筆數不等整組保留", async () => {
+  it("描述正規化（連續空白、HTML 跳脫字元）後相同才合併，筆數不等整組保留", async () => {
     await insertTx(
       "space-legacy",
       "hncb:card:tx:v2:4242:2026-05-08:800:1",
@@ -406,6 +406,21 @@ describe("華南舊版交易合併生命週期保護", () => {
       "2026-05-08",
       -800,
       "商店　  丁",
+    );
+    // 舊網銀由 HTML 取得名稱，保留跳脫字元；App API 為原文。
+    await insertTx(
+      "entity-legacy",
+      "hncb:card:tx:v2:4242:2026-05-09:850:1",
+      "2026-05-09",
+      -850,
+      "A&amp;B &lt;商店&gt; &amp;lt;",
+    );
+    await insertTx(
+      "entity-current",
+      "hncb:card:tx:v3:4242:2026-05-09:850:bill:2026-05:0",
+      "2026-05-09",
+      -850,
+      "A&B <商店> &lt;",
     );
     // 筆數不等：舊 1 筆、新 2 筆，無法確認對應，全部保留。
     await insertTx(
@@ -435,10 +450,96 @@ describe("華南舊版交易合併生命週期保護", () => {
       }),
     );
     expect(await txIds("2026-05-08")).toEqual(["space-current"]);
+    expect(await txIds("2026-05-09")).toEqual(["entity-current"]);
     expect(await txIds("2026-04-09")).toEqual([
       "count-current-0",
       "count-current-1",
       "count-legacy",
+    ]);
+  });
+
+  it("兩側都已連結發票時整組保留，解除其一後才合併", async () => {
+    // 同組兩筆消費，只有第一對的兩側都已連結發票。
+    for (const index of [0, 1]) {
+      await insertTx(
+        `invoice-legacy-${index}`,
+        `hncb:card:tx:v2:4242:2026-02-11:1100:${index + 1}`,
+        "2026-02-11",
+        -1100,
+        "商店庚",
+      );
+      await insertTx(
+        `invoice-current-${index}`,
+        `hncb:card:tx:v3:4242:2026-02-11:1100:bill:2026-02:${index}`,
+        "2026-02-11",
+        -1100,
+        "商店庚",
+      );
+    }
+    for (const [invoiceId, transactionId] of [
+      ["invoice-a", "invoice-legacy-0"],
+      ["invoice-b", "invoice-current-0"],
+    ]) {
+      await db.batch([
+        db
+          .prepare(
+            `INSERT INTO invoices
+              (id, connector_id, source_id, invoice_date, amount,
+               created_at, updated_at)
+             VALUES (?, 'einvoice', ?, '2026-02-11', 1100, ?, ?)`,
+          )
+          .bind(invoiceId, invoiceId, now, now),
+        db
+          .prepare(
+            `INSERT INTO invoice_transaction_preferences
+              (invoice_id, transaction_id, decision, created_at, updated_at)
+             VALUES (?, ?, 'linked', ?, ?)`,
+          )
+          .bind(invoiceId, transactionId, now, now),
+      ]);
+    }
+    const reconcile = () =>
+      db.batch(
+        reconcileHncbCreditAccountStatements(db, {
+          fetchedBillPeriods: ["2026-02"],
+        }),
+      );
+    const links = async () =>
+      (
+        await db
+          .prepare(
+            `SELECT invoice_id, transaction_id FROM invoice_transaction_preferences
+             WHERE decision = 'linked' ORDER BY invoice_id`,
+          )
+          .all()
+      ).results;
+
+    await reconcile();
+    expect(await txIds("2026-02-11")).toEqual([
+      "invoice-current-0",
+      "invoice-current-1",
+      "invoice-legacy-0",
+      "invoice-legacy-1",
+    ]);
+    expect(await links()).toEqual([
+      { invoice_id: "invoice-a", transaction_id: "invoice-legacy-0" },
+      { invoice_id: "invoice-b", transaction_id: "invoice-current-0" },
+    ]);
+
+    await db
+      .prepare(
+        `UPDATE invoice_transaction_preferences
+         SET decision = 'separate', transaction_id = NULL
+         WHERE invoice_id = 'invoice-b'`,
+      )
+      .run();
+    await reconcile();
+    expect(await txIds("2026-02-11")).toEqual([
+      "invoice-current-0",
+      "invoice-current-1",
+    ]);
+    expect(await links()).toEqual([
+      { invoice_id: "invoice-a", transaction_id: "invoice-current-0" },
     ]);
   });
 

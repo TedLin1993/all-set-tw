@@ -56,7 +56,9 @@ export type HncbLegacyMergeContext = {
   unbilledComplete?: boolean;
 };
 
-/** 描述正規化 SQL：全形空白／NBSP／tab 等換成一般空白，連續空白縮一格。 */
+/**
+ * 描述正規化 SQL：全形空白／NBSP／tab 等換成一般空白，連續空白縮一格。
+ */
 function normalizedDescriptionSql(column: string): string {
   let expr = `trim(${column})`;
   for (const code of [12288, 160, 9, 10, 13]) {
@@ -70,6 +72,22 @@ function normalizedDescriptionSql(column: string): string {
 }
 
 /**
+ * 還原舊網銀 HTML 留下的跳脫字元（例如 `&amp;`）。只用於舊版交易；
+ * App API 的描述已是原文，再還原會把不同名稱變成相同。
+ */
+function unescapedHtmlSql(expr: string): string {
+  // `&amp;` 最後還原，避免 `&amp;lt;` 被還原兩次。
+  for (const [entity, char] of [
+    ["&lt;", "<"],
+    ["&gt;", ">"],
+    ["&amp;", "&"],
+  ]) {
+    expr = `replace(${expr}, '${entity}', '${char}')`;
+  }
+  return expr;
+}
+
+/**
  * 舊版交易（網銀 v2 銀行列號、或未帶生命週期段的早期 v3）與新版 v3
  * （unbilled／bill:<期別> 段）序號不相容，同一筆消費會共存重複計入。
  * 合併必須同時滿足，避免把同日同額的另一筆消費誤刪：
@@ -78,10 +96,13 @@ function normalizedDescriptionSql(column: string): string {
  * - 本次同步確實取得對應清單：新已出帳的期別須在本次取得的帳單內，
  *   新未出帳須在未出帳清單確認完整時；帳單查詢失敗回空清單時不合併。
  * - 卡號末四碼可確認且相同、消費日、入帳日、簽名金額、幣別相同，
- *   描述正規化（連續空白含全形縮一格）後相同。
+ *   描述正規化（連續空白含全形縮一格，舊版另還原 HTML 跳脫字元）後相同。
  * - 群組兩側筆數完全相等才配對；筆數不等整組保留。配對依序號數值
  *   排序（同群組 ID 前綴相同，先比長度再比字串即數值序，列號 2 在
  *   10 之前），對齊銀行清單順序與新版出現序號。
+ * - 群組內沒有兩側都已連結發票的配對：每筆交易只能連結一張，合併會
+ *   清掉其中一個連結。整組保留，待使用者解除其一後再合併；只合併其餘
+ *   配對會使兩側筆數不等，之後無法收斂。
  * 分類、偏好與關聯由 mergeTransactionStatements 移至保留的新版交易。
  */
 function hncbLegacyTransactionMergesCte(
@@ -112,24 +133,29 @@ function hncbLegacyTransactionMergesCte(
       WHEN t.source_id LIKE '%:unbilled:%' THEN 'unbilled'
       ELSE 'billed'
     END`;
-  const fields = (state: string) => `
+  const fields = (state: string, description: string) => `
     t.id,
     t.source_id,
     t.card_last4 AS card_key,
     substr(t.authorized_at, 1, 10) AS day_key,
     t.amount,
     t.currency,
-    ${normalizedDescriptionSql("t.description")} AS desc_key,
+    ${description} AS desc_key,
     ${state} AS state_key,
     COALESCE(
       t.posted_date,
       CASE WHEN ${state} = 'billed'
         THEN substr(t.authorized_at, 1, 10) ELSE '' END
     ) AS posted_key`;
+  const description = normalizedDescriptionSql("t.description");
+  const linked = (id: string) => `EXISTS (
+        SELECT 1 FROM invoice_transaction_preferences
+        WHERE transaction_id = ${id} AND decision = 'linked'
+      )`;
   const partition = `PARTITION BY card_key, day_key, amount, currency,
         desc_key, state_key, posted_key`;
   return `WITH legacy_raw AS (
-  SELECT ${fields(stateSql)}
+  SELECT ${fields(stateSql, unescapedHtmlSql(description))}
   FROM bank_transactions t
   WHERE t.connector_id = 'hncb'
     AND t.card_last4 GLOB '[0-9][0-9][0-9][0-9]'
@@ -149,7 +175,7 @@ legacy AS (
   FROM legacy_raw
 ),
 current_raw AS (
-  SELECT ${fields(currentStateSql)},
+  SELECT ${fields(currentStateSql, description)},
     CASE
       WHEN ${currentStateSql} = 'unbilled' THEN ${unbilledEligible}
       ELSE ${billedEligible}
@@ -169,8 +195,12 @@ current_tx AS (
     COUNT(*) OVER (${partition}) AS cnt
   FROM current_raw
 ),
-merges AS (
-  SELECT l.id AS old_id, c.id AS new_id
+pairs AS (
+  SELECT l.id AS old_id, c.id AS new_id,
+    MAX(${linked("l.id")} AND ${linked("c.id")}) OVER (
+      PARTITION BY l.card_key, l.day_key, l.amount, l.currency,
+        l.desc_key, l.state_key, l.posted_key
+    ) AS has_invoice_conflict
   FROM legacy l
   JOIN current_tx c
     ON c.card_key = l.card_key
@@ -183,6 +213,9 @@ merges AS (
     AND c.rn = l.rn
     AND c.cnt = l.cnt
     AND c.eligible = 1
+),
+merges AS (
+  SELECT old_id, new_id FROM pairs WHERE has_invoice_conflict = 0
 )`;
 }
 
