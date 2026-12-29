@@ -309,7 +309,7 @@ describe("連線設定的憑證安全（隔離 D1）", () => {
     expect(
       await viewWith("tdcc", { session: { tokenId: "t" } }, false),
     ).toEqual(none);
-    for (const connectorId of ["esun", "taishin", "firstbank", "hncb"] as const)
+    for (const connectorId of ["esun", "taishin", "firstbank"] as const)
       expect(await viewWith(connectorId, { sessionCookies: "c" })).toEqual({
         ...none,
         sessionAvailable: true,
@@ -323,6 +323,8 @@ describe("連線設定的憑證安全（隔離 D1）", () => {
     ).toEqual({ ...none, sessionAvailable: true });
     expect(await viewWith("sinopac", { sessionCookies: "c" })).toEqual(none);
     expect(await viewWith("megabank", { sessionCookies: "c" })).toEqual(none);
+    // 華南預設 App API 不保存可沿用 session（瀏覽器 fallback 亦不回報）。
+    expect(await viewWith("hncb", { sessionCookies: "c" })).toEqual(none);
     expect(
       await viewWith("cathaybk", {
         sessionCookies: deviceCookie(Date.now() / 1000 + 3_600),

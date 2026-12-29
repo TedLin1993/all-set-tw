@@ -24,7 +24,7 @@ import { skbankConfigSchema } from "./skbank/protocol";
 import { obankConfigSchema } from "./obank/protocol";
 import { nextbankConfigSchema } from "./nextbank/protocol";
 import { firstbankConfigSchema } from "./firstbank/protocol";
-import { hncbConfigSchema } from "./hncb/protocol";
+import { hncbConfigSchema, hncbIdentityReset } from "./hncb/protocol";
 import { rakutenConfigSchema } from "./rakuten/protocol";
 import { kgibankConfigSchema } from "./kgibank/protocol";
 import { megabankConfigSchema } from "./megabank/protocol";
@@ -98,7 +98,7 @@ const connectorSessionDescriptors = {
   obank: noSession,
   nextbank: noSession,
   firstbank: browserCookieSession,
-  hncb: browserCookieSession,
+  hncb: noSession,
   rakuten: noSession,
   kgibank: noSession,
   megabank: noSession,
@@ -134,4 +134,5 @@ export const connectorIdentityResets: Partial<
   Record<ConnectorId, { fields: readonly string[]; reset: readonly string[] }>
 > = {
   ctbc: ctbcIdentityReset,
+  hncb: hncbIdentityReset,
 };
