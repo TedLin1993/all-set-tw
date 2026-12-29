@@ -36,8 +36,10 @@ export function flowAmountSign(flow: "income" | "expense", value: number) {
 export function formatCompactTwd(value: number) {
   if (moneyState.hidden) return "••••";
   const abs = Math.abs(value);
-  if (abs >= 100_000_000) return `${(value / 100_000_000).toFixed(1)}億`;
-  if (abs >= 10_000) return `${(value / 10_000).toFixed(0)}萬`;
+  // Round before choosing the unit, so 99,996,000 is 1.0億 and not 10000萬.
+  if (Math.round(abs / 10_000) >= 10_000)
+    return `${(value / 100_000_000).toFixed(1)}億`;
+  if (Math.round(abs) >= 10_000) return `${(value / 10_000).toFixed(0)}萬`;
   return formatNumber(Math.round(value));
 }
 
