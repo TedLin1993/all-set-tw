@@ -38,62 +38,49 @@ export const visibleBankTransactionFilter = and(
   sql`(${txn.status} <> 'pending' OR ${txn.matchedTransactionId} IS NULL)`,
 );
 
-// Alias-join selects keep sql`.as()` so D1 raw() column order matches Drizzle fields.
+// Drizzle 逐列轉換 sql`.as()` 的成本高於直接引用欄位，而這裡一次會讀數百筆；
+// 只有會與另一張表同名的欄位才用別名。
 const bankTransactionColumns = {
-  id: sql<string>`${txn.id}`.as("id"),
-  connectorId: sql<string>`${txn.connectorId}`.as("connectorId"),
-  accountId: sql<string>`${txn.accountId}`.as("accountId"),
+  id: txn.id,
+  connectorId: txn.connectorId,
+  accountId: txn.accountId,
   accountSourceId: sql<string>`${account.sourceId}`.as("accountSourceId"),
-  accountName: sql<string>`${account.accountName}`.as("accountName"),
-  cardLast4: sql<string | null>`${txn.cardLast4}`.as("cardLast4"),
-  cardName: sql<string | null>`${txn.cardName}`.as("cardName"),
-  institutionName: sql<string>`${account.institutionName}`.as(
-    "institutionName",
-  ),
-  accountType: sql<string>`${account.accountType}`.as("accountType"),
-  bankCode: sql<string>`${account.bankCode}`.as("bankCode"),
-  accountLast4: sql<string>`${account.accountLast4}`.as("accountLast4"),
-  sourceId: sql<string>`${txn.sourceId}`.as("sourceId"),
-  transferPeerId: sql<string | null>`${txn.transferPeerId}`.as(
-    "transferPeerId",
-  ),
-  postedDate: sql<string | null>`${txn.postedDate}`.as("postedDate"),
-  authorizedAt: sql<string | null>`${txn.authorizedAt}`.as("authorizedAt"),
-  amount: sql<number>`${txn.amount}`.as("amount"),
-  currency: sql<string>`${txn.currency}`.as("currency"),
-  description: sql<string | null>`${txn.description}`.as("description"),
-  counterparty: sql<string | null>`${txn.counterparty}`.as("counterparty"),
-  status: sql<"pending" | "posted">`${txn.status}`.as("status"),
-  effectiveDate: sql<string>`${txn.effectiveDate}`.as("effectiveDate"),
-  updatedAt: sql<string>`${txn.updatedAt}`.as("updatedAt"),
-  calculationPreference: sql<
-    number | null
-  >`${preference.excludedFromCalculation}`.as("calculationPreference"),
-  note: sql<string | null>`${preference.note}`.as("note"),
+  accountName: account.accountName,
+  cardLast4: txn.cardLast4,
+  cardName: txn.cardName,
+  institutionName: account.institutionName,
+  accountType: account.accountType,
+  bankCode: account.bankCode,
+  accountLast4: account.accountLast4,
+  sourceId: txn.sourceId,
+  transferPeerId: txn.transferPeerId,
+  postedDate: txn.postedDate,
+  authorizedAt: txn.authorizedAt,
+  amount: txn.amount,
+  currency: txn.currency,
+  description: txn.description,
+  counterparty: txn.counterparty,
+  status: sql<"pending" | "posted">`${txn.status}`,
+  effectiveDate: sql<string>`${txn.effectiveDate}`,
+  updatedAt: txn.updatedAt,
+  calculationPreference: preference.excludedFromCalculation,
+  note: preference.note,
 };
 
 const creditCardBillColumns = {
-  id: sql<string>`${bill.id}`.as("id"),
-  connectorId: sql<string>`${bill.connectorId}`.as("connectorId"),
-  accountId: sql<string>`${bill.accountId}`.as("accountId"),
+  id: bill.id,
+  connectorId: bill.connectorId,
+  accountId: bill.accountId,
   accountSourceId: sql<string>`${billAccount.sourceId}`.as("accountSourceId"),
-  sourceId: sql<string>`${bill.sourceId}`.as("sourceId"),
-  billingPeriod: sql<string>`${bill.billingPeriod}`.as("billingPeriod"),
-  statementAmount: sql<number | null>`${bill.statementAmount}`.as(
-    "statementAmount",
-  ),
-  minimumPayment: sql<number | null>`${bill.minimumPayment}`.as(
-    "minimumPayment",
-  ),
-  paidAmount: sql<number | null>`${bill.paidAmount}`.as("paidAmount"),
-  isPaid: sql<number | null>`${bill.isPaid}`.as("isPaid"),
-  paymentDueDate: sql<string | null>`${bill.paymentDueDate}`.as(
-    "paymentDueDate",
-  ),
-  statementClosingDate: sql<string | null>`${bill.statementClosingDate}`.as(
-    "statementClosingDate",
-  ),
-  currency: sql<string>`${bill.currency}`.as("currency"),
+  sourceId: bill.sourceId,
+  billingPeriod: bill.billingPeriod,
+  statementAmount: bill.statementAmount,
+  minimumPayment: bill.minimumPayment,
+  paidAmount: bill.paidAmount,
+  isPaid: bill.isPaid,
+  paymentDueDate: bill.paymentDueDate,
+  statementClosingDate: bill.statementClosingDate,
+  currency: bill.currency,
 };
 
 export type BankTransactionPageRow = {
@@ -178,17 +165,14 @@ export async function listBankAccounts(db: D1Database) {
       accountType: account.accountType,
       loanCategory: sql<
         "housing" | "personal" | "other" | null
-      >`${account.loanCategory}`.as("loanCategory"),
+      >`${account.loanCategory}`,
       loanInterestRate: account.loanInterestRate,
       currency: account.currency,
       openedDate: account.openedDate,
       maturityDate: account.maturityDate,
       bankCode: account.bankCode,
       accountLast4: account.accountLast4,
-      transactionsUnavailableReason:
-        sql<BankAccountTransactionsUnavailableReason | null>`${account.transactionsUnavailableReason}`.as(
-          "transactionsUnavailableReason",
-        ),
+      transactionsUnavailableReason: sql<BankAccountTransactionsUnavailableReason | null>`${account.transactionsUnavailableReason}`,
       balance: balance.balance,
       availableBalance: balance.availableBalance,
       paymentDueDate: balance.paymentDueDate,
@@ -196,7 +180,7 @@ export async function listBankAccounts(db: D1Database) {
       loanPaymentAmount: balance.loanPaymentAmount,
       loanPaymentStatus: sql<
         "scheduled" | "collection_incomplete" | null
-      >`${balance.loanPaymentStatus}`.as("loanPaymentStatus"),
+      >`${balance.loanPaymentStatus}`,
       loanInstallmentsPaid: balance.loanInstallmentsPaid,
       loanInstallmentsTotal: balance.loanInstallmentsTotal,
       asOfAt: balance.asOfAt,
@@ -450,9 +434,7 @@ export async function listPaymentAccountSources(db: D1Database) {
   return createDrizzle(db)
     .select({
       id: account.id,
-      autopayStatus: sql<
-        "enabled" | "none" | null
-      >`${account.autopayStatus}`.as("autopayStatus"),
+      autopayStatus: sql<"enabled" | "none" | null>`${account.autopayStatus}`,
       autopayBankCode: account.autopayBankCode,
       autopayAccountLast4: account.autopayAccountLast4,
       autopayAccountSourceId: account.autopayAccountSourceId,
