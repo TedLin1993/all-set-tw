@@ -56,7 +56,10 @@ export type HncbLegacyMergeContext = {
   unbilledComplete?: boolean;
 };
 
-/** 描述正規化 SQL：全形空白／NBSP／tab 等換成一般空白，連續空白縮一格。 */
+/**
+ * 描述正規化 SQL：全形空白／NBSP／tab 等換成一般空白，連續空白縮一格，
+ * 並還原舊網銀 HTML 留下的跳脫字元（例如 `&amp;`），與 App API 的原文一致。
+ */
 function normalizedDescriptionSql(column: string): string {
   let expr = `trim(${column})`;
   for (const code of [12288, 160, 9, 10, 13]) {
@@ -65,6 +68,14 @@ function normalizedDescriptionSql(column: string): string {
   // 連續空白逐次減半，5 次可縮掉 32 格以內的連續空白。
   for (let i = 0; i < 5; i += 1) {
     expr = `replace(${expr}, '  ', ' ')`;
+  }
+  // `&amp;` 最後還原，避免 `&amp;lt;` 被還原兩次。
+  for (const [entity, char] of [
+    ["&lt;", "<"],
+    ["&gt;", ">"],
+    ["&amp;", "&"],
+  ]) {
+    expr = `replace(${expr}, '${entity}', '${char}')`;
   }
   return expr;
 }
@@ -78,10 +89,12 @@ function normalizedDescriptionSql(column: string): string {
  * - 本次同步確實取得對應清單：新已出帳的期別須在本次取得的帳單內，
  *   新未出帳須在未出帳清單確認完整時；帳單查詢失敗回空清單時不合併。
  * - 卡號末四碼可確認且相同、消費日、入帳日、簽名金額、幣別相同，
- *   描述正規化（連續空白含全形縮一格）後相同。
+ *   描述正規化（連續空白含全形縮一格、還原 HTML 跳脫字元）後相同。
  * - 群組兩側筆數完全相等才配對；筆數不等整組保留。配對依序號數值
  *   排序（同群組 ID 前綴相同，先比長度再比字串即數值序，列號 2 在
  *   10 之前），對齊銀行清單順序與新版出現序號。
+ * - 兩側不得都已連結發票：每筆交易只能連結一張，合併會清掉其中一個
+ *   連結，因此兩筆都保留，待使用者解除其一後再合併。
  * 分類、偏好與關聯由 mergeTransactionStatements 移至保留的新版交易。
  */
 function hncbLegacyTransactionMergesCte(
@@ -183,6 +196,14 @@ merges AS (
     AND c.rn = l.rn
     AND c.cnt = l.cnt
     AND c.eligible = 1
+  WHERE NOT EXISTS (
+      SELECT 1 FROM invoice_transaction_preferences
+      WHERE transaction_id = l.id AND decision = 'linked'
+    )
+    OR NOT EXISTS (
+      SELECT 1 FROM invoice_transaction_preferences
+      WHERE transaction_id = c.id AND decision = 'linked'
+    )
 )`;
 }
 
