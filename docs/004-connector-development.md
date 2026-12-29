@@ -27,14 +27,14 @@ Catalog 的 `bankCode` 是直接存款銀行代碼的唯一來源：前端資產
 
 新增 connector 前先選擇最接近的連接模式：
 
-| Mode                      | 適用情境                                                 | 現有範例                                                       |
-| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------------- |
-| `api_credentials`         | 帳密或 API Key 呼叫外部 API，可自行更新 token            | 電子發票、中信、新光、聯邦 New New Bank、Binance、MAX          |
-| `api_captcha_session`     | App API 登入含 CAPTCHA，challenge 僅短暫加密保存         | 王道、兆豐銀行                                                 |
-| `api_device_otp`          | API 登入，首次裝置需要 OTP                               | 集保 e 存摺                                                    |
-| `browser_per_sync`        | 每次同步都以 Browser 擷取，可還原來源允許的認證狀態      | 國泰世華、永豐金證券                                           |
-| `browser_session`         | Browser 只負責登入，後續使用可復用的 HTTP session        | 玉山                                                           |
-| `browser_captcha_session` | Browser 登入含 CAPTCHA，可由 AI 或人工完成並復用 session | 永豐、台新、華南、第一銀行、凱基、台北富邦、遠東商銀、彰化銀行 |
+| Mode                      | 適用情境                                                 | 現有範例                                                 |
+| ------------------------- | -------------------------------------------------------- | -------------------------------------------------------- |
+| `api_credentials`         | 帳密或 API Key 呼叫外部 API，可自行更新 token            | 電子發票、中信、新光、聯邦 New New Bank、Binance、MAX    |
+| `api_captcha_session`     | App API 登入含 CAPTCHA，challenge 僅短暫加密保存         | 王道、兆豐銀行、華南銀行                                 |
+| `api_device_otp`          | API 登入，首次裝置需要 OTP                               | 集保 e 存摺                                              |
+| `browser_per_sync`        | 每次同步都以 Browser 擷取，可還原來源允許的認證狀態      | 國泰世華、永豐金證券                                     |
+| `browser_session`         | Browser 只負責登入，後續使用可復用的 HTTP session        | 玉山                                                     |
+| `browser_captcha_session` | Browser 登入含 CAPTCHA，可由 AI 或人工完成並復用 session | 永豐、台新、第一銀行、凱基、台北富邦、遠東商銀、彰化銀行 |
 
 不要為單一銀行建立新的通用框架。只有登入生命週期真的不同時才新增 mode，並同時補上 catalog 說明；新增核心風險時才擴充共同測試。
 
@@ -494,15 +494,14 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 ### 華南銀行
 
+- **App API（唯一路徑）**：網銀瀏覽器同步已移除（無登入方式切換、無瀏覽器 fallback、人機驗證警語與偵測一併移除）；catalog 為 `api_captcha_session`，舊設定中的瀏覽器 session 欄位解析時剔除、寫回時清除。`protocol.ts` 的舊 HTML 解析（`parseHncbData`）無生產路徑引用，保留供既有 persistence 測試 fixture 與上游合併相容，不再由同步呼叫。網銀登入頁 2026-12-28 改 Cloudflare Turnstile 後 Browser Run 拿不到 token，改走「華南銀行+」App API（Ixtein/MobileFirst 類 adapter，`mobile2.hncb.com.tw/imp-web/ixtein`）：oauth client_credentials → `main/init` 取 server 下發 AES 金鑰 → adapter 請求（AES-ECB 信封、MD5 checksum、Bearer、deviceCode、x-auth-token 輪替）→ 密碼登入（E2E DES+RSA 加密密碼、4 碼圖形驗證碼）。密碼登入不經 Keypasco 裝置綁定（僅快速/生物辨識登入使用）。App 內建 client secret 與版本常數註明來源（公開 APK 1.70.0）；`deviceCode`/`randomNumber` 首次同步在任何銀行請求前產生並持久化，換身分證/代號才重置、換密碼保留。登入驗證碼優先用 server 下發的明文（`captchaOrgString`），缺失時 OCR；明文被銀行明確拒絕時下一輪改走 OCR 不再信任明文（無 OCR 時退回明文），並以 `hncb_api_captcha_source` 記錄來源（`org_string`/`ocr`，不記值）。人工流程以 pendingSession（TTL 120 秒）接續；只有明確驗證碼錯誤才換圖重試（登入送出上限 3 次不變），帳密遭拒或結果不明不重送。快速登入設定 onboarding 未完成（actionId 10）時 server 擋資料交易（`mtxqu001` 回 `SYS0006`，2026-12-29 實測），比照 App「下次再設定」呼叫 `mhmot004/home`、`nexttime`（async）後直接查資料，刻意不呼叫 `pushnotificationsetting`／`pushnotificationresult`（無真實推播 token 註冊實測回 `NOS9999`，且不希望留下推播註冊副作用，2026-12-29 決策；onboarding 完成狀態未記錄，每次登入仍回 actionId 10），並以 `hncb_api_onboarding_step` 記錄每步 code；必要端點（首頁／台幣存款／信用卡總覽／未出帳）回 session 失效碼（`SYS0006` 等，2026-12-29 20:44 實測 `mtxqu001` 間歇回此碼、登出同碼）時不重新登入，短暫等待並回首頁 `mhmqu001/home` 刷新後重試該端點一次，記錄 `hncb_api_required_fetch_session_retry`，刷新或重試仍失效才回報一般連線失敗（`HncbSessionExpiredError` 繼承 `HncbConnectionError`，不標 `needs_user_action`，下次排程可直接再試，不停掉自動同步）；重複登入（actionId 9）自動送 `doublelogin` 一次，會踢掉其他裝置/網銀 session；首次開通/改代號/改密碼（actionId 3/4/5）回報需人工處理。新 deviceCode 首次登入是否觸發簡訊驗證未實測，出現時以 `needs_user_action` 停下。信用卡帳單比照 App 首查 `mccqu003/querybill` 送 `{billType, currentBill:true}` 不帶年月，以回傳當期帳單年月為錨點往回查（數值型年月、`fullQuery:false`，明細截斷才補 `fullQuery:true`）；不可先呼叫 `mccqu003/home` 猜錨點或用日曆當月猜測，2026-12-29 實測分別回 `VAL0022`/`VAL0014`，當期首查或單月查詢回 `VAL0014`/`VAL0022` 視為該期無帳單（首查回空帳單、單月略過該期），不中斷同步、已取得的存款照常寫入；明細截斷補查 `fullQuery` 回此碼或 session 失效時保留截斷版帳單；逐月查詢若 session 失效（`SYS0006` 等，2026-12-29 實測最後一期回 `SYS0006`）停止後續月份並保留已抓帳單，當期首查即失效回空帳單，附加區塊（外幣／貸款）同碼略過，其餘已抓資料照常完成同步。登入前 `home`/`homelogin` 回 `SYS0042` 為登入前 session 逾時（App 顯示 `before-login.session.timeout` 後 reload 重來，2026-12-29 實測，19:55 連續兩次導致同步失敗），此時登入尚未送出，退避 1 秒、2 秒後重新握手，最多握手三次；仍失敗照常回報，不送登入、不扣登入額度。同步結束比照 App `doLogout` 以 async 呼叫 `mhmot002/home`（空 rqData）登出：已登入才呼叫，成功與抓取失敗路徑都嘗試，登出失敗只記錄 `hncb_api_logout_result`，不影響同步結果、不重試登入。
+- **信用卡歸戶**：多張卡歸戶成單一帳戶 `credit:hncb:main`（比照玉山 `credit:esun:main`），卡別以交易 `card_last4` 區分，快照 sourceId 為 `snapshot:hncb:credit:main`。舊版以主要卡末四碼建的 `credit:hncb:<last4>` 帳戶由 `repository.ts` 的 `reconcileHncbCreditAccountStatements` 在同步寫入後冪等收斂合併（交易/帳單/快照/繳款帳戶關聯改指歸戶帳戶，重複交易保留配對與人工分類），主要卡改變不再多建帳戶。
+- **信用卡配對**：未出帳與帳單明細皆為 `posted`（未出帳標記 `raw.unbilled: true`）。`sync.ts` 以涵蓋 v2 與 v3 的 sourceId pattern 與卡號末四碼擷取，透過 `card-unbilled-write.ts` 在結帳後把已離開本次未出帳清單的舊列合併進本次取得的帳單列（`mergeIntoIncomingBilledOnly`）；帳單查詢失敗回空清單時保留舊列，不誤合併進既有同日同額已出帳的另一筆消費，已出帳列也不被晚到的未出帳重送降級。跨階段的明細序號或名稱不同不影響合併。未出帳頁抓取或解析未確認完整時（`cardUnbilledComplete: false`）僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。舊版交易（v2 銀行列號或未帶生命週期段的早期 v3）由 `repository.ts` 合併至新版 v3：只在同生命週期狀態（舊已出帳不合併進仍在未出帳清單的新交易）、本次確實取得對應清單（帳單期別為本次取得、未出帳確認完整）、卡號可確認且消費日／入帳日／金額／幣別相同、描述正規化後相同、群組兩側筆數相等時，依序號數值序配對；缺乏依據整組保留不強制合併。
+- **帳單應繳**：App API 以帳單 `paymentAmount` 為應繳總額、`paidAmount` 為已繳，負債 = max（應繳-已繳，0）+ 未出帳淨額；只有缺少應繳欄位時才以明細淨消費推算。新臺幣正數為消費（存為負數），負數為繳款或退款（存為正數）；未出帳只有退款或繳款時淨額為 0，仍寫入 0 元快照。
+- **交易識別**：App API 交易 sourceId 為 `hncb:card:tx:v3:<卡號末四碼>:<消費日>:<金額絕對值>:<生命週期段>:<序號>[:credit]`，生命週期段未出帳為 `unbilled`、帳單為 `bill:<期別>`（期別缺失時 `bill:unknown`），同卡同日同額的兩筆消費分屬未出帳與帳單或兩期帳單時不撞號；序號在同一清單的同卡同日同額同方向群組內從 0 遞增，退款／繳款固定加 `:credit` 區分方向（即使與消費分屬不同清單）。同一筆消費結帳後 ID 由 `unbilled` 段換成 `bill:<期別>` 段，靠未出帳跨 ID 合併銜接。商店名稱比照舊 HTML parser 把連續空白（含全形）縮成一格。舊網銀 v2 ID 為 `hncb:card:tx:v2:<卡號末四碼>:<消費日>:<金額絕對值>:<銀行列號>`，只有與消費撞號的退款加 `:credit`。
+- **無卡／無帳單**：未出帳回應只含 `noBill` 時仍照常查歷史帳單（可能有已結帳期別的應繳／已繳狀態要更新），存款照常解析。當期帳單首查回 `VAL0014`/`VAL0022` 視為無帳單，不使整次同步失敗。
+- **貸款**：App API 另抓貸款總覽（`mlnqu002`），sourceId 用帳號雜湊不露完整帳號，快照餘額為負數；外幣存款與貸款為附加資料，失敗略過該區塊但驗證類錯誤中止整次同步。
 - **存款**：只抓餘額，沒有交易明細；集保有同一帳戶（銀行代碼、末四碼與幣別相同）時以集保的餘額與交易為準，集保沒有的帳戶仍顯示華南的餘額。帳務總覽頁首的查詢時間（`YYYYMMDDHHmmss`，14 位數）不可當成帳號；先前誤建的帳戶由 migration `0092` 清除。沒有辨識出幣別（欄位空白或不在辨識清單內）且餘額為 0 的帳戶以 `inactive_at` 停用、不顯示，有餘額時照常顯示；既有帳戶由 migration `0095` 停用。
-- **信用卡配對**：未出帳與帳單明細皆為 `posted`（未出帳標記 `raw.unbilled: true`），v2 交易由 `sync.ts` 提供 sourceId 的卡號末四碼，透過 `card-unbilled-write.ts` 在結帳後合併進帳單列；跨階段的明細序號或名稱不同不影響合併。未出帳頁抓取或解析未確認完整時（`cardUnbilledComplete: false`）僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
-- **帳單應繳**：依序取「累積應繳金額」「本期應繳總額」「本期應繳金額」，值為「-」視為 0；明細表第一列「上期應繳總額」不可當成本期應繳。只有缺少應繳欄位時，才以明細淨消費推算（扣除繳款與退款，最低為 0）。新臺幣正數為消費（存為負數），負數為繳款或退款（存為正數）；未出帳只有退款或繳款時淨額為 0，仍寫入 0 元快照。
-- **交易識別**：sourceId 以金額絕對值組成，沒有序號時，同卡同日等額的消費與退款會撞號：消費沿用原 ID，只有撞號的退款或繳款加上 `:credit`。
-- **無卡**：未出帳回應只含明確無卡提示時，不再查歷史帳單，仍解析已取得的存款。
-- **人機驗證**：銀行自 2026 年 12 月 22 日起，在登入頁以 Cloudflare Turnstile 取代圖形驗證碼，用來防範自動登入。頁面有 Turnstile 且沒有圖形驗證碼時，在填入帳密前以 `HncbHumanVerificationError` 停止並說明原因，不重試，也不嘗試通過或繞過；自動與人工驗證碼流程都適用。設定頁在尚未同步或最近一次同步為 `failed` 時顯示提示，條件與[將來銀行](#將來銀行)相同；確認銀行恢復圖形驗證碼後應移除。既有 session 仍有效時照常同步，失效後就無法再自動登入。以下圖形驗證碼的規則只在銀行恢復時適用。
-- **登入頁載入**：遠端 Browser Run 可能停在 `chromewebdata/` 錯誤頁。修改登入頁載入方式前，先以 CDP 取樣確認實際停滯點；`setRequestInterception`、`setJavaScriptEnabled(false)` 與 `document.write` 移植都已確認不可行。輔助用的 Worker `fetch` 必須設定 `AbortSignal.timeout`。導覽在 Puppeteer timeout 之外另設 6 秒硬逾時。
-- **登入失敗**：表單或驗證碼沒出現時，記錄導覽狀態與失敗請求的網路錯誤，自動同步依共用政策重開，最多三次準備；只有明確的驗證碼錯誤才重試 OCR，結果不明不重送帳密。驗證碼準備限 35 秒、同步限 120 秒，逾時先清理 Browser session（最多另需四秒）再回報；自動同步的 session 閒置期限為 60 秒，人工驗證碼保留 150 秒。
-- 分頁必須常駐 dialog 自動關閉 handler，否則未預期的 `alert` 會凍結頁面；送出登入時另有 handler 記錄訊息供成敗分類。
 
 ### 第一銀行
 

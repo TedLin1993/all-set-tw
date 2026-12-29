@@ -45,10 +45,9 @@ import {
   FubonVerificationRequiredError,
 } from "../../../src/sources/fubon/connector";
 import {
-  HncbBrowserCapacityError,
   HncbConnectionError,
   HncbVerificationRequiredError,
-} from "../../../src/sources/hncb/connector";
+} from "../../../src/sources/hncb/mobile-api";
 import {
   KgibankBrowserCapacityError,
   KgibankConnectionError,
@@ -272,11 +271,6 @@ const cases: Array<[string, unknown, Expected]> = [
     "taishin stage",
     new TaishinSyncStageError("login" as never, new Error("x")),
     { status: 502, code: "TAISHIN_CONNECTION_FAILED" },
-  ],
-  [
-    "hncb busy",
-    new HncbBrowserCapacityError("x", 3),
-    { status: 429, code: "HNCB_BROWSER_BUSY", retryAfterSeconds: 3 },
   ],
   [
     "hncb connection",

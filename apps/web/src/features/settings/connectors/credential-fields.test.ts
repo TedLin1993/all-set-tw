@@ -44,3 +44,15 @@ describe("credential select 欄位", () => {
     );
   });
 });
+
+describe("華南 App API 設定欄位", () => {
+  it("沒有登入方式選項，catalog 為 api_captcha_session", () => {
+    const hncb = connectorCatalog.hncb;
+    expect(hncb.connectionMode).toBe("api_captcha_session");
+    expect(hncb.credentialFields.map((field) => field.key)).toEqual([
+      "userId",
+      "account",
+      "password",
+    ]);
+  });
+});

@@ -22,10 +22,9 @@ import {
   FubonVerificationRequiredError,
 } from "../../../src/sources/fubon/connector";
 import {
-  HncbBrowserCapacityError,
   HncbConnectionError,
   HncbVerificationRequiredError,
-} from "../../../src/sources/hncb/connector";
+} from "../../../src/sources/hncb/mobile-api";
 import {
   KgibankBrowserCapacityError,
   KgibankConnectionError,
@@ -140,12 +139,6 @@ const cases: Array<[ConnectorId, string, unknown, Expected]> = [
     "unknown",
     new Error("boom"),
     failed("TAISHIN_CONNECTION_FAILED"),
-  ],
-  [
-    "hncb",
-    "busy",
-    new HncbBrowserCapacityError("x", 3),
-    busy("HNCB_BROWSER_BUSY"),
   ],
   [
     "hncb",

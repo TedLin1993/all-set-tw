@@ -153,6 +153,10 @@ function mergeUnbilledCardStatements(
  *   未佔用的帳單列，避免把同日同額、仍在未出帳清單中的另一筆新消費誤合併。
  * - `mergeAcrossIds = false`（用於未出帳與帳單天生共用 ID 的來源如台北富邦）：
  *   不做跨 ID 合併，保留同日同額不同序號的各自更新。
+ * - `mergeIntoIncomingBilledOnly = true`（華南）：只合併進本次同步實際
+ *   取得的帳單列。帳單查詢失敗回空清單時，不把已離開未出帳清單的舊列
+ *   誤合併進既有的同日同額已出帳列（可能是另一筆消費）；保留舊列，
+ *   下次取得帳單時再合併。既有已出帳列也不會搶先佔用配對名額。
  */
 export async function prepareUnbilledCardWrite(
   db: D1Database,
@@ -163,6 +167,7 @@ export async function prepareUnbilledCardWrite(
     cardId: (row: CardTransactionRow) => string | undefined;
     encryptedConfig?: string;
     mergeAcrossIds?: boolean;
+    mergeIntoIncomingBilledOnly?: boolean;
   },
 ) {
   const mergeAcrossIds = options.mergeAcrossIds ?? true;
@@ -333,6 +338,16 @@ export async function prepareUnbilledCardWrite(
         Boolean(options.cardId(row)),
     )
     .map(candidate);
+  const incomingBilledIds = new Set(
+    preparedRecords
+      .filter(
+        (record) =>
+          record.entityType === "bank_transaction" &&
+          record.payload.connector_id === connectorId &&
+          !isUnbilledCardRow(record.payload as CardTransactionRow),
+      )
+      .map((record) => record.recordKey),
+  );
   const billedCandidates = rows
     .filter(
       (row) =>
@@ -340,6 +355,8 @@ export async function prepareUnbilledCardWrite(
         !isUnbilledCardRow(row) &&
         !billedWithMergedSources.has(row.id) &&
         !legacyMatchedTargets.has(row.id) &&
+        (!options.mergeIntoIncomingBilledOnly ||
+          incomingBilledIds.has(row.id)) &&
         Boolean(options.cardId(row)),
     )
     .map(candidate);

@@ -47,7 +47,11 @@ import {
   type ChbPayloads,
 } from "../../../src/sources/chb/protocol";
 import { deactivateMissingChbLoanAccountsStatement } from "../../../src/sources/chb/repository";
-import { parseHncbData } from "../../../src/sources/hncb/protocol";
+import {
+  parseHncbData,
+  hncbCardLast4FromSourceId,
+  HNCB_CARD_TX_SOURCE_PATTERN,
+} from "../../../src/sources/hncb/protocol";
 import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
 import { parseMegabankData } from "../../../src/sources/megabank/protocol";
 import {
@@ -2170,6 +2174,137 @@ describe("同步資料完整性（隔離 D1）", () => {
     );
     expect(novHncbRows).toHaveLength(2);
     expect(novHncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
+    expect(
+      (await db.prepare("PRAGMA foreign_key_check").all()).results,
+    ).toEqual([]);
+  });
+
+  it("華南 v3 未出帳配對：已出帳不被重送降級，舊 v2 未出帳合併進 v3 帳單", async () => {
+    const account = bankAccountRecord(
+      "hncb",
+      { sourceId: "credit:hncb:main", accountType: "credit", currency: "TWD" },
+      now,
+    );
+    const makeTx = (
+      sourceId: string,
+      day: string,
+      amount: number,
+      description: string,
+      unbilled?: boolean,
+    ) =>
+      bankTransactionRecord(
+        "hncb",
+        {
+          accountId: "credit:hncb:main",
+          sourceId,
+          authorizedAt: day,
+          postedDate: unbilled ? undefined : day,
+          amount,
+          currency: "TWD",
+          description,
+          status: "posted",
+          cardLast4: "4242",
+          raw: unbilled ? { unbilled: true } : {},
+        },
+        now,
+      );
+    // 與 sync.ts 相同的配對設定：pattern 與 cardId 同時涵蓋 v2、v3，
+    // 只合併進本次取得的帳單列。
+    const write = async (records: SyncWriteRecord[]) => {
+      const prepared = await prepareUnbilledCardWrite(db, "hncb", records, {
+        sourcePattern: HNCB_CARD_TX_SOURCE_PATTERN,
+        cardId: (row) => hncbCardLast4FromSourceId(row.source_id),
+        mergeIntoIncomingBilledOnly: true,
+      });
+      await persistStagedSyncWrite(db, prepared);
+    };
+    const hncbRows = async (day: string) =>
+      (await listBankTransactions(db, 50)).filter(
+        (row) => row.connectorId === "hncb" && row.authorizedAt === day,
+      );
+
+    // 1. 已出帳 v3 帳單列，之後同 ID 未出帳重送不得降級覆寫。
+    const billedV3 = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "2026-10-05",
+      -500,
+      "商店甲",
+    );
+    await write([account, billedV3]);
+    const resentUnbilledSameId = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "2026-10-05",
+      -500,
+      "商店甲",
+      true,
+    );
+    await write([resentUnbilledSameId]);
+    let rows = await hncbRows("2026-10-05");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.postedDate).toBe("2026-10-05");
+    const storedBilled = await db
+      .prepare("SELECT raw_payload FROM bank_transactions WHERE id = ?")
+      .bind(billedV3.recordKey)
+      .first<{ raw_payload: string }>();
+    expect(JSON.parse(storedBilled!.raw_payload)).not.toMatchObject({
+      unbilled: true,
+    });
+
+    // 2. 舊 v2 未出帳結帳後以 v3 帳單 ID 回來（商店名稱不同）：
+    //    離開未出帳清單後合併進本次帳單列，不重複計入。
+    const legacyUnbilled = makeTx(
+      "hncb:card:tx:v2:4242:2026-10-06:600:7",
+      "2026-10-06",
+      -600,
+      "商店乙舊名",
+      true,
+    );
+    await write([legacyUnbilled]);
+    const billedV3Next = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-06:600:bill:2026-10:0",
+      "2026-10-06",
+      -600,
+      "商店乙",
+    );
+    await write([billedV3Next]);
+    rows = await hncbRows("2026-10-06");
+    expect(rows.map((row) => row.id)).toEqual([billedV3Next.recordKey]);
+
+    // 3. 同卡同日同額：A 已出帳、B 未出帳；帳單查詢失敗回空清單
+    //    （本次只有未出帳清單且 B 已離開）時，不把 B 誤合併進 A。
+    const billedA = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-07:700:bill:2026-10:0",
+      "2026-10-07",
+      -700,
+      "商店丙",
+    );
+    const unbilledB = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-07:700:unbilled:0",
+      "2026-10-07",
+      -700,
+      "商店丁",
+      true,
+    );
+    await write([billedA, unbilledB]);
+    expect(await hncbRows("2026-10-07")).toHaveLength(2);
+    // 下次未出帳清單已無 B、帳單也查不到（空清單）：兩筆都保留。
+    await write([]);
+    rows = await hncbRows("2026-10-07");
+    expect(rows.map((row) => row.id).sort()).toEqual(
+      [billedA.recordKey, unbilledB.recordKey].sort(),
+    );
+    // 之後取得 B 的帳單列，B 才合併進去，A 不受影響。
+    const billedB = makeTx(
+      "hncb:card:tx:v3:4242:2026-10-07:700:bill:2026-11:0",
+      "2026-10-07",
+      -700,
+      "商店丁",
+    );
+    await write([billedB]);
+    rows = await hncbRows("2026-10-07");
+    expect(rows.map((row) => row.id).sort()).toEqual(
+      [billedA.recordKey, billedB.recordKey].sort(),
+    );
     expect(
       (await db.prepare("PRAGMA foreign_key_check").all()).results,
     ).toEqual([]);
