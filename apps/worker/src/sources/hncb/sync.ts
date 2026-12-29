@@ -1,6 +1,5 @@
 import type { SyncEnv } from "../../features/sync/execution";
 import { prepareUnbilledCardWrite } from "../../features/sync/card-unbilled-write";
-import type { Env } from "../../platform/env";
 import type { SyncTrigger } from "../../db";
 import type { SyncOutcome } from "../../features/sync/types";
 import { NeedsUserActionError } from "../../features/sync/errors";
@@ -11,7 +10,13 @@ import {
 } from "../../features/sync/config";
 import { decryptJson, encryptJson } from "../../platform/crypto";
 import { configEncryptionKey } from "../../platform/config";
-import { parseHncbApiData, parseHncbConfig, type HncbData } from "./protocol";
+import {
+  parseHncbApiData,
+  parseHncbConfig,
+  hncbCardLast4FromSourceId,
+  HNCB_CARD_TX_SOURCE_PATTERN,
+  type HncbData,
+} from "./protocol";
 import {
   createHncbApiConnector,
   prepareHncbApiCaptcha,
@@ -112,7 +117,7 @@ export async function prepareHncbCaptchaSession(env: SyncEnv) {
 }
 
 export async function syncHncb(
-  env: Env,
+  env: SyncEnv,
   trigger: SyncTrigger,
   overrides: HncbSyncOverrides = {},
 ): Promise<SyncOutcome> {
@@ -269,17 +274,26 @@ export async function syncHncb(
     connectorId,
     records,
     {
-      sourcePattern: "hncb:card:tx:v2:%",
-      cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+      // 同時涵蓋 v2 與 v3，防降級與跨 ID 合併才對新舊交易都有效。
+      sourcePattern: HNCB_CARD_TX_SOURCE_PATTERN,
+      cardId: (row) => hncbCardLast4FromSourceId(row.source_id),
       // 未出帳頁抓取或解析未確認完整時，僅寫入帳單、不做跨 ID 合併，避免誤刪既有未出帳列。
       mergeAcrossIds: result.cardUnbilledComplete === true,
+      // 只合併進本次取得的帳單列：帳單查詢失敗回空清單時，保留已離開
+      // 未出帳的舊列，不誤合併進既有同日同額已出帳的另一筆消費。
+      mergeIntoIncomingBilledOnly: true,
     },
   );
   const newRecords = await persistStagedSyncWrite(env.DB, {
     records: prepared.records,
     afterPromoteStatements: [
       ...prepared.afterPromoteStatements,
-      ...reconcileHncbCreditAccountStatements(env.DB),
+      ...reconcileHncbCreditAccountStatements(env.DB, {
+        // 舊版交易只合併進本次確實取得的清單：帳單須為本次取得的期別，
+        // 未出帳須確認完整；缺乏依據時保留原交易不強制合併。
+        fetchedBillPeriods: creditCardBills.map((bill) => bill.billingPeriod),
+        unbilledComplete: result.cardUnbilledComplete === true,
+      }),
       ...reconcileHncbSingleCardSummaryAccountStatements(env.DB),
       ...(bankAccounts.length > 0
         ? [linkCanonicalBankAccountsStatement(env.DB)]

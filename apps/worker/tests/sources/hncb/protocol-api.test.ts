@@ -5,7 +5,7 @@ import {
   parseHncbApiData,
 } from "../../../src/sources/hncb/protocol";
 
-// 合成 App API fixture（結構依 impl-spec §4，金額與編號皆為假資料）。
+// 合成 App API fixture（金額與編號皆為假資料）。
 const now = new Date("2026-11-02T15:00:00Z");
 
 describe("華南 App API config schema", () => {
@@ -322,9 +322,9 @@ describe("華南 App API 信用卡解析", () => {
     );
 
     expect(data.bankTransactions.map((tx) => tx.sourceId)).toEqual([
-      "hncb:card:tx:v3:4242:2026-10-05:500:0",
-      "hncb:card:tx:v3:4242:2026-10-05:500:1",
-      "hncb:card:tx:v3:4242:2026-10-05:500:0:credit",
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:1",
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0:credit",
     ]);
   });
 
@@ -352,10 +352,99 @@ describe("華南 App API 信用卡解析", () => {
       now,
     );
     expect(data.bankTransactions.map((tx) => tx.sourceId).sort()).toEqual([
-      "hncb:card:tx:v3:4242:2026-10-05:500:0",
-      "hncb:card:tx:v3:4242:2026-10-05:500:0:credit",
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:unbilled:0:credit",
     ]);
     expect(data.bankTransactions).toHaveLength(2);
+  });
+
+  it("同卡同日同額兩筆消費分屬帳單／未出帳時都保留", () => {
+    const detail = (memo: string) => ({
+      txDateMM: "10",
+      txDateDD: "05",
+      txMemo: memo,
+      txAmount: "500",
+      cardNoMask: "****4242",
+    });
+    const data = parseHncbApiData(
+      {
+        cardHome,
+        bills: [
+          {
+            billYear: 2026,
+            billMonth: 10,
+            paymentAmount: "500",
+            details: [detail("商店甲")],
+          },
+        ],
+        unbilled: { details: [detail("商店乙")] },
+      },
+      now,
+    );
+    expect(data.bankTransactions).toHaveLength(2);
+    expect(data.bankTransactions.map((tx) => tx.sourceId).sort()).toEqual([
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:unbilled:0",
+    ]);
+    expect(data.bankTransactions.reduce((sum, tx) => sum + tx.amount, 0)).toBe(
+      -1000,
+    );
+  });
+
+  it("同卡同日同額兩筆消費分屬兩期帳單時都保留", () => {
+    const detail = (memo: string) => ({
+      txDateMM: "10",
+      txDateDD: "05",
+      txMemo: memo,
+      txAmount: "500",
+      cardNoMask: "****4242",
+    });
+    const data = parseHncbApiData(
+      {
+        cardHome,
+        bills: [
+          {
+            billYear: 2026,
+            billMonth: 11,
+            paymentAmount: "500",
+            details: [detail("商店乙")],
+          },
+          {
+            billYear: 2026,
+            billMonth: 10,
+            paymentAmount: "500",
+            details: [detail("商店甲")],
+          },
+        ],
+      },
+      now,
+    );
+    expect(data.bankTransactions).toHaveLength(2);
+    expect(data.bankTransactions.map((tx) => tx.sourceId).sort()).toEqual([
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-10:0",
+      "hncb:card:tx:v3:4242:2026-10-05:500:bill:2026-11:0",
+    ]);
+  });
+
+  it("商店名稱連續空白（含全形）縮成一格，比照舊 HTML parser", () => {
+    const data = parseHncbApiData(
+      {
+        cardHome,
+        unbilled: {
+          details: [
+            {
+              txDateMM: "10",
+              txDateDD: "25",
+              txMemo: "  商店　 甲\t\t分店  ",
+              txAmount: "400",
+              cardNoMask: "****4242",
+            },
+          ],
+        },
+      },
+      now,
+    );
+    expect(data.bankTransactions[0]?.description).toBe("商店 甲 分店");
   });
 
   it("12 月消費在 1 月帳單推回前一年，1 月繳款截止推次年", () => {
@@ -388,7 +477,7 @@ describe("華南 App API 信用卡解析", () => {
     expect(data.bankTransactions[0]).toMatchObject({
       authorizedAt: "2026-12-20",
       postedDate: "2026-12-22",
-      sourceId: "hncb:card:tx:v3:4242:2026-12-20:800:0",
+      sourceId: "hncb:card:tx:v3:4242:2026-12-20:800:bill:2027-01:0",
     });
     expect(data.creditCardBills[0]).toMatchObject({
       statementClosingDate: "2027-01-05",

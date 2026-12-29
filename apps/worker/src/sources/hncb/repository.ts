@@ -47,51 +47,127 @@ merges AS (
 )`;
 
 /**
- * 舊網銀 v2 交易序號是銀行列號，App API v3 是同卡同日同額出現序號，
- * 兩者不相容。僅在同卡、同授權日、同簽名金額、同描述的舊／新筆數
- * 完全相等時依序配對合併（唯一性檢查），筆數不等不合併，避免誤刪
- * 真正的同額同日消費。分類、偏好與關聯由 mergeTransactionStatements
- * 移至保留的 v3 交易。
+ * 舊版交易合併的本次同步證據：只有本次確實取得的清單才能作為合併
+ * 依據。帳單期別為本次取得的帳單；未出帳須確認完整。未提供證據時
+ * 不合併任何舊版交易（保留原交易，下次取得清單時再合併）。
  */
-const HNCB_LEGACY_TRANSACTION_MERGES_CTE = `WITH legacy AS (
-  SELECT
+export type HncbLegacyMergeContext = {
+  fetchedBillPeriods?: readonly string[];
+  unbilledComplete?: boolean;
+};
+
+/** 描述正規化 SQL：全形空白／NBSP／tab 等換成一般空白，連續空白縮一格。 */
+function normalizedDescriptionSql(column: string): string {
+  let expr = `trim(${column})`;
+  for (const code of [12288, 160, 9, 10, 13]) {
+    expr = `replace(${expr}, char(${code}), ' ')`;
+  }
+  // 連續空白逐次減半，5 次可縮掉 32 格以內的連續空白。
+  for (let i = 0; i < 5; i += 1) {
+    expr = `replace(${expr}, '  ', ' ')`;
+  }
+  return expr;
+}
+
+/**
+ * 舊版交易（網銀 v2 銀行列號、或未帶生命週期段的早期 v3）與新版 v3
+ * （unbilled／bill:<期別> 段）序號不相容，同一筆消費會共存重複計入。
+ * 合併必須同時滿足，避免把同日同額的另一筆消費誤刪：
+ * - 同生命週期狀態：舊已出帳不合併進仍在未出帳清單的新交易，反之亦然；
+ *   結帳轉換由 card-unbilled-write 的 mergeAcrossIds 處理，不在此跨狀態配對。
+ * - 本次同步確實取得對應清單：新已出帳的期別須在本次取得的帳單內，
+ *   新未出帳須在未出帳清單確認完整時；帳單查詢失敗回空清單時不合併。
+ * - 卡號末四碼可確認且相同、消費日、入帳日、簽名金額、幣別相同，
+ *   描述正規化（連續空白含全形縮一格）後相同。
+ * - 群組兩側筆數完全相等才配對；筆數不等整組保留。配對依序號數值
+ *   排序（同群組 ID 前綴相同，先比長度再比字串即數值序，列號 2 在
+ *   10 之前），對齊銀行清單順序與新版出現序號。
+ * 分類、偏好與關聯由 mergeTransactionStatements 移至保留的新版交易。
+ */
+function hncbLegacyTransactionMergesCte(
+  context: HncbLegacyMergeContext,
+): string {
+  const periods = [
+    ...new Set(
+      (context.fetchedBillPeriods ?? []).filter((period) =>
+        /^\d{4}-\d{2}$/.test(period),
+      ),
+    ),
+  ];
+  const billedEligible =
+    periods.length > 0
+      ? `substr(t.source_id, instr(t.source_id, ':bill:') + 6, 7) IN (${periods
+          .map((period) => `'${period}'`)
+          .join(", ")})`
+      : "0";
+  const unbilledEligible = context.unbilledComplete ? "1" : "0";
+  const stateSql = `CASE
+      WHEN t.status = 'pending' THEN 'unbilled'
+      WHEN json_valid(COALESCE(t.raw_payload, '{}'))
+        AND json_extract(t.raw_payload, '$.unbilled') = 1 THEN 'unbilled'
+      ELSE 'billed'
+    END`;
+  // 新版狀態以 ID 生命週期段為準；舊版無此段，依 status／raw.unbilled。
+  const currentStateSql = `CASE
+      WHEN t.source_id LIKE '%:unbilled:%' THEN 'unbilled'
+      ELSE 'billed'
+    END`;
+  const fields = (state: string) => `
     t.id,
-    COALESCE(t.card_last4, '') AS card_key,
+    t.source_id,
+    t.card_last4 AS card_key,
     substr(t.authorized_at, 1, 10) AS day_key,
     t.amount,
-    trim(t.description) AS desc_key,
-    ROW_NUMBER() OVER (
-      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
-        t.amount, trim(t.description)
-      ORDER BY t.id ASC
-    ) AS rn,
-    COUNT(*) OVER (
-      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
-        t.amount, trim(t.description)
-    ) AS cnt
+    t.currency,
+    ${normalizedDescriptionSql("t.description")} AS desc_key,
+    ${state} AS state_key,
+    COALESCE(
+      t.posted_date,
+      CASE WHEN ${state} = 'billed'
+        THEN substr(t.authorized_at, 1, 10) ELSE '' END
+    ) AS posted_key`;
+  const partition = `PARTITION BY card_key, day_key, amount, currency,
+        desc_key, state_key, posted_key`;
+  return `WITH legacy_raw AS (
+  SELECT ${fields(stateSql)}
   FROM bank_transactions t
   WHERE t.connector_id = 'hncb'
-    AND t.source_id LIKE 'hncb:card:tx:v2:%'
+    AND t.card_last4 GLOB '[0-9][0-9][0-9][0-9]'
+    AND (
+      t.source_id LIKE 'hncb:card:tx:v2:%'
+      OR (
+        t.source_id LIKE 'hncb:card:tx:v3:%'
+        AND t.source_id NOT LIKE '%:unbilled:%'
+        AND t.source_id NOT LIKE '%:bill:%'
+      )
+    )
+),
+legacy AS (
+  SELECT *,
+    ROW_NUMBER() OVER (${partition} ORDER BY length(source_id), source_id) AS rn,
+    COUNT(*) OVER (${partition}) AS cnt
+  FROM legacy_raw
+),
+current_raw AS (
+  SELECT ${fields(currentStateSql)},
+    CASE
+      WHEN ${currentStateSql} = 'unbilled' THEN ${unbilledEligible}
+      ELSE ${billedEligible}
+    END AS eligible
+  FROM bank_transactions t
+  WHERE t.connector_id = 'hncb'
+    AND t.card_last4 GLOB '[0-9][0-9][0-9][0-9]'
+    AND t.source_id LIKE 'hncb:card:tx:v3:%'
+    AND (
+      t.source_id LIKE '%:unbilled:%'
+      OR t.source_id LIKE '%:bill:%'
+    )
 ),
 current_tx AS (
-  SELECT
-    t.id,
-    COALESCE(t.card_last4, '') AS card_key,
-    substr(t.authorized_at, 1, 10) AS day_key,
-    t.amount,
-    trim(t.description) AS desc_key,
-    ROW_NUMBER() OVER (
-      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
-        t.amount, trim(t.description)
-      ORDER BY t.id ASC
-    ) AS rn,
-    COUNT(*) OVER (
-      PARTITION BY COALESCE(t.card_last4, ''), substr(t.authorized_at, 1, 10),
-        t.amount, trim(t.description)
-    ) AS cnt
-  FROM bank_transactions t
-  WHERE t.connector_id = 'hncb'
-    AND t.source_id LIKE 'hncb:card:tx:v3:%'
+  SELECT *,
+    ROW_NUMBER() OVER (${partition} ORDER BY length(source_id), source_id) AS rn,
+    COUNT(*) OVER (${partition}) AS cnt
+  FROM current_raw
 ),
 merges AS (
   SELECT l.id AS old_id, c.id AS new_id
@@ -100,17 +176,25 @@ merges AS (
     ON c.card_key = l.card_key
     AND c.day_key = l.day_key
     AND c.amount = l.amount
+    AND c.currency = l.currency
     AND c.desc_key = l.desc_key
+    AND c.state_key = l.state_key
+    AND c.posted_key = l.posted_key
     AND c.rn = l.rn
     AND c.cnt = l.cnt
+    AND c.eligible = 1
 )`;
+}
 
 /**
  * 冪等收斂任何殘留的華南實體卡帳戶（credit:hncb:<last4>）至共用主帳戶。
  * 舊版以主要卡末四碼建帳戶（credit:hncb:<last4>），主要卡改變就多一個帳戶；
  * 收斂至歸戶帳戶 credit:hncb:main，避免資產頁重複計算負債。
  */
-export function reconcileHncbCreditAccountStatements(db: D1Database) {
+export function reconcileHncbCreditAccountStatements(
+  db: D1Database,
+  legacyMergeContext: HncbLegacyMergeContext = {},
+) {
   const billColumnFill = (column: string) => `${column} = COALESCE(
     ${column},
     (
@@ -287,7 +371,9 @@ export function reconcileHncbCreditAccountStatements(db: D1Database) {
           AND source_id GLOB 'credit:hncb:[0-9][0-9][0-9][0-9]'
       )`,
     ...mergeTransactionStatements(HNCB_DUPLICATE_TRANSACTIONS_CTE),
-    ...mergeTransactionStatements(HNCB_LEGACY_TRANSACTION_MERGES_CTE),
+    ...mergeTransactionStatements(
+      hncbLegacyTransactionMergesCte(legacyMergeContext),
+    ),
     `UPDATE bank_transactions
     SET account_id = '${HNCB_MAIN_ACCOUNT_ID}'
     WHERE connector_id = 'hncb'

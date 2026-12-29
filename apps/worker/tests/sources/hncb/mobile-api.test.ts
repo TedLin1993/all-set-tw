@@ -4,6 +4,8 @@ import { describe, expect, it, vi } from "vitest";
 import {
   HncbConnectionError,
   HncbCredentialRejectedError,
+  HncbSessionExpiredError,
+  HncbVerificationRequiredError,
   createHncbApiConnector,
   decryptHncbIxteinData,
   encryptHncbIxteinData,
@@ -401,6 +403,41 @@ describe("華南 App API 登入與抓取", () => {
     });
     expect(result.payloads.creditCardBills).toHaveLength(2);
     expect(result.payloads.loans?.marker).toBe("/mln/mlnqu002/home");
+  });
+
+  it.each(["VAL0014", "VAL0022"])(
+    "當期首查 %s 視為無帳單，不中斷同步且存款照常取得",
+    async (code) => {
+      const server = createFakeHncbServer({
+        onAdapter: (path, envelope) => {
+          if (path === "/mcc/mccqu003/querybill") {
+            const rqData = envelope.rqData as JsonRecord;
+            if (rqData.currentBill === true) {
+              return { code, desc: "查無此期帳單", rsData: {} };
+            }
+          }
+          return undefined;
+        },
+      });
+      const connector = createHncbApiConnector(server.fetcher);
+      const result = await connector.sync(config, undefined, {
+        now: new Date(2026, 11, 29),
+      });
+      expect(result.payloads.creditCardBills).toEqual([]);
+      expect(result.payloads.depositOverview).toBeTruthy();
+      expect(result.payloads.loans?.marker).toBe("/mln/mlnqu002/home");
+    },
+  );
+
+  it("SYS0006 session 失效屬一般連線失敗，不需使用者處理", () => {
+    const error = new HncbSessionExpiredError("session 失效", "SYS0006");
+    expect(error).toBeInstanceOf(HncbConnectionError);
+    expect(error).not.toBeInstanceOf(HncbVerificationRequiredError);
+    expect(error.toSyncError()).toEqual({
+      status: 502,
+      code: "HNCB_CONNECTION_FAILED",
+    });
+    expect(error.toSyncError().needsUserAction).toBeUndefined();
   });
 
   it("帳單逐月 SYS0006 保留已抓帳單完成同步，不中斷", async () => {

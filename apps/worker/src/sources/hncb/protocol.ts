@@ -51,6 +51,19 @@ export type HncbConfig = z.infer<typeof hncbConfigSchema>;
  */
 export const HNCB_CREDIT_ACCOUNT_ID = "credit:hncb:main";
 
+/**
+ * 華南信用卡交易 source_id 查詢範圍：同時涵蓋舊網銀 v2 與 App API v3，
+ * 未出帳防降級與跨 ID 合併才不會漏掉任一版本。卡號末四碼固定在版本段後，
+ * v3 的生命週期段（unbilled／bill:<期別>）在其後，不影響擷取。
+ */
+export const HNCB_CARD_TX_SOURCE_PATTERN = "hncb:card:tx:%";
+
+export function hncbCardLast4FromSourceId(
+  sourceId: string,
+): string | undefined {
+  return sourceId.match(/^hncb:card:tx:v[23]:(\d{4}):/)?.[1];
+}
+
 export function parseHncbConfig(config: unknown): HncbConfig {
   return hncbConfigSchema.parse(config);
 }
@@ -123,7 +136,7 @@ export function parseHncbData(
 
 /**
  * App API（Ixtein adapter）回應 payload；各欄位為對應交易 rsData 的寬鬆
- * unknown，parser 內安全取欄位。欄位來源見 hncb-app-probe/impl-spec.md §4：
+ * unknown，parser 內安全取欄位。各欄位對應 App API 交易：
  * - `depositHome`：mtxqu001 home（`accountDataList`）
  * - `foreignDepositHome`：mfxqu001 home（`accountDatas`）
  * - `cardHome`：mccqu001 home（`creditCards`、應繳摘要）
@@ -547,7 +560,15 @@ function parseApiBillRecord(
     noBill: apiBool(record.noBill),
     hasDetails: details !== undefined,
     transactions: details
-      ? parseApiCardDetails(details, anchor, isUnbilled, fallbackLast4)
+      ? parseApiCardDetails(
+          details,
+          anchor,
+          isUnbilled,
+          fallbackLast4,
+          // 生命週期段區分同一筆消費所在的清單：未出帳固定 unbilled，
+          // 帳單帶期別。期別缺失時用 unknown，仍與未出帳區分。
+          isUnbilled ? "unbilled" : `bill:${period || "unknown"}`,
+        )
       : [],
   };
 }
@@ -557,17 +578,20 @@ function parseApiCardDetails(
   anchor: MonthAnchor,
   isUnbilled: boolean,
   fallbackLast4: string,
+  lifecycle: string,
 ): ApiTransaction[] {
   const firstKnownLast4 =
     details
       .map((detail) => extractApiCardLast4(detail.cardNoMask ?? detail.cardNo))
       .find((last4): last4 is string => Boolean(last4)) ?? fallbackLast4;
   const transactions: ApiTransaction[] = [];
-  // 序號只在同一份明細清單內遞增：同一筆交易同時出現在未出帳與帳單時
-  // 兩邊序號一致，才能靠 sourceId 去重／配對；同日同額同卡多筆消費
-  // 第一筆沿用 :0、後續遞增。退款固定加 :credit（即使與消費分屬不同
-  // 清單也不撞號）。v3 與舊網銀 v2（銀行列號）序號不相容，舊交易由
-  // repository 以唯一配對合併至 v3，避免重複計入。
+  // sourceId 含生命週期段（unbilled／bill:<期別>）：同卡同日同額的兩筆
+  // 消費分屬未出帳與帳單、或兩期帳單時不會撞號被 dedupe 刪掉一筆。
+  // 序號在同一份清單的同卡同日同額同方向群組內從 0 遞增；退款固定加
+  // :credit 區分方向。同一筆消費結帳後 ID 由 unbilled 段換成 bill 段，
+  // 靠 card-unbilled-write 的 mergeAcrossIds 合併（只合併已離開本次
+  // 未出帳清單的舊列進本次取得的帳單列）。v3 與舊網銀 v2（銀行列號）
+  // 序號不相容，舊交易由 repository 在同生命週期狀態下配對合併。
   const occurrences = new Map<string, number>();
 
   for (const detail of details) {
@@ -580,7 +604,7 @@ function parseApiCardDetails(
       firstKnownLast4;
     // 銀行正數為消費（存為負數），負數為繳款／退款（存為正數）。
     const amount = -bankAmount;
-    const base = `hncb:card:tx:v3:${cardLast4}:${authorizedAt}:${Math.abs(amount)}`;
+    const base = `hncb:card:tx:v3:${cardLast4}:${authorizedAt}:${Math.abs(amount)}:${lifecycle}`;
     const bucket = `${base}|${amount > 0 ? "credit" : "spend"}`;
     const sequence = occurrences.get(bucket) ?? 0;
     occurrences.set(bucket, sequence + 1);
@@ -592,8 +616,10 @@ function parseApiCardDetails(
       sourceId: `${base}:${sequence}${amount > 0 ? ":credit" : ""}`,
       authorizedAt,
       postedDate,
-      description: maskApiText(
-        apiText(detail.txMemo ?? detail.description ?? detail.memo),
+      description: normalizeApiDescription(
+        maskApiText(
+          apiText(detail.txMemo ?? detail.description ?? detail.memo),
+        ),
       ),
       amount,
       currency: "TWD",
@@ -954,6 +980,14 @@ function validApiDate(value: string): string | undefined {
     date.getUTCDate() === day
     ? value
     : undefined;
+}
+
+/**
+ * 比照舊 HTML parser 的 stripTags：連續空白（含全形空白、NBSP、tab）
+ * 縮成一格並去頭尾，讓同一筆消費的 v2／v3 描述可直接比對合併。
+ */
+function normalizeApiDescription(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
 }
 
 /** 明細說明中的長數字串（帳號／卡號）遮罩為末四碼。 */

@@ -26,9 +26,8 @@ export {
 
 /**
  * 華南銀行+ App（tw.com.hncb.nmbank 1.70.0）Ixtein API client。
- * 協定來源：公開 APK assets/www 靜態逆向與唯讀握手實測（oauth + main/init），
- * 見 workspace hncb-app-probe/impl-spec.md。登入後資料端點尚未以真實帳號驗證，
- * 欄位格式以 App bundle 靜態分析為準。
+ * 協定來源：公開 APK assets/www 靜態逆向、唯讀握手實測（oauth +
+ * main/init），以及真實帳號同步驗證的登入後資料端點欄位格式。
  */
 const HNCB_SERVER_URL = "https://mobile2.hncb.com.tw/imp-web/ixtein";
 const HNCB_CLIENT_ID = "ebank";
@@ -218,8 +217,8 @@ export async function prepareHncbApiCaptcha(
       return await prepareHncbApiCaptchaOnce(config, fetcher, options.signal);
     } catch (error) {
       // SYS0042 為登入前 session 逾時（App 顯示 before-login.session.timeout
-      // 後 reloadApp 重來，2026-12-29 實測 homelogin 步驟回此碼，19:55 更
-      // 連續兩次）。此時登入尚未送出，退避後重新握手是安全的；最多握手
+      // 後 reloadApp 重來，實測 homelogin 步驟會回此碼且可能連續發生）。
+      // 此時登入尚未送出，退避後重新握手是安全的；最多握手
       // 三次，仍失敗就照常回報，不送登入、不扣登入額度。
       if (
         !(error instanceof HncbAdapterRejectedError) ||
@@ -445,12 +444,14 @@ async function loginAndFetchOnce(
  * {billType, currentBill:true} 不帶年月，由回傳 billData 的
  * billYear/billMonth 產生可選月份清單（數值型），選月查詢送
  * fullQuery:false，明細截斷（moreDataFlag）才補 fullQuery:true。
- * 不可先呼叫 mccqu003/home 猜錨點、更不可用日曆當月猜測：
- * 2026-12-29 實測 home 錨點後 querybill 先回 VAL0022、改數值型後
- * 回 VAL0014。單月 VAL0014/VAL0022 視為該期無帳單略過。
- * 逐月查詢若 session 失效（SYS0006 等，2026-12-29 實測最後一期
- * 回 SYS0006），停止後續月份並保留已抓帳單，不中斷整次同步；
- * 當期首查即失效時回空帳單，其餘已抓資料照常完成同步。
+ * 不可先呼叫 mccqu003/home 猜錨點、更不可用日曆當月猜測：實測
+ * home 錨點後 querybill 先回 VAL0022、改數值型後回 VAL0014。
+ * VAL0014/VAL0022 視為該期無帳單：當期首查回此碼（沒有帳單或
+ * 沒有信用卡的使用者可能遇到）回空帳單，其餘已抓資料照常寫入；
+ * 逐月查詢回此碼略過該期。逐月查詢若 session 失效（SYS0006 等），
+ * 停止後續月份並保留已抓帳單，不中斷整次同步；當期首查即失效
+ * 時回空帳單。明細截斷補查 fullQuery 失敗時保留已取得的截斷版
+ * 帳單，不因補查失敗丟掉整期。
  */
 async function fetchCreditCardBills(
   session: HncbIxteinSession,
@@ -463,7 +464,8 @@ async function fetchCreditCardBills(
       { newTxn: true },
     );
   } catch (error) {
-    if (error instanceof HncbSessionExpiredError) {
+    if (error instanceof HncbSessionExpiredError || isNoBillError(error)) {
+      // 首查無帳單或 session 失效：回空帳單，存款等已抓資料照常完成。
       logHncbApiEvent("bill_month_skipped", {
         stage: "mccqu003",
         code: error.code,
@@ -495,7 +497,12 @@ async function fetchCreditCardBills(
         { newTxn: true },
       );
     } catch (error) {
-      if (!(error instanceof HncbSessionExpiredError)) throw error;
+      if (
+        !(error instanceof HncbSessionExpiredError) &&
+        !isNoBillError(error)
+      ) {
+        throw error;
+      }
       logHncbApiEvent("bill_month_skipped", {
         stage: "mccqu003",
         code: error.code,
@@ -518,18 +525,37 @@ async function fetchCreditCardBills(
         { newTxn: true },
       );
       if (recordAt(bill, "billData").moreDataFlag === true) {
-        bill = await session.callRsData(
-          CREDIT_CARD_BILL_PATH,
-          { billType: "1", billYear: year, billMonth: month, fullQuery: true },
-          { newTxn: true },
-        );
+        try {
+          bill = await session.callRsData(
+            CREDIT_CARD_BILL_PATH,
+            {
+              billType: "1",
+              billYear: year,
+              billMonth: month,
+              fullQuery: true,
+            },
+            { newTxn: true },
+          );
+        } catch (error) {
+          if (
+            !(error instanceof HncbSessionExpiredError) &&
+            !isNoBillError(error)
+          ) {
+            throw error;
+          }
+          // 補查失敗保留截斷版帳單；session 失效時後續月份也不再查。
+          logHncbApiEvent("bill_month_skipped", {
+            stage: "mccqu003",
+            code: error.code,
+          });
+          bills.push(bill);
+          if (error instanceof HncbSessionExpiredError) break;
+          continue;
+        }
       }
       bills.push(bill);
     } catch (error) {
-      if (
-        error instanceof HncbAdapterRejectedError &&
-        (error.code === "VAL0014" || error.code === "VAL0022")
-      ) {
+      if (isNoBillError(error)) {
         logHncbApiEvent("bill_month_skipped", {
           stage: "mccqu003",
           code: error.code,
@@ -549,6 +575,14 @@ async function fetchCreditCardBills(
   return bills;
 }
 
+/** VAL0014／VAL0022：該期查無帳單，視為空帳單而非同步失敗。 */
+function isNoBillError(error: unknown): error is HncbAdapterRejectedError {
+  return (
+    error instanceof HncbAdapterRejectedError &&
+    (error.code === "VAL0014" || error.code === "VAL0022")
+  );
+}
+
 /** adapter 信封 code 非 0000；保留 code 供呼叫端分類（如 VAL0022 無此期帳單）。 */
 class HncbAdapterRejectedError extends HncbConnectionError {
   constructor(
@@ -564,12 +598,13 @@ const SESSION_REFRESH_DELAY_MS = 1_500;
 
 /**
  * 必要端點（首頁／台幣存款／信用卡總覽／未出帳）回 session 失效碼
- * （SYS0006 等）時，2026-12-29 實測同一流程時好時壞：11:29 全通、
- * 20:44 登入與 mhmqu001 正常但 mtxqu001 回 SYS0006，登出同碼，
- * 屬 onboarding 完成狀態在 server 端尚未生效的間歇現象，非帳密問題。
- * 不重新登入（避免重複登入踢 session 與鎖定風險），改比照 App
- * gotoHomePage 回首頁刷新（mhmqu001/home）並短暫等待後重試該端點
- * 一次；刷新或重試仍失效才照常回報 session 失效。
+ * （SYS0006 等）時，實測同一流程時好時壞：登入與首頁正常但資料
+ * 端點回 SYS0006、登出同碼，屬 onboarding 完成狀態在 server 端
+ * 尚未生效的間歇現象，非帳密問題。不重新登入（避免重複登入踢
+ * session 與鎖定風險），改比照 App gotoHomePage 回首頁刷新
+ * （mhmqu001/home）並短暫等待後重試該端點一次；刷新或重試仍
+ * 失效才回報一般連線失敗（HncbSessionExpiredError），讓下次
+ * 排程再試，不停掉自動同步。
  */
 async function requiredRsData(
   session: HncbIxteinSession,
@@ -608,12 +643,9 @@ async function optionalRsData(
   try {
     return await session.callRsData(path, rqData, { newTxn: true });
   } catch (error) {
-    // session 失效時略過附加區塊，保留已抓資料完成同步；其餘需使用者
-    // 處理的錯誤（帳密／驗證）仍中止整次同步。
-    if (
-      error instanceof HncbVerificationRequiredError &&
-      !(error instanceof HncbSessionExpiredError)
-    ) {
+    // session 失效屬一般連線失敗，略過附加區塊保留已抓資料完成同步；
+    // 需使用者處理的錯誤（帳密／驗證）仍中止整次同步。
+    if (error instanceof HncbVerificationRequiredError) {
       throw error;
     }
     logHncbApiEvent("optional_fetch_failed", { stage: pageIdOf(path) });
@@ -912,7 +944,7 @@ class HncbIxteinSession {
    * sendAndReceiveAsync 送 nexttime（不論成功與否都進下一頁），
    * 之後直接回首頁查資料。刻意不呼叫 pushnotificationsetting／
    * pushnotificationresult：無真實推播 token 註冊會回 NOS9999，
-   * 且不希望在 server 留下推播註冊副作用（2026-12-29 決策）。
+   * 且不希望在 server 留下推播註冊副作用。
    * onboarding 完成狀態未記錄，每次登入仍回 actionId 10。
    */
   private async skipOnboarding(): Promise<void> {
@@ -1078,8 +1110,9 @@ class HncbIxteinSession {
       throw new HncbConnectionError("華南銀行服務暫時無法連線。");
     }
     if (response.status === 401) {
-      throw new HncbVerificationRequiredError(
+      throw new HncbSessionExpiredError(
         "華南銀行登入工作階段已失效，請重新同步。",
+        "401",
       );
     }
     if (!response.ok) {
@@ -1220,7 +1253,7 @@ function isCredentialMessage(text: string): boolean {
 }
 
 /**
- * captchaImgString 格式未經登入實測確認，支援 data URL、含 mime 前綴的
+ * captchaImgString 支援 data URL、含 mime 前綴的
  * base64 與純 base64 三種形式；無法解析時丟 ConnectionError。
  */
 function parseCaptchaImage(value: unknown): {
