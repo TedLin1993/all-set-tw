@@ -413,14 +413,14 @@ describe("華南舊版交易合併生命週期保護", () => {
       "hncb:card:tx:v2:4242:2026-05-09:850:1",
       "2026-05-09",
       -850,
-      "A&amp;B &lt;商店&gt;",
+      "A&amp;B &lt;商店&gt; &amp;lt;",
     );
     await insertTx(
       "entity-current",
       "hncb:card:tx:v3:4242:2026-05-09:850:bill:2026-05:0",
       "2026-05-09",
       -850,
-      "A&B <商店>",
+      "A&B <商店> &lt;",
     );
     // 筆數不等：舊 1 筆、新 2 筆，無法確認對應，全部保留。
     await insertTx(
@@ -458,24 +458,27 @@ describe("華南舊版交易合併生命週期保護", () => {
     ]);
   });
 
-  it("兩側都已連結發票時保留雙方，解除其一後才合併", async () => {
-    await insertTx(
-      "invoice-legacy",
-      "hncb:card:tx:v2:4242:2026-02-11:1100:1",
-      "2026-02-11",
-      -1100,
-      "商店庚",
-    );
-    await insertTx(
-      "invoice-current",
-      "hncb:card:tx:v3:4242:2026-02-11:1100:bill:2026-02:0",
-      "2026-02-11",
-      -1100,
-      "商店庚",
-    );
+  it("兩側都已連結發票時整組保留，解除其一後才合併", async () => {
+    // 同組兩筆消費，只有第一對的兩側都已連結發票。
+    for (const index of [0, 1]) {
+      await insertTx(
+        `invoice-legacy-${index}`,
+        `hncb:card:tx:v2:4242:2026-02-11:1100:${index + 1}`,
+        "2026-02-11",
+        -1100,
+        "商店庚",
+      );
+      await insertTx(
+        `invoice-current-${index}`,
+        `hncb:card:tx:v3:4242:2026-02-11:1100:bill:2026-02:${index}`,
+        "2026-02-11",
+        -1100,
+        "商店庚",
+      );
+    }
     for (const [invoiceId, transactionId] of [
-      ["invoice-a", "invoice-legacy"],
-      ["invoice-b", "invoice-current"],
+      ["invoice-a", "invoice-legacy-0"],
+      ["invoice-b", "invoice-current-0"],
     ]) {
       await db.batch([
         db
@@ -513,12 +516,14 @@ describe("華南舊版交易合併生命週期保護", () => {
 
     await reconcile();
     expect(await txIds("2026-02-11")).toEqual([
-      "invoice-current",
-      "invoice-legacy",
+      "invoice-current-0",
+      "invoice-current-1",
+      "invoice-legacy-0",
+      "invoice-legacy-1",
     ]);
     expect(await links()).toEqual([
-      { invoice_id: "invoice-a", transaction_id: "invoice-legacy" },
-      { invoice_id: "invoice-b", transaction_id: "invoice-current" },
+      { invoice_id: "invoice-a", transaction_id: "invoice-legacy-0" },
+      { invoice_id: "invoice-b", transaction_id: "invoice-current-0" },
     ]);
 
     await db
@@ -529,9 +534,12 @@ describe("華南舊版交易合併生命週期保護", () => {
       )
       .run();
     await reconcile();
-    expect(await txIds("2026-02-11")).toEqual(["invoice-current"]);
+    expect(await txIds("2026-02-11")).toEqual([
+      "invoice-current-0",
+      "invoice-current-1",
+    ]);
     expect(await links()).toEqual([
-      { invoice_id: "invoice-a", transaction_id: "invoice-current" },
+      { invoice_id: "invoice-a", transaction_id: "invoice-current-0" },
     ]);
   });
 
