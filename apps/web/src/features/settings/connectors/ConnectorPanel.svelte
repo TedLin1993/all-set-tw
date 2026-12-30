@@ -1557,17 +1557,6 @@
       onRefresh={() => prepareCaptchaBank.mutate()}
     />
   {:else if captchaBank}
-    {#if connectorId === "nextbank" && !demoMode && jobs.isSuccess && (!job?.lastStatus || job.lastStatus === "failed")}
-      {@const notCredentialError =
-        job?.lastStatus === "failed" ? "，並非帳密錯誤" : ""}
-      <p
-        role="note"
-        class="mt-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800"
-      >
-        銀行網頁版目前暫停服務，暫時無法同步{notCredentialError}。恢復時間請留意銀行官方公告，期間可先使用官方
-        App 查看帳戶。
-      </p>
-    {/if}
     {#if connectorId === "nextbank"}
       <section
         aria-label="同步進度"
