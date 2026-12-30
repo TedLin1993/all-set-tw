@@ -20,7 +20,6 @@ import {
   linkCanonicalBankAccountsStatement,
 } from "../../../src/features/sync/connector-repository";
 import { deactivateMissingCathayLoanAccountsStatement } from "../../../src/sources/cathaybk/repository";
-import { reconcileHncbSingleCardSummaryAccountStatements } from "../../../src/sources/hncb/repository";
 import {
   bankAccountRecord,
   bankBalanceSnapshotRecord,
@@ -47,11 +46,7 @@ import {
   type ChbPayloads,
 } from "../../../src/sources/chb/protocol";
 import { deactivateMissingChbLoanAccountsStatement } from "../../../src/sources/chb/repository";
-import {
-  parseHncbData,
-  hncbCardLast4FromSourceId,
-  HNCB_CARD_TX_SOURCE_PATTERN,
-} from "../../../src/sources/hncb/protocol";
+import { parseHncbApiData } from "../../../src/sources/hncb/protocol";
 import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
 import { parseMegabankData } from "../../../src/sources/megabank/protocol";
 import {
@@ -1316,11 +1311,19 @@ describe("同步資料完整性（隔離 D1）", () => {
             date,
           );
         if (connectorId === "hncb") {
-          const html = `<p>帳單年月：2026/10 信用額度：10000 ****1234</p><table>${[1, 2].map((index) => `<tr><td>${stage === "unbilled" ? index : index + 6}</td><td>10/05</td><td>10/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr>`).join("")}</table>`;
-          return parseHncbData(
+          const detail = {
+            txDateMM: "10",
+            txDateDD: "05",
+            valueDate: "10/06",
+            txMemo: "合成商店",
+            txAmount: "252",
+            cardNoMask: "****1234",
+          };
+          const details = [detail, detail];
+          return parseHncbApiData(
             stage === "unbilled"
-              ? { unbilledHtml: html }
-              : { billsHtml: [html] },
+              ? { unbilled: { details } }
+              : { bills: [{ billYear: 2026, billMonth: 10, details }] },
             date,
           );
         }
@@ -1372,7 +1375,7 @@ describe("同步資料完整性（隔離 D1）", () => {
             sourcePattern: `${connectorId}:card:tx:%`,
             cardId: (row) =>
               connectorId === "hncb"
-                ? row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1]
+                ? (row.card_last4 ?? "main")
                 : connectorId === "firstbank"
                   ? firstbankCardId(row)
                   : (JSON.parse(row.raw_payload) as { cardLast4: string })
@@ -2098,50 +2101,35 @@ describe("同步資料完整性（隔離 D1）", () => {
     );
     expect(hncbRows.reduce((sum, row) => sum + row.amount, 0)).toBe(-504);
 
-    // 3. 華南未出帳頁抓取失敗（空字串）：cardUnbilledComplete 為 false，
-    //    僅寫入成功取得的帳單，不執行跨 ID 合併，避免把同日同額的既有未出帳列誤刪。
-    const billOnlyHtml = `<p>帳單年月：2026/11 信用額度：10000 ****1234</p><table><tr><td>11</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr></table>`;
-    const unbilledOneHtml = `<p>帳單年月：2026/11 信用額度：10000 ****1234</p><table><tr><td>1</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr></table>`;
-    const failedUnbilledParse = parseHncbData(
-      { unbilledHtml: "", billsHtml: [billOnlyHtml] },
-      new Date("2026-11-10T00:00:00Z"),
-    );
+    // 3. 華南未出帳抓取失敗：cardUnbilledComplete 為 false，僅寫入成功取得的
+    //    帳單，不執行跨 ID 合併，避免把同日同額的既有未出帳列誤刪。
+    const novDetail = {
+      txDateMM: "11",
+      txDateDD: "05",
+      valueDate: "11/06",
+      txMemo: "合成商店",
+      txAmount: "252",
+      cardNoMask: "****1234",
+    };
+    const billA = { billYear: 2026, billMonth: 11, details: [novDetail] };
+    const parseNov = (unbilled?: Record<string, unknown>, bills = [billA]) =>
+      parseHncbApiData({ unbilled, bills }, new Date("2026-11-10T00:00:00Z"));
+    const failedUnbilledParse = parseNov();
     expect(failedUnbilledParse.cardUnbilledComplete).toBe(false);
-    // 只有標頭信用額度、沒有交易列也無明確無消費提示，或有部分帶日期列解析失敗時，皆不可視為完整。
-    expect(
-      parseHncbData(
-        {
-          unbilledHtml: "<p>信用額度：10000 ****1234</p><table></table>",
-          billsHtml: [billOnlyHtml],
-        },
-        new Date("2026-11-10T00:00:00Z"),
-      ).cardUnbilledComplete,
-    ).toBe(false);
-    expect(
-      parseHncbData(
-        {
-          unbilledHtml: `<p>信用額度：10000 ****1234</p><table><tr><td>1</td><td>11/05</td><td>11/06</td><td>合成商店</td><td>TW</td><td>TWD</td><td>-</td><td>252</td></tr><tr><td>2</td><td>11/06</td><td>格式異常列</td></tr></table>`,
-          billsHtml: [billOnlyHtml],
-        },
-        new Date("2026-11-10T00:00:00Z"),
-      ).cardUnbilledComplete,
-    ).toBe(false);
-    expect(
-      parseHncbData(
-        {
-          unbilledHtml: "<p>信用額度：10000 查無未出帳消費資料</p>",
-          billsHtml: [billOnlyHtml],
-        },
-        new Date("2026-11-10T00:00:00Z"),
-      ).cardUnbilledComplete,
-    ).toBe(true);
-    const recoveredParse = parseHncbData(
-      { unbilledHtml: unbilledOneHtml, billsHtml: [billOnlyHtml] },
-      new Date("2026-11-10T00:00:00Z"),
-    );
+    // 只有標頭沒有明細、清單被截斷，或有帶日期的明細列解析失敗時，皆不可視為完整。
+    for (const unbilled of [
+      { creditLimit: "10,000" },
+      { details: [novDetail], moreDataFlag: true },
+      { details: [novDetail, { ...novDetail, txAmount: "格式異常" }] },
+    ])
+      expect(parseNov(unbilled).cardUnbilledComplete).toBe(false);
+    expect(parseNov({ noBill: true }).cardUnbilledComplete).toBe(true);
+    const recoveredParse = parseNov({ details: [novDetail] });
     expect(recoveredParse.cardUnbilledComplete).toBe(true);
     // 先把未出帳 B 寫進 D1，再模擬未出帳頁抓取失敗只回傳帳單 A。
-    const writeHncbParsed = async (data: ReturnType<typeof parseHncbData>) => {
+    const writeHncbParsed = async (
+      data: ReturnType<typeof parseHncbApiData>,
+    ) => {
       const records = [
         ...data.bankAccounts.map((row) => bankAccountRecord("hncb", row, now)),
         ...data.bankTransactions.map((row) =>
@@ -2149,16 +2137,13 @@ describe("同步資料完整性（隔離 D1）", () => {
         ),
       ];
       const prepared = await prepareUnbilledCardWrite(db, "hncb", records, {
-        sourcePattern: "hncb:card:tx:v2:%",
-        cardId: (row) => row.source_id.match(/^hncb:card:tx:v2:(\d{4}):/)?.[1],
+        sourcePattern: "hncb:card:tx:%",
+        cardId: (row) => row.card_last4 ?? "main",
         mergeAcrossIds: data.cardUnbilledComplete,
       });
       await persistStagedSyncWrite(db, prepared);
     };
-    const initialUnbilledB = parseHncbData(
-      { unbilledHtml: unbilledOneHtml },
-      new Date("2026-11-10T00:00:00Z"),
-    );
+    const initialUnbilledB = parseNov({ details: [novDetail] }, []);
     await writeHncbParsed(initialUnbilledB);
     await writeHncbParsed(failedUnbilledParse);
     // 未出帳抓取失敗後，A 與 B 都還在，總額為 -504。
@@ -2212,8 +2197,8 @@ describe("同步資料完整性（隔離 D1）", () => {
     // 只合併進本次取得的帳單列。
     const write = async (records: SyncWriteRecord[]) => {
       const prepared = await prepareUnbilledCardWrite(db, "hncb", records, {
-        sourcePattern: HNCB_CARD_TX_SOURCE_PATTERN,
-        cardId: (row) => hncbCardLast4FromSourceId(row.source_id),
+        sourcePattern: "hncb:card:tx:%",
+        cardId: (row) => row.card_last4 ?? "main",
         mergeIntoIncomingBilledOnly: true,
       });
       await persistStagedSyncWrite(db, prepared);
@@ -2310,7 +2295,7 @@ describe("同步資料完整性（隔離 D1）", () => {
     ).toEqual([]);
   });
 
-  it("摘要卡帳戶併回實體卡後，來源再次退回摘要卡仍更新同一筆快照、帳單與交易", async () => {
+  it("實體卡帳戶歸戶至主帳戶後，來源再次送出實體卡帳戶仍更新同一筆快照、帳單與交易", async () => {
     const write = (
       cardLast4: "main" | "1234",
       balance: number,
@@ -2318,7 +2303,7 @@ describe("同步資料完整性（隔離 D1）", () => {
     ) => {
       const accountId = `credit:hncb:${cardLast4}`;
       const activity =
-        cardLast4 === "main"
+        cardLast4 === "1234"
           ? [
               creditCardBillRecord(
                 "hncb",
@@ -2335,7 +2320,7 @@ describe("同步資料完整性（隔離 D1）", () => {
                 "hncb",
                 {
                   accountId,
-                  sourceId: "hncb:card:tx:v2:main:2026-10-05:252:1",
+                  sourceId: "hncb:card:tx:v2:1234:2026-10-05:252:1",
                   authorizedAt: "2026-10-05",
                   postedDate: "2026-10-06",
                   description: "合成商店",
@@ -2368,7 +2353,17 @@ describe("同步資料完整性（隔離 D1）", () => {
           ...activity,
         ],
         afterPromoteStatements:
-          reconcileHncbSingleCardSummaryAccountStatements(db),
+          cardLast4 === "main"
+            ? [
+                "bank_transactions",
+                "bank_balance_snapshots",
+                "credit_card_bills",
+              ].map((table) =>
+                db
+                  .prepare(`UPDATE ${table} SET account_id = ?`)
+                  .bind("hncb:credit:hncb:main"),
+              )
+            : [],
       });
     };
     const rows = async (table: string, columns: string) =>
@@ -2379,34 +2374,33 @@ describe("同步資料完整性（隔離 D1）", () => {
           )
           .all()
       ).results;
-    const card = "hncb:credit:hncb:1234";
+    const main = "hncb:credit:hncb:main";
 
-    await write("main", -100, "2026-10-01T00:00:00Z");
-    await write("1234", -200, "2026-10-02T00:00:00Z");
-    expect(await write("main", -300, "2026-10-03T00:00:00Z")).toMatchObject({
+    await write("1234", -100, "2026-10-01T00:00:00Z");
+    await write("main", -200, "2026-10-02T00:00:00Z");
+    expect(await write("1234", -300, "2026-10-03T00:00:00Z")).toMatchObject({
       bankTransactions: 0,
     });
 
-    expect(await rows("bank_accounts", "id")).toEqual([{ id: card }]);
     expect(
       await rows("bank_balance_snapshots", "account_id, source_id, balance"),
     ).toEqual([
       {
-        account_id: card,
+        account_id: main,
         source_id: "snapshot:hncb:credit:1234",
-        balance: -200,
+        balance: -300,
       },
       {
-        account_id: card,
+        account_id: main,
         source_id: "snapshot:hncb:credit:main",
-        balance: -300,
+        balance: -200,
       },
     ]);
     expect(
       await rows("credit_card_bills", "account_id, statement_amount"),
-    ).toEqual([{ account_id: card, statement_amount: 300 }]);
+    ).toEqual([{ account_id: main, statement_amount: 300 }]);
     expect(await rows("bank_transactions", "account_id")).toEqual([
-      { account_id: card },
+      { account_id: main },
     ]);
     expect(
       (await db.prepare("PRAGMA foreign_key_check").all()).results,
@@ -2851,18 +2845,22 @@ describe("同步資料完整性（隔離 D1）", () => {
           .filter((statement) => statement.trim())
           .map((statement) => db.prepare(statement)),
       );
-    const hncb = parseHncbData(
-      {
-        depositOverviewHtml: `<table>
-          <tr><td>活存</td><td>000000003333</td><td>&nbsp;</td><td>0.00</td><td>0.00</td></tr>
-          <tr><td>活存</td><td>000000004444</td><td>&nbsp;</td><td>50.00</td><td>50.00</td></tr>
-        </table>`,
-      },
-      new Date(now),
-    );
+    // 舊網銀寫入的存款帳戶，幣別欄位空白。
     await persistStagedSyncWrite(db, {
-      records: hncb.bankAccounts.map((row) =>
-        bankAccountRecord("hncb", row, now),
+      records: [
+        { accountNo: "000000003333", balanceStr: "0.00", balance: 0 },
+        { accountNo: "000000004444", balanceStr: "50.00", balance: 50 },
+      ].map((raw) =>
+        bankAccountRecord(
+          "hncb",
+          {
+            sourceId: `bank:hncb:${raw.accountNo}:TWD`,
+            accountType: "savings",
+            currency: "TWD",
+            raw: { ...raw, currencyStr: "" },
+          },
+          now,
+        ),
       ),
     });
     // 還原成舊版寫入的狀態：所有帳戶都未停用。

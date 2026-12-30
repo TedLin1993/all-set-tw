@@ -12,9 +12,9 @@ import {
   encryptHncbPcode,
   hncbMd5Checksum,
   prepareHncbApiCaptcha,
-  type HncbApiConfig,
   type HncbFetch,
 } from "../../../src/sources/hncb/mobile-api";
+import type { HncbConfig } from "../../../src/sources/hncb/protocol";
 
 const FIX_NUMBER_S = "0123456789abcdef0123456789abcdef";
 const ACCESS_TOKEN = "test-access-token-private";
@@ -23,7 +23,7 @@ const PNG_BASE64 =
 const FALLBACK_MODULUS =
   "BBE5EAD6223753536B781BD32432B98684A39088D92B2F7D40A253B6F7B82EAB3FCC102BC29CA11847EF40E82836291B7051C47E1852C943E8E06043454A4F959DAA0421A7237C197DFB28B1C31133C178CDA92EA3C4BD05FDAA1F5F48C17C8160013DCC3B851F8C3B393FA7D75FFC327F399FA86EC0441029570305FC2FE2F1";
 
-const config: HncbApiConfig = {
+const config: HncbConfig = {
   userId: "A123456789",
   account: "testuser",
   password: "Test1234",
@@ -239,20 +239,16 @@ describe("華南 App API 登入與抓取", () => {
   it("oauth → init → captcha 明文登入 → 串行抓取資料", async () => {
     const server = createFakeHncbServer();
     const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config, undefined, {
-      now: new Date(2026, 11, 29),
-    });
+    const result = await connector.sync(config);
 
     expect(result.records).toEqual([]);
-    expect(result.payloads.depositOverview?.marker).toBe("/mtx/mtxqu001/home");
-    expect(result.payloads.foreignDepositOverview?.marker).toBe(
+    expect(result.payloads.depositHome?.marker).toBe("/mtx/mtxqu001/home");
+    expect(result.payloads.foreignDepositHome?.marker).toBe(
       "/mfx/mfxqu001/home",
     );
-    expect(result.payloads.creditCardUnbilled?.marker).toBe(
-      "/mcc/mccqu004/querybill",
-    );
-    expect(result.payloads.creditCardBills).toHaveLength(3);
-    expect(result.payloads.loans?.marker).toBe("/mln/mlnqu002/home");
+    expect(result.payloads.unbilled?.marker).toBe("/mcc/mccqu004/querybill");
+    expect(result.payloads.bills).toHaveLength(3);
+    expect(result.payloads.loanHome?.marker).toBe("/mln/mlnqu002/home");
     expect(JSON.parse(result.cursor ?? "{}").syncedAt).toBeTruthy();
 
     const paths = server.requests.map((request) => request.path);
@@ -325,9 +321,9 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const connector = createHncbApiConnector(server.fetcher);
-    await expect(
-      connector.sync(config, undefined, { now: new Date(2026, 11, 29) }),
-    ).rejects.toBeInstanceOf(HncbConnectionError);
+    await expect(connector.sync(config)).rejects.toBeInstanceOf(
+      HncbConnectionError,
+    );
     const paths = server.requests.map((request) => request.path);
     expect(paths[paths.length - 1]).toBe("/mhm/mhmot002/home");
     expect(loginRequests(server)).toHaveLength(1);
@@ -343,10 +339,8 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config, undefined, {
-      now: new Date(2026, 11, 29),
-    });
-    expect(result.payloads.depositOverview?.marker).toBe("/mtx/mtxqu001/home");
+    const result = await connector.sync(config);
+    expect(result.payloads.depositHome?.marker).toBe("/mtx/mtxqu001/home");
     expect(loginRequests(server)).toHaveLength(1);
   });
 
@@ -366,9 +360,9 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const connector = createHncbApiConnector(server.fetcher);
-    await expect(
-      connector.sync(config, undefined, { now: new Date(2026, 11, 29) }),
-    ).rejects.toBeInstanceOf(HncbCredentialRejectedError);
+    await expect(connector.sync(config)).rejects.toBeInstanceOf(
+      HncbCredentialRejectedError,
+    );
     expect(
       server.requests.some((request) => request.path === "/mhm/mhmot002/home"),
     ).toBe(false);
@@ -398,11 +392,9 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config, undefined, {
-      now: new Date(2026, 11, 29),
-    });
-    expect(result.payloads.creditCardBills).toHaveLength(2);
-    expect(result.payloads.loans?.marker).toBe("/mln/mlnqu002/home");
+    const result = await connector.sync(config);
+    expect(result.payloads.bills).toHaveLength(2);
+    expect(result.payloads.loanHome?.marker).toBe("/mln/mlnqu002/home");
   });
 
   it.each(["VAL0014", "VAL0022"])(
@@ -420,12 +412,10 @@ describe("華南 App API 登入與抓取", () => {
         },
       });
       const connector = createHncbApiConnector(server.fetcher);
-      const result = await connector.sync(config, undefined, {
-        now: new Date(2026, 11, 29),
-      });
-      expect(result.payloads.creditCardBills).toEqual([]);
-      expect(result.payloads.depositOverview).toBeTruthy();
-      expect(result.payloads.loans?.marker).toBe("/mln/mlnqu002/home");
+      const result = await connector.sync(config);
+      expect(result.payloads.bills).toEqual([]);
+      expect(result.payloads.depositHome).toBeTruthy();
+      expect(result.payloads.loanHome?.marker).toBe("/mln/mlnqu002/home");
     },
   );
 
@@ -455,21 +445,40 @@ describe("華南 App API 登入與抓取", () => {
         return undefined;
       },
     });
-    const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config, undefined, {
-      now: new Date(2026, 11, 29),
+    const connector = createHncbApiConnector(server.fetcher, undefined, {
+      sleep: async () => {},
     });
-    // 當期帳單保留，失效後不再查更早月份；貸款 optional 略過。
-    expect(result.payloads.creditCardBills).toHaveLength(1);
-    expect(result.payloads.loans).toBeUndefined();
+    const result = await connector.sync(config);
+    // 當期帳單保留，重試三次仍失效後不再查更早月份；貸款 optional 略過。
+    expect(result.payloads.bills).toHaveLength(1);
+    expect(result.payloads.loanHome).toBeUndefined();
     expect(
       server.requests.filter(
         (request) => request.path === "/mcc/mccqu003/querybill",
       ),
-    ).toHaveLength(2);
+    ).toHaveLength(5);
     expect(
       server.requests.some((request) => request.path === "/mhm/mhmot002/home"),
     ).toBe(true);
+  });
+
+  it("當期帳單 SYS0006 等待後重試，恢復後取得完整三期", async () => {
+    const server = createFakeHncbServer({
+      onAdapter: (path, _envelope, count) =>
+        path === "/mcc/mccqu003/querybill" && count <= 2
+          ? { code: "SYS0006", desc: "session expired", rsData: {} }
+          : undefined,
+    });
+    const delays: number[] = [];
+    const connector = createHncbApiConnector(server.fetcher, undefined, {
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
+    const result = await connector.sync(config);
+    expect(result.payloads.bills).toHaveLength(3);
+    expect(delays).toEqual([1_500, 3_000]);
+    expect(loginRequests(server)).toHaveLength(1);
   });
 
   it("登入後連續 SYS0006（含首頁刷新失效）逐次拉長等待，恢復後完成同步，不重新登入", async () => {
@@ -491,7 +500,7 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     expect(delays).toEqual([1_500, 3_000, 5_000, 1_500, 3_000]);
     expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(6);
     expect(server.pathCounts.get("/mtx/mtxqu001/home")).toBe(2);
@@ -527,7 +536,7 @@ describe("華南 App API 登入與抓取", () => {
     });
     const connector = createHncbApiConnector(server.fetcher);
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     expect(server.pathCounts.get("/mhm/mhmot001/homelogin")).toBe(2);
     expect(loginRequests(server)).toHaveLength(1);
   });
@@ -548,7 +557,7 @@ describe("華南 App API 登入與抓取", () => {
       },
     });
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     expect(server.pathCounts.get("/mhm/mhmot001/homelogin")).toBe(3);
     expect(loginRequests(server)).toHaveLength(1);
     expect(delays).toEqual([1_000, 2_000]);
@@ -593,7 +602,7 @@ describe("華南 App API 登入與抓取", () => {
     try {
       const connector = createHncbApiConnector(server.fetcher, recognize);
       const result = await connector.sync(config);
-      expect(result.payloads.depositOverview).toBeTruthy();
+      expect(result.payloads.depositHome).toBeTruthy();
       expect(recognize).toHaveBeenCalledTimes(1);
       const logins = loginRequests(server);
       expect(logins).toHaveLength(2);
@@ -627,7 +636,7 @@ describe("華南 App API 登入與抓取", () => {
     });
     const connector = createHncbApiConnector(server.fetcher);
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     const logins = loginRequests(server);
     expect(logins).toHaveLength(2);
     expect((logins[0].envelope.rqData as JsonRecord).captcha).toBe("1111");
@@ -670,7 +679,7 @@ describe("華南 App API 登入與抓取", () => {
     });
     const connector = createHncbApiConnector(server.fetcher);
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     const doubleLogins = server.requests.filter(
       (request) => request.path === "/mhm/mhmot001/doublelogin",
     );
@@ -713,7 +722,7 @@ describe("華南 App API 登入與抓取", () => {
     });
     const connector = createHncbApiConnector(server.fetcher);
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
+    expect(result.payloads.depositHome).toBeTruthy();
     const paths = server.requests.map((request) => request.path);
     const loginIndex = paths.indexOf("/mhm/mhmot001/login");
     // 只走 nexttime 後直接查資料，不呼叫推播註冊端點。
@@ -745,8 +754,6 @@ describe("華南 App API 登入與抓取", () => {
   it("人工 pendingSession 只送一次登入", async () => {
     const server = createFakeHncbServer();
     const prepared = await prepareHncbApiCaptcha(config, server.fetcher);
-    expect(prepared.captchaText).toBe("1234");
-    expect(prepared.contentType).toBe("image/png");
     expect(prepared.captchaImage.startsWith("data:image/png;base64,")).toBe(
       true,
     );
@@ -782,9 +789,9 @@ describe("華南 App API 登入與抓取", () => {
     });
     const connector = createHncbApiConnector(server.fetcher);
     const result = await connector.sync(config);
-    expect(result.payloads.depositOverview).toBeTruthy();
-    expect(result.payloads.foreignDepositOverview).toBeUndefined();
-    expect(result.payloads.loans).toBeUndefined();
+    expect(result.payloads.depositHome).toBeTruthy();
+    expect(result.payloads.foreignDepositHome).toBeUndefined();
+    expect(result.payloads.loanHome).toBeUndefined();
   });
 });
 
@@ -797,8 +804,7 @@ describe("華南 captcha 圖片格式", () => {
     ]) {
       const server = createFakeHncbServer({ captchaImgString });
       const prepared = await prepareHncbApiCaptcha(config, server.fetcher);
-      expect(prepared.contentType).toBe("image/png");
-      expect(prepared.imageBytes.byteLength).toBeGreaterThan(0);
+      expect(prepared.captchaImage).toBe(`data:image/png;base64,${PNG_BASE64}`);
     }
   });
 

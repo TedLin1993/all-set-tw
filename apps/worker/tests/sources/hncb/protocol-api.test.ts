@@ -294,6 +294,46 @@ describe("華南 App API 信用卡解析", () => {
     expect(data.cardUnbilledComplete).toBe(false);
   });
 
+  it("應繳為「-」視為無須繳款，未出帳只有退款時仍產生 0 元快照", () => {
+    const refund = (day: string, memo: string, amount: string) => ({
+      txDateMM: "10",
+      txDateDD: day,
+      txMemo: memo,
+      txAmount: amount,
+      cardNoMask: "****4242",
+    });
+    const zero = { balance: 0, noPaymentNeeded: true };
+    const billed = parseHncbApiData(
+      {
+        cardHome,
+        bills: [
+          {
+            billYear: 2026,
+            billMonth: 10,
+            paymentAmount: "-",
+            details: [refund("07", "您上期繳款已入帳", "-231")],
+          },
+        ],
+      },
+      now,
+    );
+    expect(billed.creditCardBills[0]?.statementAmount).toBe(0);
+    expect(billed.bankBalanceSnapshots).toEqual([
+      expect.objectContaining({ ...zero, statementBalance: 0 }),
+    ]);
+    const unbilled = parseHncbApiData(
+      {
+        cardHome,
+        unbilled: { details: [refund("20", "測試商店退款", "-300")] },
+      },
+      now,
+    );
+    expect(unbilled.bankTransactions.map((tx) => tx.amount)).toEqual([300]);
+    expect(unbilled.bankBalanceSnapshots).toEqual([
+      expect.objectContaining(zero),
+    ]);
+  });
+
   it("同日同額同卡多筆消費序號遞增，退款以 :credit 區分且不被 dedupe 刪掉", () => {
     const detail = (memo: string, amount: string) => ({
       txDateMM: "10",
@@ -483,6 +523,67 @@ describe("華南 App API 信用卡解析", () => {
       statementClosingDate: "2027-01-05",
       paymentDueDate: "2027-01-25",
     });
+  });
+
+  it.each([
+    // 皆為台灣時間 1 日 07:00，UTC 仍在前一個月。
+    ["2027-01-31T23:00:00Z", "02", "2027-02-01"],
+    ["2026-12-31T23:00:00Z", "01", "2027-01-01"],
+  ])("未出帳以台灣月份推年份，不受帳單年月影響（%s）", (at, month, date) => {
+    const data = parseHncbApiData(
+      {
+        cardHome,
+        unbilled: {
+          billYear: 2026,
+          billMonth: 12,
+          details: [
+            {
+              txDateMM: month,
+              txDateDD: "01",
+              txMemo: "月初商店",
+              txAmount: "100",
+              cardNoMask: "****4242",
+            },
+          ],
+        },
+      },
+      new Date(at),
+    );
+    expect(data.bankTransactions[0]?.authorizedAt).toBe(date);
+  });
+
+  it("當期無帳單時不拿上一期帳單當應繳，摘要仍有欠款時以摘要為準", () => {
+    const parse = (summary: Record<string, unknown>) =>
+      parseHncbApiData(
+        {
+          cardHome: { ...cardHome, ...summary },
+          unbilled: { noBill: true },
+          bills: [
+            { billData: { billYear: 2026, billMonth: 10, noBill: true } },
+            {
+              billData: {
+                billYear: 2026,
+                billMonth: 9,
+                paymentAmount: "5,000",
+                details: [],
+              },
+            },
+          ],
+        },
+        now,
+      );
+    const settled = parse({});
+    expect(settled.bankBalanceSnapshots).toEqual([
+      expect.objectContaining({ balance: 0, noPaymentNeeded: true }),
+    ]);
+    expect(settled.creditCardBills.map((bill) => bill.billingPeriod)).toEqual([
+      "2026-09",
+    ]);
+    expect(
+      parse({ paymentAmount: "800", paidAmount: "300" }).bankBalanceSnapshots,
+    ).toEqual([
+      expect.objectContaining({ balance: -500, noPaymentNeeded: false }),
+    ]);
   });
 
   it("未出帳被截斷時不完整，負債以 totalAmount 估計", () => {
