@@ -193,7 +193,7 @@ export function classifyHncbApiError(error: unknown) {
  * homelogin（取圖形驗證碼），序列化 session 供人工輸入接續登入。
  */
 export interface HncbApiPrepareOptions {
-  /** SYS0042 退避等待（wall-clock sleep，不耗 CPU）；供測試注入。 */
+  /** 工作階段失效重試的退避等待（wall-clock sleep，不耗 CPU）；供測試注入。 */
   sleep?: (ms: number) => Promise<void>;
   /** 整次同步取消訊號。 */
   signal?: AbortSignal;
@@ -203,14 +203,15 @@ export interface HncbApiPrepareOptions {
 const PREPARE_MAX_ATTEMPTS = 3;
 const PREPARE_BACKOFF_MS = [1_000, 2_000] as const;
 
+const defaultSleep = (ms: number) =>
+  new Promise<void>((resolve) => setTimeout(resolve, ms));
+
 export async function prepareHncbApiCaptcha(
   config: HncbApiConfig,
   fetcher: HncbFetch = globalThis.fetch.bind(globalThis),
   options: HncbApiPrepareOptions = {},
 ): Promise<HncbApiCaptchaChallenge> {
-  const sleep =
-    options.sleep ??
-    ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const sleep = options.sleep ?? defaultSleep;
   for (let attempt = 1; ; attempt += 1) {
     try {
       options.signal?.throwIfAborted();
@@ -288,6 +289,7 @@ export function createHncbApiConnector(
       syncOptions: HncbApiSyncOptions = {},
     ): Promise<SyncResult<never> & { payloads: HncbApiPayloads }> {
       const credentials = requireHncbApiCredentials(config);
+      const sleep = options.sleep ?? defaultSleep;
       try {
         if (config.pendingSession && config.captcha) {
           // 人工驗證碼只送一次，不重試、不改走自動辨識。
@@ -310,7 +312,12 @@ export function createHncbApiConnector(
             fetcher,
             syncOptions.signal,
           );
-          return await loginAndFetch(session, credentials, config.captcha);
+          return await loginAndFetch(
+            session,
+            credentials,
+            config.captcha,
+            sleep,
+          );
         }
         // 明文（captchaOrgString）被銀行拒絕後，下一輪改走 OCR 辨識新圖，
         // 不再信任明文；無 OCR 可用時才退回明文。帳密錯誤不經此重試。
@@ -353,7 +360,7 @@ export function createHncbApiConnector(
               syncOptions.signal,
             );
             try {
-              return await loginAndFetch(session, credentials, captcha);
+              return await loginAndFetch(session, credentials, captcha, sleep);
             } catch (error) {
               if (
                 source === "org_string" &&
@@ -383,9 +390,10 @@ async function loginAndFetch(
   session: HncbIxteinSession,
   credentials: HncbCredentials,
   captcha: string,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<SyncResult<never> & { payloads: HncbApiPayloads }> {
   try {
-    return await loginAndFetchOnce(session, credentials, captcha);
+    return await loginAndFetchOnce(session, credentials, captcha, sleep);
   } finally {
     // 已登入才登出；登出失敗只 log，不影響同步結果、不重試登入。
     await session.logout();
@@ -396,15 +404,17 @@ async function loginAndFetchOnce(
   session: HncbIxteinSession,
   credentials: HncbCredentials,
   captcha: string,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<SyncResult<never> & { payloads: HncbApiPayloads }> {
   await session.login(credentials, captcha);
   reportSyncProgress("fetching");
   // 串行呼叫：x-auth-token 與 txnToken 每回應都可能輪替，不可平行共用 session。
-  const home = await requiredRsData(session, LOGIN_HOME_PATH, {});
+  const home = await requiredRsData(session, LOGIN_HOME_PATH, {}, sleep);
   const depositOverview = await requiredRsData(
     session,
     DEPOSIT_OVERVIEW_PATH,
     {},
+    sleep,
   );
   const foreignDepositOverview = await optionalRsData(
     session,
@@ -415,11 +425,13 @@ async function loginAndFetchOnce(
     session,
     CREDIT_CARD_OVERVIEW_PATH,
     {},
+    sleep,
   );
   const creditCardUnbilled = await requiredRsData(
     session,
     CREDIT_CARD_UNBILLED_PATH,
     { billType: "1", dataType: "1" },
+    sleep,
   );
   const creditCardBills = await fetchCreditCardBills(session);
   const loans = await optionalRsData(session, LOAN_OVERVIEW_PATH, {});
@@ -594,43 +606,44 @@ class HncbAdapterRejectedError extends HncbConnectionError {
   }
 }
 
-const SESSION_REFRESH_DELAY_MS = 1_500;
+/** 必要端點 session 失效後各次重試前的等待；長度即最多重試次數。 */
+const SESSION_RETRY_BACKOFF_MS = [1_500, 3_000, 5_000] as const;
 
 /**
  * 必要端點（首頁／台幣存款／信用卡總覽／未出帳）回 session 失效碼
- * （SYS0006 等）時，實測同一流程時好時壞：登入與首頁正常但資料
- * 端點回 SYS0006、登出同碼，屬 onboarding 完成狀態在 server 端
- * 尚未生效的間歇現象，非帳密問題。不重新登入（避免重複登入踢
- * session 與鎖定風險），改比照 App gotoHomePage 回首頁刷新
- * （mhmqu001/home）並短暫等待後重試該端點一次；刷新或重試仍
- * 失效才回報一般連線失敗（HncbSessionExpiredError），讓下次
- * 排程再試，不停掉自動同步。
+ * （SYS0006 等）時，實測同一流程時好時壞：略過 onboarding 後立即查詢
+ * 會回 SYS0006，稍候同一 session 即恢復，屬 server 端狀態尚未生效的
+ * 間歇現象，非帳密問題。不重新登入（避免重複登入踢 session 與鎖定
+ * 風險），改以遞增間隔等待，比照 App gotoHomePage 回首頁刷新
+ * （mhmqu001/home）後重試該端點；次數用盡才回報一般連線失敗
+ * （HncbSessionExpiredError），讓下次排程再試，不停掉自動同步。
  */
 async function requiredRsData(
   session: HncbIxteinSession,
   path: string,
   rqData: JsonRecord,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<JsonRecord> {
-  try {
-    return await session.callRsData(path, rqData, { newTxn: true });
-  } catch (error) {
-    if (!(error instanceof HncbSessionExpiredError)) throw error;
-    logHncbApiEvent("required_fetch_session_retry", {
-      stage: pageIdOf(path),
-      code: error.code,
-    });
-    await new Promise((resolve) =>
-      setTimeout(resolve, SESSION_REFRESH_DELAY_MS),
-    );
-    if (path !== LOGIN_HOME_PATH) {
-      try {
+  for (let retry = 0; ; retry += 1) {
+    try {
+      if (retry > 0 && path !== LOGIN_HOME_PATH) {
         await session.callRsData(LOGIN_HOME_PATH, {}, { newTxn: true });
-      } catch {
-        // 首頁刷新也失效代表 session 真失效，丟回原始錯誤。
+      }
+      return await session.callRsData(path, rqData, { newTxn: true });
+    } catch (error) {
+      if (
+        !(error instanceof HncbSessionExpiredError) ||
+        retry >= SESSION_RETRY_BACKOFF_MS.length
+      ) {
         throw error;
       }
+      logHncbApiEvent("required_fetch_session_retry", {
+        stage: pageIdOf(path),
+        code: error.code,
+        attempt: String(retry + 1),
+      });
+      await sleep(SESSION_RETRY_BACKOFF_MS[retry]);
     }
-    return session.callRsData(path, rqData, { newTxn: true });
   }
 }
 
