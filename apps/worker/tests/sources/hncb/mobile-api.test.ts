@@ -472,21 +472,47 @@ describe("華南 App API 登入與抓取", () => {
     ).toBe(true);
   });
 
-  it("必要端點 SYS0006 回首頁刷新後重試一次，不重新登入", async () => {
+  it("登入後連續 SYS0006（含首頁刷新失效）逐次拉長等待，恢復後完成同步，不重新登入", async () => {
+    const expired = { code: "SYS0006", desc: "session expired", rsData: {} };
     const server = createFakeHncbServer({
       onAdapter: (path, _envelope, count) => {
-        if (path === "/mtx/mtxqu001/home" && count === 1) {
-          return { code: "SYS0006", desc: "session expired", rsData: {} };
+        // 首頁：第 1～3 次失效；第 5 次是存款重試前的刷新，也失效一次。
+        if (path === "/mhm/mhmqu001/home" && (count <= 3 || count === 5)) {
+          return expired;
         }
+        if (path === "/mtx/mtxqu001/home" && count === 1) return expired;
         return undefined;
       },
     });
-    const connector = createHncbApiConnector(server.fetcher);
+    const delays: number[] = [];
+    const connector = createHncbApiConnector(server.fetcher, undefined, {
+      sleep: async (ms) => {
+        delays.push(ms);
+      },
+    });
     const result = await connector.sync(config);
     expect(result.payloads.depositOverview).toBeTruthy();
+    expect(delays).toEqual([1_500, 3_000, 5_000, 1_500, 3_000]);
+    expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(6);
     expect(server.pathCounts.get("/mtx/mtxqu001/home")).toBe(2);
-    // 首頁：登入後一次 + 刷新一次。
-    expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(2);
+    expect(loginRequests(server)).toHaveLength(1);
+  });
+
+  it("登入後 SYS0006 重試三次仍失效才回報，登入只送一次並登出", async () => {
+    const server = createFakeHncbServer({
+      onAdapter: (path) =>
+        path === "/mhm/mhmqu001/home"
+          ? { code: "SYS0006", desc: "session expired", rsData: {} }
+          : undefined,
+    });
+    const connector = createHncbApiConnector(server.fetcher, undefined, {
+      sleep: async () => {},
+    });
+    await expect(connector.sync(config)).rejects.toBeInstanceOf(
+      HncbSessionExpiredError,
+    );
+    expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(4);
+    expect(server.pathCounts.get("/mhm/mhmot002/home")).toBe(1);
     expect(loginRequests(server)).toHaveLength(1);
   });
 
