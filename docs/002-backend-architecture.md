@@ -568,14 +568,14 @@ sequenceDiagram
 | `lock.ts`、`execution.ts`、`run-state.ts`                                                 | Lease 與 heartbeat、同步期限、失鎖取消與 D1 owner guard，以及 durable run 的停滯與重試狀態                                                                                        |
 | `record-mapper.ts`、`persistence.ts`                                                      | 把 `SyncResult` 轉成 write record，經 staging table 與 D1 batch 寫入正式資料表                                                                                                    |
 | `card-authorization-matching.ts`、`card-authorization-write.ts`、`card-unbilled-write.ts` | 信用卡即時授權與入帳明細的共用配對、配對保存與使用者設定移轉；以及未出帳已請款明細（`posted`）結帳合併至帳單列                                                                    |
-| `transaction-merge.ts`、`card-reconciliation.ts`                                          | 舊交易合併與單卡摘要帳戶修復，保留使用者偏好、分類、發票與定期支出關聯                                                                                                            |
+| `transaction-merge.ts`                                                                    | 舊交易合併，保留使用者偏好、分類、發票與定期支出關聯                                                                                                                              |
 | `crypto-holdings-write.ts`                                                                | 交易所當天完整持倉快照：設定版本 guard、刪除同 connector 當天持倉、寫入新列與淨資產歷史在同一 batch                                                                               |
 | `scheduling/`                                                                             | 排程設定 API、到期工作選取、Queue producer／consumer、預設排程批次與停滯恢復                                                                                                      |
 | `reports/`                                                                                | 金融快照、報告查詢與修復、活動變化擷取與明細                                                                                                                                      |
 
 - Route 與 scheduler 透過 runtime registry dispatch，不新增 connector-specific switch。
 - 各來源直接引用 `features/sync` 的 record mapper 與 persistence，不經由 `manual-sync.ts` 匯出，也不依賴其他來源。
-- 來源專用的配對、存款生命週期與舊資料修復放在來源目錄，例如 `ctbc/authorizations.ts`、`hncb/repository.ts`、`nextbank/deposits.ts`、`obank/time-deposits.ts`。信用卡授權配對與各銀行的協定細節見[連接器開發規範](004-connector-development.md#信用卡交易階段與共用配對)。
+- 來源專用的配對、存款生命週期與舊資料修復放在來源目錄，例如 `ctbc/authorizations.ts`、`firstbank/repository.ts`、`nextbank/deposits.ts`、`obank/time-deposits.ts`。信用卡授權配對與各銀行的協定細節見[連接器開發規範](004-connector-development.md#信用卡交易階段與共用配對)。
 - 來源專用測試與 fixtures 位於 `apps/worker/tests/sources/<connectorId>`，跨來源的資料完整性測試位於 `tests/features/sync`。
 
 ## 同步鎖與排程
@@ -710,7 +710,7 @@ Connector 不直接寫入金融資料表。同步 service 依序執行：
 這樣不會出現資料已更新但 cursor 未更新，或 cursor 已前進但資料尚未寫完的情況。
 
 - **沒有信用卡**：銀行確認無卡時，connector 仍回傳正常的 `SyncResult`，支援存款者回傳存款，信用卡專用來源回傳空結果。空結果照常執行設定與 cursor 的 finalize，排程記為成功；不刪除既有的信用卡歷史，也不建立新的零餘額快照。無卡判斷留在 connector，共用 service 不得把未知的信用卡錯誤改成成功。各銀行的判斷依據見[連接器開發規範](004-connector-development.md#無信用卡情境)。
-- **帳戶改寫**：快照、交易、帳單與投資交易的 `id` 由寫入當下的帳戶與來源識別組成，conflict columns 包含 `account_id`。Lifecycle reconciliation（例如 `card-reconciliation.ts` 把單卡摘要帳戶併回實體卡）可以改寫既有列的 `account_id` 並保留 `id`，讓偏好、分類與發票引用不受影響。Promotion 前會把 staging 中同 `id` 的 payload 改用目前的 `account_id`，讓來源再次送出舊帳戶資料時更新同一列。改寫 `source_id` 等其他組成 `id` 的欄位不在此範圍，需另行處理重送衝突。
+- **帳戶改寫**：快照、交易、帳單與投資交易的 `id` 由寫入當下的帳戶與來源識別組成，conflict columns 包含 `account_id`。Lifecycle reconciliation（例如 `firstbank/repository.ts` 把各卡號帳戶併入主帳戶）可以改寫既有列的 `account_id` 並保留 `id`，讓偏好、分類與發票引用不受影響。Promotion 前會把 staging 中同 `id` 的 payload 改用目前的 `account_id`，讓來源再次送出舊帳戶資料時更新同一列。改寫 `source_id` 等其他組成 `id` 的欄位不在此範圍，需另行處理重送衝突。
 - **待入帳授權**：所有信用卡來源統一只有尚未請款的即時授權使用 `pending`，已請款未出帳與帳單明細皆為 `posted`。已配對到入帳明細的授權保留在 `bank_transactions`，以 `matched_transaction_id` 記錄關係。活動、搜尋、發票配對候選與收支統計排除 `status = 'pending'` 且 `matched_transaction_id IS NOT NULL` 的列。來源不再回傳的未配對授權仍保留並顯示；`features/bank/stale-authorization.ts` 依各信用卡帳戶已同步到的台北日期（最新餘額快照 `as_of_at` 與最新已入帳交易日取較晚者）計算，超過 `STALE_CARD_AUTHORIZATION_MAX_DAYS`（14）天仍未配對的信用卡 `pending` 授權於查詢期標記 `stalePending` 並預設排除計算（不寫入 `bank_transaction_preferences`，使用者手動設為計入永遠優先）。各銀行的配對與未出帳合併方式見[連接器開發規範](004-connector-development.md#信用卡交易階段與共用配對)。
 
 新增同步 entity 時，同時更新 `SyncEntityType`、promotion order、table／columns／conflict columns、record mapper 與 D1 migration；涉及四類核心風險時擴充既有測試。

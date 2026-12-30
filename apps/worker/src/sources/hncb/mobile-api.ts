@@ -15,6 +15,7 @@ import {
   HncbSessionExpiredError,
   HncbVerificationRequiredError,
 } from "./errors";
+import type { HncbApiPayloads, HncbConfig } from "./protocol";
 
 export {
   HncbCaptchaRejectedError,
@@ -85,22 +86,6 @@ export type HncbFetch = (
   init?: RequestInit,
 ) => Promise<Response>;
 
-/**
- * App API 版 config（本地型別，整合時與 protocol.ts 的 hncbConfigSchema 對齊）。
- * deviceCode／randomNumber 為持久化虛擬裝置身分，應由 sync 層在首次同步前
- * 產生並寫入 encrypted_config；未提供時 client 會臨時產生（不持久化）。
- */
-export interface HncbApiConfig {
-  userId?: string;
-  account?: string;
-  password?: string;
-  deviceCode?: string;
-  randomNumber?: string;
-  pendingSession?: string;
-  pendingSessionExpiresAt?: string;
-  captcha?: string;
-}
-
 export interface HncbCipherToken {
   modulus: string;
   exponent: string;
@@ -108,41 +93,24 @@ export interface HncbCipherToken {
 
 export interface HncbApiCaptchaChallenge {
   captchaImage: string;
-  contentType: string;
-  imageBytes: ArrayBuffer;
-  /** server 下發的驗證碼明文（captchaOrgString，4 碼時才有），可免 OCR。 */
-  captchaText?: string;
   pendingSession: string;
   pendingSessionExpiresAt: string;
 }
 
-/** 登入後各端點的原始 rsData，交由 protocol.ts 解析正規化。 */
-export interface HncbApiPayloads {
-  /** /mhm/mhmqu001/home 登入後首頁。 */
-  home?: JsonRecord;
-  /** /mtx/mtxqu001/home 臺幣存款總覽（accountDataList 等）。 */
-  depositOverview?: JsonRecord;
-  /** /mfx/mfxqu001/home 外幣存款總覽（accountDatas 等）；抓取失敗時缺席。 */
-  foreignDepositOverview?: JsonRecord;
-  /** /mcc/mccqu001/home 信用卡總覽（creditCards、paymentAmount 等）。 */
-  creditCardOverview?: JsonRecord;
-  /** /mcc/mccqu004/querybill 未出帳（pendingbillData）。 */
-  creditCardUnbilled?: JsonRecord;
-  /** /mcc/mccqu003/querybill 近 BANK_SYNC_MONTHS 期帳單（billData），新到舊。 */
-  creditCardBills?: JsonRecord[];
-  /** /mln/mlnqu002/home 貸款總覽（detailList 等）；抓取失敗時缺席。 */
-  loans?: JsonRecord;
-}
+type PreparedCaptcha = {
+  session: HncbIxteinSession;
+  image: ReturnType<typeof parseCaptchaImage>;
+  /** server 下發的驗證碼明文（captchaOrgString，4 碼時才有），可免 OCR。 */
+  text?: string;
+};
 
 export interface HncbApiSyncOptions {
-  /** 帳單月份的基準時間（預設現在），供測試注入。 */
-  now?: Date;
   /** 整次同步取消訊號；取消後不再啟動登入或資料請求。 */
   signal?: AbortSignal;
 }
 
 type HncbCredentials = Required<
-  Pick<HncbApiConfig, "userId" | "account" | "password">
+  Pick<HncbConfig, "userId" | "account" | "password">
 >;
 
 type HncbSessionState = {
@@ -160,7 +128,7 @@ type HncbSessionState = {
 };
 
 export function requireHncbApiCredentials(
-  config: Pick<HncbApiConfig, "userId" | "account" | "password">,
+  config: Pick<HncbConfig, "userId" | "account" | "password">,
 ): HncbCredentials {
   if (
     !isNonEmptyString(config.userId) ||
@@ -188,10 +156,6 @@ export function classifyHncbApiError(error: unknown) {
   return new HncbConnectionError("華南銀行資料同步暫時無法完成。");
 }
 
-/**
- * 握手（oauth → main/init）後依序呼叫 home（取 E2E cipher）與
- * homelogin（取圖形驗證碼），序列化 session 供人工輸入接續登入。
- */
 export interface HncbApiPrepareOptions {
   /** 工作階段失效重試的退避等待（wall-clock sleep，不耗 CPU）；供測試注入。 */
   sleep?: (ms: number) => Promise<void>;
@@ -206,16 +170,32 @@ const PREPARE_BACKOFF_MS = [1_000, 2_000] as const;
 const defaultSleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/** 取得圖形驗證碼並序列化 session，供人工輸入接續登入。 */
 export async function prepareHncbApiCaptcha(
-  config: HncbApiConfig,
+  config: HncbConfig,
   fetcher: HncbFetch = globalThis.fetch.bind(globalThis),
   options: HncbApiPrepareOptions = {},
 ): Promise<HncbApiCaptchaChallenge> {
+  const { session, image } = await prepareCaptcha(config, fetcher, options);
+  return {
+    captchaImage: `data:${image.contentType};base64,${image.base64}`,
+    pendingSession: session.serialize(),
+    pendingSessionExpiresAt: new Date(
+      Date.now() + PENDING_SESSION_TTL_MS,
+    ).toISOString(),
+  };
+}
+
+async function prepareCaptcha(
+  config: HncbConfig,
+  fetcher: HncbFetch,
+  options: HncbApiPrepareOptions,
+): Promise<PreparedCaptcha> {
   const sleep = options.sleep ?? defaultSleep;
   for (let attempt = 1; ; attempt += 1) {
     try {
       options.signal?.throwIfAborted();
-      return await prepareHncbApiCaptchaOnce(config, fetcher, options.signal);
+      return await prepareCaptchaOnce(config, fetcher, options.signal);
     } catch (error) {
       // SYS0042 為登入前 session 逾時（App 顯示 before-login.session.timeout
       // 後 reloadApp 重來，實測 homelogin 步驟會回此碼且可能連續發生）。
@@ -238,11 +218,15 @@ export async function prepareHncbApiCaptcha(
   }
 }
 
-async function prepareHncbApiCaptchaOnce(
-  config: HncbApiConfig,
+/**
+ * 握手（oauth → main/init）後依序呼叫 home（取 E2E cipher）與
+ * homelogin（取圖形驗證碼）。
+ */
+async function prepareCaptchaOnce(
+  config: HncbConfig,
   fetcher: HncbFetch,
   signal?: AbortSignal,
-): Promise<HncbApiCaptchaChallenge> {
+): Promise<PreparedCaptcha> {
   const session = new HncbIxteinSession(fetcher, config, signal);
   try {
     await session.bootstrap();
@@ -254,18 +238,9 @@ async function prepareHncbApiCaptchaOnce(
       );
     }
     const homeLogin = await session.callRsData(HOME_LOGIN_PATH, {});
-    const captcha = parseCaptchaImage(homeLogin.captchaImgString);
-    const orgString = stringValue(homeLogin.captchaOrgString);
-    return {
-      captchaImage: `data:${captcha.contentType};base64,${captcha.base64}`,
-      contentType: captcha.contentType,
-      imageBytes: captcha.bytes,
-      ...(/^\d{4}$/.test(orgString) ? { captchaText: orgString } : {}),
-      pendingSession: session.serialize(),
-      pendingSessionExpiresAt: new Date(
-        Date.now() + PENDING_SESSION_TTL_MS,
-      ).toISOString(),
-    };
+    const image = parseCaptchaImage(homeLogin.captchaImgString);
+    const text = stringValue(homeLogin.captchaOrgString);
+    return { session, image, ...(/^\d{4}$/.test(text) ? { text } : {}) };
   } catch (error) {
     throw classifyHncbApiError(error);
   }
@@ -284,7 +259,7 @@ export function createHncbApiConnector(
     name: "華南銀行",
 
     async sync(
-      config: HncbApiConfig,
+      config: HncbConfig,
       _cursor?: string,
       syncOptions: HncbApiSyncOptions = {},
     ): Promise<SyncResult<never> & { payloads: HncbApiPayloads }> {
@@ -324,17 +299,14 @@ export function createHncbApiConnector(
         let orgStringRejected = false;
         return await runAutoCaptchaAttempts(
           async () => {
-            const prepared = await prepareHncbApiCaptcha(config, fetcher, {
+            const prepared = await prepareCaptcha(config, fetcher, {
               ...options,
               signal: syncOptions.signal ?? options.signal,
             });
             let captcha: string;
             let source: "org_string" | "ocr";
-            if (
-              prepared.captchaText &&
-              !(orgStringRejected && recognizeCaptcha)
-            ) {
-              captcha = prepared.captchaText;
+            if (prepared.text && !(orgStringRejected && recognizeCaptcha)) {
+              captcha = prepared.text;
               source = "org_string";
             } else {
               if (!recognizeCaptcha) {
@@ -343,8 +315,8 @@ export function createHncbApiConnector(
                 );
               }
               captcha = await recognizeCaptcha(
-                prepared.imageBytes,
-                prepared.contentType,
+                prepared.image.bytes,
+                prepared.image.contentType,
               );
               source = "ocr";
               if (!/^\d{4}$/.test(captcha)) {
@@ -354,13 +326,13 @@ export function createHncbApiConnector(
             // 只記來源不記值，供日後分辨明文失效或 OCR 辨錯。
             logHncbApiEvent("captcha_source", { stage: "login", source });
             syncOptions.signal?.throwIfAborted();
-            const session = HncbIxteinSession.deserialize(
-              prepared.pendingSession,
-              fetcher,
-              syncOptions.signal,
-            );
             try {
-              return await loginAndFetch(session, credentials, captcha, sleep);
+              return await loginAndFetch(
+                prepared.session,
+                credentials,
+                captcha,
+                sleep,
+              );
             } catch (error) {
               if (
                 source === "org_string" &&
@@ -409,83 +381,94 @@ async function loginAndFetchOnce(
   await session.login(credentials, captcha);
   reportSyncProgress("fetching");
   // 串行呼叫：x-auth-token 與 txnToken 每回應都可能輪替，不可平行共用 session。
-  const home = await requiredRsData(session, LOGIN_HOME_PATH, {}, sleep);
-  const depositOverview = await requiredRsData(
+  await requiredRsData(session, LOGIN_HOME_PATH, {}, sleep);
+  const depositHome = await requiredRsData(
     session,
     DEPOSIT_OVERVIEW_PATH,
     {},
     sleep,
   );
-  const foreignDepositOverview = await optionalRsData(
+  const foreignDepositHome = await optionalRsData(
     session,
     FOREIGN_DEPOSIT_OVERVIEW_PATH,
     {},
   );
-  const creditCardOverview = await requiredRsData(
+  const cardHome = await requiredRsData(
     session,
     CREDIT_CARD_OVERVIEW_PATH,
     {},
     sleep,
   );
-  const creditCardUnbilled = await requiredRsData(
+  const unbilled = await requiredRsData(
     session,
     CREDIT_CARD_UNBILLED_PATH,
     { billType: "1", dataType: "1" },
     sleep,
   );
-  const creditCardBills = await fetchCreditCardBills(session);
-  const loans = await optionalRsData(session, LOAN_OVERVIEW_PATH, {});
-  const payloads: HncbApiPayloads = {
-    home,
-    depositOverview,
-    ...(foreignDepositOverview ? { foreignDepositOverview } : {}),
-    creditCardOverview,
-    creditCardUnbilled,
-    creditCardBills,
-    ...(loans ? { loans } : {}),
-  };
+  const bills = await fetchCreditCardBills(session, sleep);
+  const loanHome = await optionalRsData(session, LOAN_OVERVIEW_PATH, {});
   return {
     records: [],
-    payloads,
+    payloads: {
+      depositHome,
+      foreignDepositHome,
+      cardHome,
+      unbilled,
+      bills,
+      loanHome,
+    },
     cursor: JSON.stringify({ syncedAt: new Date().toISOString() }),
   };
 }
 
 /**
- * 近 BANK_SYNC_MONTHS 期帳單。App 原始流程（mccqu003 module）首查送
- * {billType, currentBill:true} 不帶年月，由回傳 billData 的
+ * 近 BANK_SYNC_MONTHS 期帳單，由新到舊。App 原始流程（mccqu003 module）
+ * 首查送 {billType, currentBill:true} 不帶年月，由回傳 billData 的
  * billYear/billMonth 產生可選月份清單（數值型），選月查詢送
  * fullQuery:false，明細截斷（moreDataFlag）才補 fullQuery:true。
  * 不可先呼叫 mccqu003/home 猜錨點、更不可用日曆當月猜測：實測
  * home 錨點後 querybill 先回 VAL0022、改數值型後回 VAL0014。
- * VAL0014/VAL0022 視為該期無帳單：當期首查回此碼（沒有帳單或
- * 沒有信用卡的使用者可能遇到）回空帳單，其餘已抓資料照常寫入；
- * 逐月查詢回此碼略過該期。逐月查詢若 session 失效（SYS0006 等），
- * 停止後續月份並保留已抓帳單，不中斷整次同步；當期首查即失效
- * 時回空帳單。明細截斷補查 fullQuery 失敗時保留已取得的截斷版
- * 帳單，不因補查失敗丟掉整期。
+ *
+ * 查無該期帳單，或 session 失效且重試用盡時，不中斷整次同步：首查回空
+ * 帳單、逐月查詢略過該期、補查保留截斷版；session 失效後不再查更早的月份。
  */
 async function fetchCreditCardBills(
   session: HncbIxteinSession,
+  sleep: (ms: number) => Promise<void>,
 ): Promise<JsonRecord[]> {
-  let current: JsonRecord;
-  try {
-    current = await session.callRsData(
-      CREDIT_CARD_BILL_PATH,
-      { billType: "1", currentBill: true },
-      { newTxn: true },
-    );
-  } catch (error) {
-    if (error instanceof HncbSessionExpiredError || isNoBillError(error)) {
-      // 首查無帳單或 session 失效：回空帳單，存款等已抓資料照常完成。
+  let sessionExpired = false;
+  const queryBill = async (
+    rqData: JsonRecord,
+  ): Promise<JsonRecord | undefined> => {
+    try {
+      return await requiredRsData(
+        session,
+        CREDIT_CARD_BILL_PATH,
+        { billType: "1", ...rqData },
+        sleep,
+      );
+    } catch (error) {
+      if (!(error instanceof HncbSessionExpiredError) && !isNoBillError(error))
+        throw error;
+      sessionExpired = error instanceof HncbSessionExpiredError;
       logHncbApiEvent("bill_month_skipped", {
         stage: "mccqu003",
         code: error.code,
       });
-      return [];
+      return undefined;
     }
-    throw error;
-  }
+  };
+  const completeBill = async (bill: JsonRecord, year: number, month: number) =>
+    recordAt(bill, "billData").moreDataFlag === true
+      ? ((await queryBill({
+          billYear: year,
+          billMonth: month,
+          fullQuery: true,
+        })) ?? bill)
+      : bill;
+
+  const current = await queryBill({ currentBill: true });
+  if (!current) return [];
   const currentBill = recordAt(current, "billData");
   // 診斷：只記欄位名與年月型別，不記任何值。
   logHncbApiEvent("bill_current_shape", {
@@ -496,93 +479,21 @@ async function fetchCreditCardBills(
   });
   let year = numberValue(currentBill.billYear);
   let month = numberValue(currentBill.billMonth);
-  if (
-    currentBill.moreDataFlag === true &&
-    year >= 2000 &&
-    month >= 1 &&
-    month <= 12
-  ) {
-    try {
-      current = await session.callRsData(
-        CREDIT_CARD_BILL_PATH,
-        { billType: "1", billYear: year, billMonth: month, fullQuery: true },
-        { newTxn: true },
-      );
-    } catch (error) {
-      if (
-        !(error instanceof HncbSessionExpiredError) &&
-        !isNoBillError(error)
-      ) {
-        throw error;
-      }
-      logHncbApiEvent("bill_month_skipped", {
-        stage: "mccqu003",
-        code: error.code,
-      });
-      return [current];
-    }
-  }
-  const bills: JsonRecord[] = [current];
-  if (year < 2000 || month < 1 || month > 12) return bills;
-  for (let offset = 1; offset < BANK_SYNC_MONTHS; offset += 1) {
+  if (year < 2000 || month < 1 || month > 12) return [current];
+
+  const bills = [await completeBill(current, year, month)];
+  for (let count = 1; count < BANK_SYNC_MONTHS && !sessionExpired; count += 1) {
     month -= 1;
     if (month === 0) {
       month = 12;
       year -= 1;
     }
-    try {
-      let bill = await session.callRsData(
-        CREDIT_CARD_BILL_PATH,
-        { billType: "1", billYear: year, billMonth: month, fullQuery: false },
-        { newTxn: true },
-      );
-      if (recordAt(bill, "billData").moreDataFlag === true) {
-        try {
-          bill = await session.callRsData(
-            CREDIT_CARD_BILL_PATH,
-            {
-              billType: "1",
-              billYear: year,
-              billMonth: month,
-              fullQuery: true,
-            },
-            { newTxn: true },
-          );
-        } catch (error) {
-          if (
-            !(error instanceof HncbSessionExpiredError) &&
-            !isNoBillError(error)
-          ) {
-            throw error;
-          }
-          // 補查失敗保留截斷版帳單；session 失效時後續月份也不再查。
-          logHncbApiEvent("bill_month_skipped", {
-            stage: "mccqu003",
-            code: error.code,
-          });
-          bills.push(bill);
-          if (error instanceof HncbSessionExpiredError) break;
-          continue;
-        }
-      }
-      bills.push(bill);
-    } catch (error) {
-      if (isNoBillError(error)) {
-        logHncbApiEvent("bill_month_skipped", {
-          stage: "mccqu003",
-          code: error.code,
-        });
-      } else if (error instanceof HncbSessionExpiredError) {
-        // session 已失效，後續月份必然同樣失敗；保留已抓帳單完成同步。
-        logHncbApiEvent("bill_month_skipped", {
-          stage: "mccqu003",
-          code: error.code,
-        });
-        break;
-      } else {
-        throw error;
-      }
-    }
+    const bill = await queryBill({
+      billYear: year,
+      billMonth: month,
+      fullQuery: false,
+    });
+    if (bill) bills.push(await completeBill(bill, year, month));
   }
   return bills;
 }
@@ -606,11 +517,11 @@ class HncbAdapterRejectedError extends HncbConnectionError {
   }
 }
 
-/** 必要端點 session 失效後各次重試前的等待；長度即最多重試次數。 */
+/** 必要端點與帳單查詢 session 失效後各次重試前的等待；長度即最多重試次數。 */
 const SESSION_RETRY_BACKOFF_MS = [1_500, 3_000, 5_000] as const;
 
 /**
- * 必要端點（首頁／台幣存款／信用卡總覽／未出帳）回 session 失效碼
+ * 必要端點（首頁／台幣存款／信用卡總覽／未出帳）與帳單查詢回 session 失效碼
  * （SYS0006 等）時，實測同一流程時好時壞：略過 onboarding 後立即查詢
  * 會回 SYS0006，稍候同一 session 即恢復，屬 server 端狀態尚未生效的
  * 間歇現象，非帳密問題。不重新登入（避免重複登入踢 session 與鎖定
@@ -677,12 +588,11 @@ class HncbIxteinSession {
   private txnToken = "mfpInit";
   private txnIxd: string = crypto.randomUUID();
   private cipher: HncbCipherToken = FALLBACK_ICIPHER;
-  private queue: Promise<void> = Promise.resolve();
   private loggedIn = false;
 
   constructor(
     private readonly fetcher: HncbFetch,
-    config: Pick<HncbApiConfig, "deviceCode" | "randomNumber"> = {},
+    config: Pick<HncbConfig, "deviceCode" | "randomNumber"> = {},
     private readonly signal?: AbortSignal,
   ) {
     this.deviceCode = isNonEmptyString(config.deviceCode)
@@ -989,21 +899,6 @@ class HncbIxteinSession {
     }
   }
 
-  /** 呼叫 adapter 並回傳解密後信封；串行執行以維持 token 鏈。 */
-  call(
-    path: string,
-    rqData: JsonRecord,
-    options: { async?: boolean; newTxn?: boolean } = {},
-  ): Promise<JsonRecord> {
-    const run = () => this.callInternal(path, rqData, options);
-    const result = this.queue.then(run, run);
-    this.queue = result.then(
-      () => undefined,
-      () => undefined,
-    );
-    return result;
-  }
-
   async callRsData(
     path: string,
     rqData: JsonRecord,
@@ -1020,10 +915,11 @@ class HncbIxteinSession {
     return envelope.rsData;
   }
 
-  private async callInternal(
+  /** 呼叫 adapter 並回傳解密後信封；token 每次回應都會輪替，須逐一 await，不可平行呼叫。 */
+  private async call(
     path: string,
     rqData: JsonRecord,
-    options: { async?: boolean; newTxn?: boolean },
+    options: { async?: boolean; newTxn?: boolean } = {},
   ): Promise<JsonRecord> {
     if (options.newTxn) this.txnIxd = crypto.randomUUID();
     const segments = path.split("/").filter((segment) => segment.length > 0);
