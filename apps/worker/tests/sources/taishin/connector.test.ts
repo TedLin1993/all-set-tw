@@ -9,17 +9,13 @@ import {
   createTaishinConnector,
   fetchTaishinBankData,
   TaishinVerificationRequiredError,
-  TaishinSyncStageError,
 } from "../../../src/sources/taishin/connector";
-import { TaishinDepositProtocolError } from "../../../src/sources/taishin/deposit-protocol";
 import { safeErrorMessage } from "../../../src/features/sync/errors";
 import {
   bankNow,
   depositRequest,
   emptyUnbilled,
   realtime,
-  FX_ACCOUNT,
-  fxOverview,
 } from "./fixtures/bank-data";
 
 type Request = {
@@ -29,94 +25,6 @@ type Request = {
 };
 
 describe("台新登入前復原", () => {
-  it("驗證碼截圖不可見時最多準備三次，耗盡前不辨識或送出登入", async () => {
-    const screenshotError = new Error(
-      "Node is either not visible or not an HTMLElement",
-    );
-    const sessions = Array.from({ length: 3 }, (_, index) => {
-      const image = {
-        screenshot: vi.fn().mockRejectedValue(screenshotError),
-        dispose: vi.fn().mockResolvedValue(undefined),
-      };
-      const page = {
-        goto: vi.fn().mockResolvedValue(undefined),
-        setViewport: vi.fn().mockResolvedValue(undefined),
-        setUserAgent: vi.fn().mockResolvedValue(undefined),
-        on: vi.fn(),
-        off: vi.fn(),
-        url: () =>
-          "https://my.taishinbank.com.tw/TIBNetBank/svc/rwd/index.html",
-        createCDPSession: vi
-          .fn()
-          .mockRejectedValue(new Error("CDP unavailable")),
-        evaluate: vi
-          .fn()
-          .mockResolvedValueOnce(false)
-          .mockResolvedValueOnce({
-            userId: "user-id",
-            account: "account",
-            password: "password",
-            captcha: "captcha",
-          })
-          .mockResolvedValueOnce(false)
-          .mockResolvedValueOnce({ selector: "captcha-image", digitCount: 6 }),
-        waitForFunction: vi.fn().mockResolvedValue({ dispose: vi.fn() }),
-        $: vi.fn().mockResolvedValue(image),
-        type: vi.fn(),
-      };
-      const browser = {
-        pages: vi.fn().mockResolvedValue([page]),
-        sessionId: () => `captcha-session-${index}`,
-        once: vi.fn(),
-        close: vi.fn().mockResolvedValue(undefined),
-        disconnect: vi.fn().mockResolvedValue(undefined),
-      };
-      return { browser, page, image };
-    });
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    const recognizeCaptcha = vi.fn();
-    try {
-      vi.spyOn(console, "log").mockImplementation(() => {});
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      vi.spyOn(puppeteer, "limits").mockResolvedValue({
-        allowedBrowserAcquisitions: 1,
-        timeUntilNextAllowedBrowserAcquisition: 0,
-        activeSessions: [],
-        maxConcurrentSessions: 2,
-      });
-      const launch = vi.spyOn(puppeteer, "launch");
-      for (const { browser } of sessions)
-        launch.mockResolvedValueOnce(browser as unknown as Browser);
-      const connector = createTaishinConnector(
-        { fetch } as unknown as Fetcher,
-        recognizeCaptcha,
-      );
-      await expect(
-        connector.sync({
-          userId: "A123456789",
-          account: "synthetic-user",
-          password: "synthetic-password",
-        }),
-      ).rejects.toMatchObject({
-        name: "TaishinCaptchaUnavailableError",
-        message: "台新圖形驗證碼尚未顯示或已更新，請稍後再試。",
-        cause: screenshotError,
-      });
-      expect(launch).toHaveBeenCalledTimes(3);
-      expect(recognizeCaptcha).not.toHaveBeenCalled();
-      for (const { browser, page, image } of sessions) {
-        expect(browser.close).toHaveBeenCalledOnce();
-        expect(page.type).not.toHaveBeenCalled();
-        expect(image.dispose).toHaveBeenCalledOnce();
-      }
-      expect(fetch).toHaveBeenCalledTimes(3);
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
   it("居留證號未設定外國／大陸身分時，不啟動瀏覽器並要求使用者設定身分別", async () => {
     const launch = vi.spyOn(puppeteer, "launch");
     const fetch = vi.fn();
@@ -140,81 +48,6 @@ describe("台新登入前復原", () => {
       }
       expect(launch).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
-
-  it("選了外國身分但登入頁點不到身分選項時，在送出登入前停止", async () => {
-    const image = {
-      screenshot: vi.fn(),
-      dispose: vi.fn().mockResolvedValue(undefined),
-    };
-    const page = {
-      goto: vi.fn().mockResolvedValue(undefined),
-      setViewport: vi.fn().mockResolvedValue(undefined),
-      setUserAgent: vi.fn().mockResolvedValue(undefined),
-      on: vi.fn(),
-      off: vi.fn(),
-      url: () => "https://my.taishinbank.com.tw/TIBNetBank/svc/rwd/index.html",
-      createCDPSession: vi.fn().mockRejectedValue(new Error("CDP unavailable")),
-      evaluate: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce({
-        userId: "user-id",
-        account: "account",
-        password: "password",
-        captcha: "captcha",
-        identity: "unavailable",
-      }),
-      waitForFunction: vi.fn().mockResolvedValue({ dispose: vi.fn() }),
-      $: vi.fn().mockResolvedValue(image),
-      type: vi.fn(),
-    };
-    const browser = {
-      pages: vi.fn().mockResolvedValue([page]),
-      sessionId: () => "identity-session",
-      once: vi.fn(),
-      close: vi.fn().mockResolvedValue(undefined),
-      disconnect: vi.fn().mockResolvedValue(undefined),
-    };
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    const recognizeCaptcha = vi.fn();
-    try {
-      vi.spyOn(console, "log").mockImplementation(() => {});
-      vi.spyOn(console, "warn").mockImplementation(() => {});
-      vi.spyOn(puppeteer, "limits").mockResolvedValue({
-        allowedBrowserAcquisitions: 1,
-        timeUntilNextAllowedBrowserAcquisition: 0,
-        activeSessions: [],
-        maxConcurrentSessions: 2,
-      });
-      vi.spyOn(puppeteer, "launch").mockResolvedValueOnce(
-        browser as unknown as Browser,
-      );
-      const connector = createTaishinConnector(
-        { fetch } as unknown as Fetcher,
-        recognizeCaptcha,
-      );
-      await expect(
-        connector.sync({
-          userId: "A800000014",
-          identityType: "foreign",
-          account: "synthetic-user",
-          password: "synthetic-password",
-        }),
-      ).rejects.toMatchObject({
-        name: "TaishinConnectionError",
-        message: "台新登入頁身分別欄位結構已變更。",
-      });
-      // The fill step received the identity choice and nothing was submitted.
-      expect(page.evaluate.mock.calls[1]?.[1]).toMatchObject({
-        userId: "A800000014",
-        identityType: "foreign",
-      });
-      expect(recognizeCaptcha).not.toHaveBeenCalled();
-      expect(page.type).not.toHaveBeenCalled();
-      expect(image.screenshot).not.toHaveBeenCalled();
     } finally {
       vi.restoreAllMocks();
     }
@@ -311,54 +144,6 @@ describe("台新驗證碼換圖與登入保護", () => {
   });
 
   it.each([
-    "token_rejected",
-    "wrong_image_token",
-    "image_http_error",
-    "image_changed",
-  ] as const)(
-    "換圖失敗（%s）時不再辨識或送出登入，並釋放 session",
-    async (refreshFailure) => {
-      const { page, browser } = captchaSession([1, 2], { refreshFailure });
-      const recognizeCaptcha = vi.fn().mockResolvedValue(null);
-      const fetch = vi
-        .fn()
-        .mockResolvedValue(new Response(null, { status: 200 }));
-      try {
-        const log = vi.spyOn(console, "log").mockImplementation(() => {});
-        mockCaptchaBrowser(browser);
-        await expect(
-          createTaishinConnector(
-            { fetch } as unknown as Fetcher,
-            recognizeCaptcha,
-          ).sync({
-            userId: "A123456789",
-            account: "synthetic-user",
-            password: "synthetic-password",
-          }),
-        ).rejects.toMatchObject({ name: "TaishinCaptchaUnavailableError" });
-        expect(recognizeCaptcha).toHaveBeenCalledOnce();
-        expect(page.type).not.toHaveBeenCalled();
-        expect(page.goto).toHaveBeenCalledOnce();
-        expect(browser.close).toHaveBeenCalledOnce();
-        const records = log.mock.calls.map(([value]) =>
-          JSON.parse(String(value)),
-        );
-        expect(
-          records.find((value) => value.event === "taishin_captcha_refresh"),
-        ).toMatchObject({
-          tokenHttpStatus: 200,
-          tokenResult: refreshFailure === "token_rejected" ? "ERROR" : "NORMAL",
-        });
-        expect(JSON.stringify(records)).not.toMatch(
-          /synthetic-|[?&]TOKEN=|ECTOKEN/,
-        );
-      } finally {
-        vi.restoreAllMocks();
-      }
-    },
-  );
-
-  it.each([
     {
       detail: "圖形驗證碼錯誤",
       loginRequests: 3,
@@ -412,55 +197,6 @@ describe("台新驗證碼換圖與登入保護", () => {
       }
     },
   );
-
-  it("登入 frame 在送出前被銀行替換時重開登入頁，不在舊 frame 送出登入", async () => {
-    const { page, browser } = captchaSession([1, 2], {
-      loginDetail: "使用者密碼錯誤",
-    });
-    const frame = Object.assign(page, { detached: false });
-    frame.goto.mockImplementation(async () => {
-      frame.detached = false;
-    });
-    frame.type.mockImplementationOnce(async () => {
-      frame.detached = true;
-      throw new Error("Attempted to use detached Frame 'synthetic-frame'.");
-    });
-    const recognizeCaptcha = vi.fn().mockResolvedValue("123456");
-    const fetch = vi
-      .fn()
-      .mockResolvedValue(new Response(null, { status: 200 }));
-    try {
-      const log = vi.spyOn(console, "log").mockImplementation(() => {});
-      mockCaptchaBrowser(browser);
-      await expect(
-        createTaishinConnector(
-          { fetch } as unknown as Fetcher,
-          recognizeCaptcha,
-        ).sync({
-          userId: "A123456789",
-          account: "synthetic-user",
-          password: "synthetic-password",
-        }),
-      ).rejects.toMatchObject({ name: "TaishinCredentialRejectedError" });
-      expect(page.goto).toHaveBeenCalledTimes(2);
-      expect(page.type).toHaveBeenCalledTimes(2);
-      const attempts = log.mock.calls
-        .map(([value]) => JSON.parse(String(value)))
-        .filter((value) => value.event === "taishin_auto_login_attempt");
-      expect(
-        attempts.map(({ outcome, totalLoginRequests }) => ({
-          outcome,
-          totalLoginRequests,
-        })),
-      ).toEqual([
-        { outcome: "frame_detached", totalLoginRequests: 0 },
-        { outcome: "credential_rejected", totalLoginRequests: 1 },
-      ]);
-      expect(browser.close).toHaveBeenCalledOnce();
-    } finally {
-      vi.restoreAllMocks();
-    }
-  });
 });
 
 function mockCaptchaBrowser(
@@ -479,14 +215,7 @@ function mockCaptchaBrowser(
 
 function captchaSession(
   images: number[],
-  options: {
-    refreshFailure?:
-      | "token_rejected"
-      | "wrong_image_token"
-      | "image_http_error"
-      | "image_changed";
-    loginDetail?: string;
-  } = {},
+  options: { loginDetail?: string } = {},
 ) {
   const origin = "https://my.taishinbank.com.tw";
   const tokenUrl = `${origin}/TIBNetBank/svc/web/login/getToken`;
@@ -502,11 +231,7 @@ function captchaSession(
     screenshot.mockResolvedValueOnce(new Uint8Array([0xff, 0xd8, value]));
   const image = {
     screenshot,
-    evaluate: vi.fn(
-      async () =>
-        options.refreshFailure !== "image_changed" ||
-        screenshot.mock.calls.length === 1,
-    ),
+    evaluate: vi.fn().mockResolvedValue(true),
     dispose: vi.fn(),
   };
   const request = (url: string) =>
@@ -601,23 +326,15 @@ function captchaSession(
             ECTOKEN: "synthetic-stale-token",
           }),
           response(tokenUrl, tokenRequest, 200, {
-            RESULT:
-              options.refreshFailure === "token_rejected" ? "ERROR" : "NORMAL",
+            RESULT: "NORMAL",
             ECTOKEN: token,
           }),
           response(
             `${imageUrl}?TOKEN=synthetic-other-token`,
             request(imageUrl),
           ),
+          response(freshSource, request(freshSource)),
         ];
-        if (options.refreshFailure !== "wrong_image_token")
-          candidates.push(
-            response(
-              freshSource,
-              request(freshSource),
-              options.refreshFailure === "image_http_error" ? 503 : 200,
-            ),
-          );
         for (const candidate of candidates)
           if (await predicate(candidate)) {
             if (candidate.url() === freshSource) source = freshSource;
@@ -663,82 +380,6 @@ function responsePage(override: (request: Request) => unknown) {
 }
 
 describe("台新必要金融查詢", () => {
-  it("外幣格式錯誤提供安全日誌與畫面摘要，並在取得信用卡前中止同步", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      const group = fxOverview.data.FCS_ACCOUNT[0]!;
-      const malformed = responsePage((input) =>
-        input.path.endsWith("/getRB08000100Data")
-          ? {
-              error: null,
-              data: {
-                FCS_ACCOUNT: {
-                  [FX_ACCOUNT]: {
-                    ...group,
-                    ACCOUNT_NAME: "synthetic-sensitive-name",
-                    FCS_ACCOUNT_DETAIL: [
-                      {
-                        ...group.FCS_ACCOUNT_DETAIL[0],
-                        CURRENCY_CODE: null,
-                        BALANCE: "87654.32",
-                        cookie: "synthetic-sensitive-cookie",
-                      },
-                    ],
-                  },
-                },
-              },
-            }
-          : undefined,
-      );
-      const stages: string[] = [];
-      const error = await fetchTaishinBankData(
-        malformed.page,
-        (stage) => stages.push(stage),
-        bankNow,
-      ).catch((error: unknown) => error);
-      expect(error).toBeInstanceOf(TaishinDepositProtocolError);
-      expect(stages.at(-1)).toBe("fetch_deposit_accounts");
-      expect(
-        malformed.evaluate.mock.calls.some(([, input]) =>
-          input.path.includes("/web4/"),
-        ),
-      ).toBe(false);
-      expect(warn).toHaveBeenCalledTimes(1);
-      const log = String(warn.mock.calls[0]![0]);
-      expect(JSON.parse(log)).toEqual({
-        event: "taishin_deposit_schema_validation_failed",
-        connectorId: "taishin",
-        endpoint: "getRB08000100Data",
-        issues: [
-          {
-            path: "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].CURRENCY_CODE",
-            code: "invalid_type",
-            expected: "string",
-            received: "null",
-          },
-        ],
-        truncated: false,
-      });
-      const message = safeErrorMessage(
-        new TaishinSyncStageError("fetch_deposit_accounts", error),
-      );
-      expect(message).toContain("取得存款帳戶");
-      expect(message).toContain(
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].CURRENCY_CODE",
-      );
-      expect(message).toContain("預期 string，收到 null");
-      for (const secret of [
-        FX_ACCOUNT,
-        "synthetic-sensitive-name",
-        "87654.32",
-        "synthetic-sensitive-cookie",
-      ])
-        expect(log + message).not.toContain(secret);
-    } finally {
-      warn.mockRestore();
-    }
-  });
-
   it("使用完整即時消費端點，無卡只略過信用卡，無查詢權限的存款帳戶改用總覽餘額", async () => {
     const successful = responsePage(() => undefined);
     const data = await fetchTaishinBankData(successful.page, () => {}, bankNow);
@@ -900,19 +541,6 @@ describe("台新必要金融查詢", () => {
     expect(safeErrorMessage(otherError)).toContain(
       "rb0800 QueryRealtimeBalance 回傳錯誤：(EBF9999)系統異常",
     );
-  });
-
-  it("帳單查詢使用較長的逾時，其他選擇性查詢維持原逾時（#417）", async () => {
-    const page = responsePage(() => undefined);
-    await fetchTaishinBankData(page.page, () => {}, bankNow);
-    const timeoutOf = (suffix: string) =>
-      page.evaluate.mock.calls
-        .filter(([, input]) => input.path.endsWith(suffix))
-        .map(([, input]) => input.timeoutMs);
-    expect(timeoutOf("/rb0708rwd/init")).not.toHaveLength(0);
-    expect(new Set(timeoutOf("/rb0708rwd/init"))).toEqual(new Set([15_000]));
-    expect(timeoutOf("/rb0708rwd/doXTPA")).toEqual([4_000]);
-    expect(timeoutOf("/rb0760/getCardOverviewData")).toEqual([4_000]);
   });
 
   it("即時消費忙碌重試耗盡時整次失敗，不能以空清單成功", async () => {

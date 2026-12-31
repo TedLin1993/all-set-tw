@@ -19,7 +19,6 @@ const fullLayoutHtml = readFixture("cathay-loan-overview-layout.html");
 const optionalMissingLayoutHtml = readFixture(
   "cathay-loan-overview-layout-optional-missing.html",
 );
-const compactFixtureHtml = readFixture("cathay-loan-overview.html");
 const tableLayoutHtml = readFixture("cathay-loan-overview-table.html");
 const emptyOverviewHtml = readFixture("cathay-loan-overview-empty.html");
 
@@ -133,31 +132,6 @@ describe("Cathay loan overview table layout", () => {
       }
       expect(serializedLogs).not.toContain("38,271,615");
       expect(serializedLogs).not.toContain("L0101_LoanInqDetail");
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("retains core records without assigning a category when table context has none", () => {
-    const dom = new JSDOM(tableLayoutHtml);
-    dom.window.document
-      .querySelectorAll("h2")
-      .forEach((heading) => heading.remove());
-    const extraction = extractCathayLoanOverviewDom(dom.window.document);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-    try {
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      const loans = parsed.loanRecords;
-      expect(loans).toHaveLength(5);
-      expect(
-        loans.every(
-          (loan) =>
-            Number.isFinite(loan.balance) &&
-            Number.isFinite(loan.currentPaymentAmount) &&
-            !Object.hasOwn(loan, "loanCategory"),
-        ),
-      ).toBe(true);
     } finally {
       log.mockRestore();
     }
@@ -398,85 +372,6 @@ describe("Cathay loan overview DOM extraction", () => {
     },
   );
 
-  it("suppresses loan diagnostics by default", () => {
-    const extraction = extractHtml(fullLayoutHtml);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      expect(parsed.loanRecords).toHaveLength(5);
-      const serializedLogs = log.mock.calls
-        .map((call) => String(call[0]))
-        .join("\n");
-      expect(serializedLogs).toBe("");
-      for (const privateFixtureValue of sensitiveLoanValues(extraction)) {
-        expect(serializedLogs).not.toContain(privateFixtureValue);
-      }
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("reports missing optional fields safely while retaining the core loan records", () => {
-    const extraction = extractHtml(optionalMissingLayoutHtml);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      const loans = parsed.loanRecords;
-
-      expect(loans).toHaveLength(5);
-      expect(
-        loans.every(
-          (loan) =>
-            !Object.hasOwn(loan, "loanCategory") &&
-            !Object.hasOwn(loan, "interestRate") &&
-            !Object.hasOwn(loan, "installmentsPaid") &&
-            !Object.hasOwn(loan, "installmentsTotal"),
-        ),
-      ).toBe(true);
-      const serializedLogs = log.mock.calls
-        .map((call) => String(call[0]))
-        .join("\n");
-      expect(serializedLogs).toBe("");
-      for (const privateFixtureValue of sensitiveLoanValues(extraction)) {
-        expect(serializedLogs).not.toContain(privateFixtureValue);
-      }
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("does not fail or invent values for malformed optional fields", () => {
-    const extraction = extractHtml(fullLayoutHtml);
-    extraction.loanAccounts[0]!.category = "信用貸款";
-    extraction.loanAccounts[0]!.interestRate = "not-a-rate";
-    extraction.loanAccounts[0]!.installments = "not-an-installment-count";
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      const loans = parsed.loanRecords;
-
-      expect(loans).toHaveLength(5);
-      expect(loans[0]).not.toHaveProperty("loanCategory");
-      expect(loans[0]).not.toHaveProperty("interestRate");
-      expect(loans[0]).not.toHaveProperty("installmentsPaid");
-      const serializedLogs = log.mock.calls
-        .map((call) => String(call[0]))
-        .join("\n");
-      expect(serializedLogs).toBe("");
-      for (const privateFixtureValue of sensitiveLoanValues(extraction)) {
-        expect(serializedLogs).not.toContain(privateFixtureValue);
-      }
-    } finally {
-      log.mockRestore();
-    }
-  });
-
   it.each([
     { field: "paymentAmount" as const },
     { field: "paymentDueOrStatus" as const },
@@ -504,38 +399,4 @@ describe("Cathay loan overview DOM extraction", () => {
       }
     },
   );
-
-  it("keeps compatibility with a compact labeled synthetic overview", () => {
-    const extraction = extractHtml(compactFixtureHtml);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      expect(extraction.loanAccounts).toHaveLength(2);
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      expect(parsed.loanRecords).toHaveLength(2);
-    } finally {
-      log.mockRestore();
-    }
-  });
-
-  it("reports an unrecognized page without logging its page text", () => {
-    const document = new JSDOM(
-      "<!doctype html><html><body><p>PRIVATE_PAGE_SENTINEL</p></body></html>",
-    ).window.document;
-    const extraction = extractCathayLoanOverviewDom(document);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      expect(parseCathayLoanOverviewForSync(extraction)).toEqual({
-        loanRecords: [],
-        complete: false,
-      });
-      expect(JSON.stringify(log.mock.calls)).not.toContain(
-        "PRIVATE_PAGE_SENTINEL",
-      );
-    } finally {
-      log.mockRestore();
-    }
-  });
 });

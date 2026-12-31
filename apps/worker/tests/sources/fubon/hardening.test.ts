@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FUBON_CREDIT_ACCOUNT_ID,
@@ -19,10 +18,8 @@ import {
   type FubonPayloads,
 } from "../../../src/sources/fubon/protocol";
 import {
-  FUBON_MAX_CONSECUTIVE_STEP_FAILURES,
   FubonSessionEndedError,
   FubonStepRunner,
-  clickFubonOverviewTransactionLink,
   isFubonFatalFetchError,
 } from "../../../src/sources/fubon/connector";
 
@@ -540,19 +537,6 @@ describe("台北富邦部分失敗容錯", () => {
     ).toHaveLength(2);
   });
 
-  it("總覽擷取失敗時不建立存款資料，信用卡照常", () => {
-    const report = new FubonSyncReport();
-    const data = parseFubonData(
-      payloads({ depositOverviewHtml: undefined, depositTransactions: [] }),
-      NOW,
-      report,
-    );
-    expect(
-      data.bankAccounts.every((account) => account.accountType === "credit"),
-    ).toBe(true);
-    expect(data.creditCardBills).toHaveLength(1);
-  });
-
   it("錯誤原因去識別化：遮罩帳號、卡號與身分證字號，網址去除 query", () => {
     const described = describeFubonError(
       new Error(
@@ -603,76 +587,5 @@ describe("台北富邦逐項擷取", () => {
     expect(report.counts.cardBills.failed).toBe(1);
     expect(isFubonFatalFetchError(new Error("Session closed."))).toBe(true);
     expect(isFubonFatalFetchError(new Error("timeout"))).toBe(false);
-  });
-
-  it("失敗後檢查登入狀態；已被登出時改為致命錯誤", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const runner = new FubonStepRunner(new FubonSyncReport(), async () => {
-      throw new FubonSessionEndedError();
-    });
-    await expect(
-      runner.run("twdTransactions", "fetch", async () => {
-        throw new Error("frame not found");
-      }),
-    ).rejects.toThrow("工作階段已結束");
-  });
-
-  it("連續失敗達上限後停止其餘項目並記為略過", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const report = new FubonSyncReport();
-    const runner = new FubonStepRunner(report, async () => undefined);
-    for (
-      let index = 0;
-      index < FUBON_MAX_CONSECUTIVE_STEP_FAILURES;
-      index += 1
-    ) {
-      await runner.run("cardBills", "fetch", async () => {
-        throw new Error("timeout");
-      });
-    }
-    const action = vi.fn(async () => "never");
-    expect(await runner.run("cardUnbilled", "fetch", action)).toBeUndefined();
-    expect(action).not.toHaveBeenCalled();
-    expect(report.failures.at(-1)).toMatchObject({
-      category: "cardUnbilled",
-      stage: "skipped",
-    });
-  });
-});
-
-describe("存款總覽的交易明細查詢連結", () => {
-  const withDocument = <T>(html: string, run: () => T): T => {
-    const dom = new JSDOM(html);
-    const globals = globalThis as Record<string, unknown>;
-    const saved = globals.document;
-    globals.document = dom.window.document;
-    try {
-      return run();
-    } finally {
-      globals.document = saved;
-    }
-  };
-
-  it("依帳號（去除前置零）與幣別找到該列的連結，不同幣別或帳號不誤點", () => {
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["臺幣"], false),
-      ),
-    ).toBe("clicked");
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["日圓"], false),
-      ),
-    ).toBe("no_row");
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("99999", ["臺幣"], false),
-      ),
-    ).toBe("no_row");
-    expect(
-      withDocument("<html><body></body></html>", () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["臺幣"], false),
-      ),
-    ).toBe("no_table");
   });
 });

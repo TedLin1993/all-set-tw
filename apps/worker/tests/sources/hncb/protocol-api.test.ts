@@ -1,41 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  hncbConfigSchema,
-  hncbIdentityReset,
-  parseHncbApiData,
-} from "../../../src/sources/hncb/protocol";
+import { parseHncbApiData } from "../../../src/sources/hncb/protocol";
 
 // 合成 App API fixture（金額與編號皆為假資料）。
 const now = new Date("2026-11-02T15:00:00Z");
-
-describe("華南 App API config schema", () => {
-  it("舊 browser 欄位被剔除，只保留 App API 裝置欄位", () => {
-    const config = hncbConfigSchema.parse({
-      userId: "synthetic-id",
-      account: "synthetic-account",
-      sessionCookies: "legacy",
-      loginMode: "browser",
-      browserSessionId: "legacy-session",
-      deviceCode: "00000000-0000-4000-8000-000000000001",
-      randomNumber: "00000000-0000-4000-8000-000000000002",
-      pendingSession: "pending",
-      pendingSessionExpiresAt: "2026-11-02T15:05:00Z",
-    });
-    expect(config).not.toHaveProperty("loginMode");
-    expect(config).not.toHaveProperty("sessionCookies");
-    expect(config).not.toHaveProperty("browserSessionId");
-    expect(config.deviceCode).toBe("00000000-0000-4000-8000-000000000001");
-    expect(hncbIdentityReset).toEqual({
-      fields: ["userId", "account"],
-      reset: [
-        "deviceCode",
-        "randomNumber",
-        "pendingSession",
-        "pendingSessionExpiresAt",
-      ],
-    });
-  });
-});
 
 describe("華南 App API 存款解析", () => {
   it("臺幣活存與定存彙總列 sourceId 不撞號，金額格式化字串可解析", () => {

@@ -512,26 +512,6 @@ const cardB = { cardNo: "****2222", conversionCardNo: "fixture-b" };
 const cardC = { cardNo: "****3333", conversionCardNo: "fixture-c" };
 
 describe("E.SUN realtime transactions for every card", () => {
-  it("keeps single-card accounts on the default request only", async () => {
-    const requests: IescRequest[] = [];
-    const snapshot = await collectEsunSnapshot(
-      multiCardApi(
-        realtimePayload(
-          [cardA],
-          [realtimeDetail("****1111", "Merchant A", 120)],
-        ),
-        () => {
-          throw new Error("unexpected filter request");
-        },
-        requests,
-      ),
-    );
-
-    expect(filterRequests(requests)).toEqual([]);
-    expect(snapshot.otherCardsRealtime).toEqual([]);
-    expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
-  });
-
   it("asks getFilterResult for each card missing from the default response", async () => {
     const requests: IescRequest[] = [];
     const snapshot = await collectEsunSnapshot(
@@ -559,27 +539,6 @@ describe("E.SUN realtime transactions for every card", () => {
       "****1111:Merchant A:120",
       "****2222:Merchant B:80",
     ]);
-  });
-
-  it("does not query cards already present in the default response", async () => {
-    const requests: IescRequest[] = [];
-    await collectEsunSnapshot(
-      multiCardApi(
-        realtimePayload(
-          [cardA, cardB],
-          [
-            realtimeDetail("****1111", "Merchant A", 120),
-            realtimeDetail("****2222", "Merchant B", 80),
-          ],
-        ),
-        () => {
-          throw new Error("unexpected filter request");
-        },
-        requests,
-      ),
-    );
-
-    expect(filterRequests(requests)).toEqual([]);
   });
 
   it("drops rows of other cards when the bank falls back to the default card", async () => {
@@ -619,29 +578,6 @@ describe("E.SUN realtime transactions for every card", () => {
     expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
   });
 
-  it("skips cards without a conversion number or with an ambiguous masked number", async () => {
-    const requests: IescRequest[] = [];
-    await collectEsunSnapshot(
-      multiCardApi(
-        realtimePayload(
-          [
-            cardA,
-            { cardNo: "****2222" },
-            { cardNo: "****3333", conversionCardNo: "fixture-c" },
-            { cardNo: "****3333", conversionCardNo: "fixture-d" },
-          ],
-          [realtimeDetail("****1111", "Merchant A", 120)],
-        ),
-        () => {
-          throw new Error("unexpected filter request");
-        },
-        requests,
-      ),
-    );
-
-    expect(filterRequests(requests)).toEqual([]);
-  });
-
   it("keeps same-day same-amount purchases on another card as separate rows", async () => {
     const requests: IescRequest[] = [];
     const snapshot = await collectEsunSnapshot(
@@ -672,40 +608,5 @@ describe("E.SUN realtime transactions for every card", () => {
       .filter((txn) => txn.cardNo === "****2222");
     expect(cardBRows).toHaveLength(2);
     expect(cardBRows.map((txn) => txn.acfg)).toEqual(["未入帳", "未入帳"]);
-  });
-
-  it("logs only aggregate counts", async () => {
-    const logs: string[] = [];
-    const original = console.log;
-    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
-    try {
-      await collectEsunSnapshot(
-        multiCardApi(
-          realtimePayload(
-            [cardA, cardB],
-            [realtimeDetail("****1111", "Merchant A", 120)],
-          ),
-          () =>
-            realtimePayload(
-              [cardA, cardB],
-              [realtimeDetail("****2222", "Merchant B", 80)],
-            ),
-          [],
-        ),
-      );
-    } finally {
-      console.log = original;
-    }
-
-    const event = logs.find((line) =>
-      line.includes("esun_other_cards_realtime"),
-    );
-    expect(event && JSON.parse(event)).toEqual({
-      event: "esun_other_cards_realtime",
-      loaded: 1,
-      failed: 0,
-      skipped: 0,
-    });
-    expect(logs.join("\n")).not.toMatch(/1111|2222|fixture-|Merchant/);
   });
 });

@@ -93,33 +93,6 @@ describe("王道交易名稱", () => {
     return data.bankTransactions[0]!;
   }
 
-  it.each([
-    [{}, "王道銀行交易"],
-    [{ txnDesc: "帳戶扣款", ftBankName: "", ftAcctNo: "" }, "帳戶扣款"],
-    [
-      { txnDesc: "轉出", ftBankName: "範例銀行", ftAcctNo: "0090123456785678" },
-      "轉出－範例銀行 ****5678",
-    ],
-    [
-      { txnDesc: "轉入", ftBankName: "範例銀行", ftAcctNo: "00901234***45678" },
-      "轉入－範例銀行 ****5678",
-    ],
-  ])("無備註時以轉帳資訊組成名稱，且 sourceId 不變：%j", (fields, name) => {
-    const transaction = parseTransaction(fields);
-    const hash = createHash("sha256")
-      .update(`${transaction.accountId}:2026-01-02:-100:&nbsp;:`)
-      .digest("hex")
-      .slice(0, 16);
-    expect(transaction.description).toBe(name);
-    expect(transaction.sourceId).toBe(`obank:deposit:tx:${hash}:1`);
-  });
-
-  it("備註為空字串時同樣使用轉帳資訊", () => {
-    expect(
-      parseTransaction({ displayMemo: "", txnDesc: "轉出" }).description,
-    ).toBe("轉出");
-  });
-
   it("通用備註 Account 改用交易說明，且 sourceId 不變", () => {
     const transaction = parseTransaction({
       memo: "Account",

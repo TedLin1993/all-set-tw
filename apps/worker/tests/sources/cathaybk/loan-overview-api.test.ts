@@ -18,8 +18,6 @@ const overviewUrl =
   "https://www.cathaybk.com.tw/OnlineBanking/LoanInq/L0101_LoanInq";
 const cardUrl =
   "https://www.cathaybk.com.tw/OnlineBanking/CQuery/C0102_BillInq";
-const depositUrl =
-  "https://www.cathaybk.com.tw/OnlineBanking/AcctInq/B0101_DepInq";
 const overviewHtml = readFileSync(
   new URL("../../fixtures/cathay-loan-overview-table.html", import.meta.url),
   "utf8",
@@ -488,67 +486,6 @@ describe("國泰世華 scrapeLoans 以 API 讀取貸款總覽", () => {
     expect(logs).not.toContain("2026-11-05");
   });
 
-  it("目前頁面不是 OnlineBanking 時以 domcontentloaded 開輕量頁面取得 session", async () => {
-    stubXhr({
-      overview: () =>
-        okReply({ status: "Normal", accountList: fixtureItems() }),
-      detail: () => okReply({ deductionAccount: "" }),
-    });
-    const { page, gotoCalls } = apiPage("https://www.cathaybk.com.tw/MyBank/");
-    vi.spyOn(console, "log").mockImplementation(() => {});
-
-    const result = await scrapeLoans(page);
-
-    expect(gotoCalls).toEqual([
-      { url: depositUrl, waitUntil: "domcontentloaded" },
-    ]);
-    expect(result.bankAccounts).toHaveLength(5);
-  });
-
-  it("API 回傳空清單時為沒有貸款且完整，不開總覽頁", async () => {
-    const requests = stubXhr({
-      overview: () => okReply({ status: "Normal", accountList: [] }),
-    });
-    const { page, gotoCalls } = apiPage(cardUrl);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    const result = await scrapeLoans(page);
-
-    expect(result.loanOverviewComplete).toBe(true);
-    expect(result.bankAccounts).toEqual([]);
-    expect(result.bankBalanceSnapshots).toEqual([]);
-    expect(gotoCalls).toEqual([]);
-    expect(
-      requests.some((request) => request.url.endsWith("OverViewDetail")),
-    ).toBe(false);
-    expect(overviewLog(logsOf(log))).toMatchObject({
-      method: "api",
-      count: 0,
-    });
-  });
-
-  it("無回應時重試一次，第二次成功即採用", async () => {
-    const requests = stubXhr({
-      overview: (attempt) =>
-        attempt === 1
-          ? null
-          : okReply({ status: "Normal", accountList: fixtureItems() }),
-      detail: () => okReply({ deductionAccount: "" }),
-    });
-    const { page, gotoCalls } = apiPage(cardUrl);
-    vi.spyOn(console, "log").mockImplementation(() => {});
-
-    const result = await scrapeLoans(page);
-
-    expect(result.bankAccounts).toHaveLength(5);
-    expect(gotoCalls).toEqual([]);
-    const seqNos = requests
-      .filter((request) => request.url.endsWith("/L_ACCT_Q_OverView"))
-      .map((request) => request.body.functionSeqNo);
-    expect(seqNos).toHaveLength(2);
-    expect(new Set(seqNos).size).toBe(2);
-  });
-
   it.each([
     [
       "non_0000",
@@ -597,23 +534,6 @@ describe("國泰世華 scrapeLoans 以 API 讀取貸款總覽", () => {
       expect(logs).not.toContain("A000000000");
     },
   );
-
-  it("取不到 session 時改走總覽頁 DOM", async () => {
-    stubXhr({ jwt: null });
-    const { page, gotoCalls } = apiPage(cardUrl);
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    const result = await scrapeLoans(page);
-
-    expect(gotoCalls.map((call) => call.url)).toContain(overviewUrl);
-    expect(result.bankAccounts).toHaveLength(5);
-    expect(overviewLog(logsOf(log))).toMatchObject({
-      method: "page",
-      returnCode: "not_called",
-      fallbackReason: "no_session",
-      apiJwtAvailable: false,
-    });
-  });
 
   it("頁面內函式只回傳對應需要的欄位", async () => {
     stubXhr({

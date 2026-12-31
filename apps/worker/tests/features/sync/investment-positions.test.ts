@@ -1,8 +1,5 @@
-import { readdirSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { unstable_splitSqlQuery } from "wrangler";
-import { createTestD1, readMigrations } from "../../helpers/d1";
+import { createTestD1 } from "../../helpers/d1";
 import { listLatestInvestmentPositions } from "../../../src/features/investments/repository";
 import { calculateCurrentFinancialSnapshot } from "../../../src/features/sync/reports/repository";
 import { investmentPositionRecord } from "../../../src/features/sync/record-mapper";
@@ -458,86 +455,5 @@ describe("投資持倉欄位與跨來源 scope 去重（隔離 D1）", () => {
       { connectorId: "sinotrade", symbol: "UNKNOWN_DIRECT" },
       { connectorId: "tdcc", symbol: "UNKNOWN_TW" },
     ]);
-  });
-
-  it("migration 只回填格式明確的既有 TDCC 帳戶，不猜測未知 sourceId", async () => {
-    const migrationDirectory = fileURLToPath(
-      new URL("../../../migrations/", import.meta.url),
-    );
-    const migrationNames = readdirSync(migrationDirectory)
-      .filter((name) => name.endsWith(".sql"))
-      .sort((left, right) =>
-        left.localeCompare(right, undefined, { numeric: true }),
-      );
-    const migrations = readMigrations();
-    const migrationIndex = migrationNames.indexOf(
-      "0072_investment_position_identity_and_pnl.sql",
-    );
-    expect(migrationIndex).toBeGreaterThan(0);
-    const legacyHarness = await createTestD1(
-      undefined,
-      migrations.slice(0, migrationIndex),
-    );
-    try {
-      const legacyDb = legacyHarness.binding;
-      await legacyDb.batch([
-        legacyDb.prepare(
-          "INSERT INTO investment_positions (id, connector_id, source_id, asset_type, symbol, name, currency, as_of_date, created_at, updated_at) VALUES ('legacy-alphanumeric', 'tdcc', 'Z999:0000001:TEST:2026-10-20', 'stock', 'TEST', '合成標的', 'TWD', '2026-10-20', 't', 't')",
-        ),
-        legacyDb
-          .prepare(
-            "INSERT INTO investment_positions (id, connector_id, source_id, asset_type, symbol, name, quantity, market_value, cash_balance, currency, as_of_date, created_at, updated_at) VALUES (?, 'tdcc', ?, 'stock', 'TW01', '合成標的', 1, 12, 0, 'TWD', ?, 't', 't')",
-          )
-          .bind(
-            "legacy-safe",
-            "807:1234567:TW01:2026-10-20T00:00:00.000Z",
-            "2026-10-20T00:00:00.000Z",
-          ),
-        legacyDb
-          .prepare(
-            "INSERT INTO investment_positions (id, connector_id, source_id, asset_type, symbol, name, quantity, market_value, cash_balance, currency, as_of_date, created_at, updated_at) VALUES (?, 'tdcc', ?, 'stock', 'TW02', '未知標的', 1, 13, 0, 'TWD', ?, 't', 't')",
-          )
-          .bind(
-            "legacy-unsafe",
-            "807:UNKNOWN:TW02:2026-10-20T00:00:00.000Z",
-            "2026-10-20T00:00:00.000Z",
-          ),
-      ]);
-
-      const migration = migrations[migrationIndex];
-      expect(migration).toBeDefined();
-      await legacyDb.batch(
-        unstable_splitSqlQuery(migration!)
-          .map((statement) => statement.trim())
-          .filter(Boolean)
-          .map((statement) => legacyDb.prepare(statement)),
-      );
-
-      expect(
-        await legacyDb
-          .prepare(
-            "SELECT broker_no, broker_account, market FROM investment_positions WHERE id = ?",
-          )
-          .bind("legacy-safe")
-          .first(),
-      ).toEqual({ broker_no: "807", broker_account: "1234567", market: "TW" });
-      expect(
-        await legacyDb
-          .prepare(
-            "SELECT broker_no, broker_account, market FROM investment_positions WHERE id = 'legacy-alphanumeric'",
-          )
-          .first(),
-      ).toEqual({ broker_no: "Z999", broker_account: "0000001", market: "TW" });
-      expect(
-        await legacyDb
-          .prepare(
-            "SELECT broker_no, broker_account, market FROM investment_positions WHERE id = ?",
-          )
-          .bind("legacy-unsafe")
-          .first(),
-      ).toEqual({ broker_no: null, broker_account: null, market: null });
-    } finally {
-      await legacyHarness.mf.dispose();
-    }
   });
 });

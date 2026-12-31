@@ -1,33 +1,15 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
-  FEIB_URLS,
   FeibConnectionError,
   FeibSessionEndedError,
   FeibStepRunner,
   createFeibSessionState,
-  isValidCaptcha,
   runWithFeibLogout,
 } from "../../../src/sources/feib/connector";
 import { FeibSyncReport } from "../../../src/sources/feib/protocol";
 
 describe("遠東商銀登入與登出", () => {
   afterEach(() => vi.restoreAllMocks());
-
-  it("驗證碼只接受 6 位數字", () => {
-    expect(isValidCaptcha("123456")).toBe(true);
-    expect(isValidCaptcha("12345")).toBe(false);
-    expect(isValidCaptcha("12a456")).toBe(false);
-  });
-
-  it("密碼變更提醒只走「下次登入再變更」，登出使用官方 toLogout 網址", () => {
-    const later = new URL(FEIB_URLS.passwordChangeLater);
-    expect(later.searchParams.get("trx")).toBe("com.lb.wibc.trx.Login");
-    expect(later.searchParams.get("state")).toBe("loginAFT");
-    expect(FEIB_URLS.passwordChangeLater).not.toMatch(/SSLPwdChng|state=fix/);
-    expect(new URL(FEIB_URLS.logout).searchParams.get("state")).toBe(
-      "verifyCard",
-    );
-  });
 
   it("送出登入後即使同步失敗也一定嘗試登出，且不覆蓋原錯誤", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => undefined);

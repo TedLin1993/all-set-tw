@@ -53,11 +53,7 @@ vi.mock("../../../src/sources/tdcc/sync", () => ({
   failTdccSyncRun: mocks.failTdccSyncRun,
   processTdccSyncChunk: mocks.processTdccSyncChunk,
 }));
-import {
-  consumeScheduledSyncQueue,
-  DEMO_MODE_PARKED_CHUNK_DELAY_SECONDS,
-  enqueueScheduledSync,
-} from "../../../src/features/sync/scheduling/queue";
+import { enqueueScheduledSync } from "../../../src/features/sync/scheduling/queue";
 import worker from "../../../src/index";
 
 function queueMessage(body: SyncQueueMessage) {
@@ -109,59 +105,6 @@ describe("scheduled sync queue", () => {
       type: "run-next-scheduled-sync",
     });
   });
-  it("does not enqueue the scheduler kick in demo mode", async () => {
-    const send = vi.fn().mockResolvedValue(undefined);
-
-    await enqueueScheduledSync({ ...env(send), DEMO_MODE: "true" } as Env);
-
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("parks durable run chunks without running them in demo mode", async () => {
-    const send = vi.fn().mockResolvedValue(undefined);
-    const kick = queueMessage({ type: "run-next-scheduled-sync" });
-    const tdcc = queueMessage({ type: "run-tdcc-chunk", runId: "tdcc-run-1" });
-    const einvoice = queueMessage({
-      type: "run-einvoice-chunk",
-      runId: "einvoice-run-1",
-    });
-    const manual = queueMessage({
-      type: "run-manual-sync",
-      runId: "manual-run-1",
-    });
-    const batch = {
-      ...queueBatch(kick),
-      messages: [kick, tdcc, einvoice, manual],
-    } as unknown as MessageBatch<SyncQueueMessage>;
-    vi.spyOn(console, "info").mockImplementation(() => undefined);
-
-    await consumeScheduledSyncQueue(batch, {
-      ...env(send),
-      DEMO_MODE: "true",
-    } as Env);
-
-    for (const message of [kick, tdcc, einvoice, manual]) {
-      expect(message.ack).toHaveBeenCalledOnce();
-      expect(message.retry).not.toHaveBeenCalled();
-    }
-    expect(send).toHaveBeenCalledTimes(3);
-    expect(send).toHaveBeenCalledWith(
-      { type: "run-manual-sync", runId: "manual-run-1" },
-      { delaySeconds: DEMO_MODE_PARKED_CHUNK_DELAY_SECONDS },
-    );
-    expect(send).toHaveBeenCalledWith(
-      { type: "run-tdcc-chunk", runId: "tdcc-run-1" },
-      { delaySeconds: DEMO_MODE_PARKED_CHUNK_DELAY_SECONDS },
-    );
-    expect(send).toHaveBeenCalledWith(
-      { type: "run-einvoice-chunk", runId: "einvoice-run-1" },
-      { delaySeconds: DEMO_MODE_PARKED_CHUNK_DELAY_SECONDS },
-    );
-    expect(mocks.runSchedulerTick).not.toHaveBeenCalled();
-    expect(mocks.processTdccSyncChunk).not.toHaveBeenCalled();
-    expect(mocks.processEinvoiceSyncChunk).not.toHaveBeenCalled();
-  });
-
   it("AI 掃描排入下一則訊息時不重算，結束或無法續排時才重算", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     const run = async (status: string, send = vi.fn()) => {

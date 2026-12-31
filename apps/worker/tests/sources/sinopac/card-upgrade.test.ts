@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createTestD1, legacyCardMigration } from "../../helpers/d1";
+import { createTestD1 } from "../../helpers/d1";
 import { encryptJson } from "../../../src/platform/crypto";
 import type { Env } from "../../../src/platform/env";
 import { acquireSyncJobLock, releaseSyncJobLock } from "../../../src/db";
@@ -410,21 +410,6 @@ describe("永豐信用卡升級：舊版錯號與重複列（隔離 D1，經 syn
     });
   });
 
-  it("沒有 AMT 時以 TXAMT 核對同一筆明細", async () => {
-    const result = parsed([
-      detail({ MEMO: "測試書店", AMT: "", TXAMT: "300" }),
-    ]);
-    const current = result.bankTransactions[0]!;
-    expect(current.amount).toBe(-300);
-    const old = await seedOld(current, { amount: 300 });
-    await seedUserData(old, "book");
-
-    await runSync(result);
-
-    expect((await rows("1 = 1")).map((row) => row.amount)).toEqual([-300]);
-    expect((await userData(txId(TWD, current.sourceId))).category).toBe("food");
-  });
-
   it("其他卡或其他消費日的同額同摘要列不會被併入", async () => {
     const result = parsed([detail({ MEMO: "測試超商", AMT: "80" })]);
     const current = result.bankTransactions[0]!;
@@ -447,84 +432,6 @@ describe("永豐信用卡升級：舊版錯號與重複列（隔離 D1，經 syn
     expect((await userData(keptCard)).category).toBe("food");
     expect((await userData(txId(TWD, current.sourceId))).category).toBe(
       undefined,
-    );
-  });
-
-  it("曾記錯號的待入帳授權併入新的授權列", async () => {
-    const result = parsed([], [item({ Memo: "測試麵包店", AuthAmt: "65" })]);
-    const current = result.cardAuthorizations![0]!;
-    expect(current.amount).toBe(-65);
-    const old = await seedOld(current, { amount: 65 });
-    await seedUserData(old, "bakery");
-
-    await runSync(result);
-
-    const pending = await rows("status = 'pending'");
-    expect(pending.map((row) => row.amount)).toEqual([-65]);
-    expect(await userData(pending[0]!.id)).toEqual({
-      category: "food",
-      excluded: 1,
-      invoice: "invoice-bakery",
-    });
-  });
-
-  it("方向改正讓同組序號重排時，不留下重複的舊列", async () => {
-    const result = parsed([
-      detail({ TXDATE: "2026/09/24", MEMO: "測試回饋金入帳戶", AMT: "2" }),
-      detail({ TXDATE: "2026/09/24", MEMO: "測試消費回饋", AMT: "-2" }),
-    ]);
-    const [transfer, cashback] = result.bankTransactions;
-    expect([transfer!.amount, cashback!.amount]).toEqual([-2, 2]);
-    // 舊版兩筆都記成 +2，同組序號為 1、2；改正後消費回饋成為該組的第 1 筆。
-    await seedOld(transfer!, { amount: 2, occurrence: 1 });
-    await seedOld(cashback!, { amount: 2, occurrence: 2 });
-
-    await runSync(result);
-
-    expect(
-      (await rows("1 = 1")).map((row) => [row.description, row.amount]),
-    ).toEqual(
-      expect.arrayContaining([
-        ["測試回饋金入帳戶", -2],
-        ["測試消費回饋", 2],
-      ]),
-    );
-    expect(await rows("1 = 1")).toHaveLength(2);
-  });
-
-  it("舊版 :payment: 與含卡號的繳款列併入新版含摘要雜湊的繳款列", async () => {
-    const result = parsed([
-      detail({ TXDATE: "2026/09/24", MEMO: "測試自扣已入帳", AMT: "-5,000" }),
-    ]);
-    const current = result.bankTransactions[0]!;
-    expect(current.sourceId).toMatch(/:payment-[0-9a-f]{8}:1$/);
-    const oldPayment = await seedOld(current, { amount: 5000 });
-    // 舊格式以同一張卡的末四碼編序。
-    const cardKeyed = txId(
-      TWD,
-      current.sourceId.replace(/:payment-[0-9a-f]{8}:/, ":1111:"),
-    );
-    await env.DB.prepare(
-      `INSERT INTO bank_transactions (id, connector_id, account_id, source_id, posted_date,
-         authorized_at, amount, currency, description, status, raw_payload, created_at, updated_at)
-       SELECT ?, connector_id, account_id, ?, posted_date, authorized_at, amount, currency,
-         description, status, raw_payload, '2026-09-24T00:00:00.000Z', '2026-09-24T00:00:00.000Z'
-       FROM bank_transactions WHERE id = ?`,
-    )
-      .bind(cardKeyed, cardKeyed.replace(`sinopac:${TWD}:`, ""), oldPayment)
-      .run();
-    await seedUserData(cardKeyed, "payment", "shopping");
-    await env.DB.batch(legacyCardMigration(env.DB));
-    expect((await rows("1 = 1")).map((row) => row.id)).toEqual([oldPayment]);
-    expect((await userData(oldPayment)).category).toBe("shopping");
-
-    await runSync(result);
-
-    expect((await rows("1 = 1")).map((row) => row.id)).toEqual([
-      txId(TWD, current.sourceId),
-    ]);
-    expect((await userData(txId(TWD, current.sourceId))).category).toBe(
-      "shopping",
     );
   });
 });

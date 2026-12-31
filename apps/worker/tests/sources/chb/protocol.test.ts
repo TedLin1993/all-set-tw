@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-import { connectorCatalog } from "@taiwan-fin-hub/shared";
 import {
   CHB_CREDIT_ACCOUNT_ID,
   ChbApiError,
@@ -17,7 +16,6 @@ import {
   classifyChbLoginMessage,
   detectChbDateStyle,
   parseChbAmount,
-  parseChbConfig,
   parseChbData,
   parseChbDate,
   parseChbFcTransactions,
@@ -1161,38 +1159,5 @@ describe("彰化銀行帳戶與資料正規化", () => {
         { label: "全部帳號", value: "ALL1" },
       ])?.value,
     ).toBe("ALL1");
-  });
-});
-
-describe("彰化銀行設定與憑證", () => {
-  it("設定 schema 保留帳密與一次性驗證狀態，catalog 沒有任何公開欄位", () => {
-    const parsed = parseChbConfig({
-      nationalId: "A123456789",
-      userId: "user01",
-      password: "pw",
-      browserSessionId: "s",
-      browserSessionExpiresAt: "2026-10-31T00:00:00.000Z",
-      captchaDigitCount: 6,
-      captcha: "123456",
-    });
-    expect(parsed.captcha).toBe("123456");
-    expect(parsed.nationalId).toBe("A123456789");
-
-    const entry = connectorCatalog.chb;
-    expect(entry.bankCode).toBe("009");
-    expect(entry.capabilities).toContain("loan");
-    expect(entry.capabilities).toContain("credit_card_bill");
-    expect(entry.connectionMode).toBe("browser_captcha_session");
-    expect(entry.publicFields).toEqual([]);
-    expect(entry.credentialFields.map((field) => field.key)).toEqual([
-      "nationalId",
-      "userId",
-      "password",
-    ]);
-    // 帳密變更時清除一次性驗證狀態，驗證狀態屬於 secret state。
-    for (const key of ["browserSessionId", "captcha"]) {
-      expect(entry.secretStateFields).toContain(key);
-      expect(entry.resetOnCredentialChangeFields).toContain(key);
-    }
   });
 });

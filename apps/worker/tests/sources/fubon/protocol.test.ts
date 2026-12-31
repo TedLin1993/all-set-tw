@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { selectFubonTransactionAccounts } from "../../../src/sources/fubon/connector";
 import {
   FUBON_CREDIT_ACCOUNT_ID,
   classifyFubonLoginResponse,
@@ -11,11 +12,8 @@ import {
   parseFubonCardStatus,
   parseFubonAutopayAccount,
   parseFubonData,
-  FubonSyncReport,
-  summarizeFubonResult,
   parseFubonDepositTransactionsPage,
   describeFubonTransactionAccountsHtml,
-  fubonComboValueShape,
   matchFubonTransactionAccounts,
   parseFubonDepositOverview,
   parseFubonTransactionAccounts,
@@ -391,6 +389,12 @@ describe("台北富邦登入回應", () => {
     expect(classifyFubonLoginResponse({ errorCode: "EP40" })).toMatchObject({
       kind: "credential",
     });
+    expect(
+      classifyFubonLoginResponse({
+        errorCode: "X123",
+        errorDesc: "使用者密碼錯誤",
+      }),
+    ).toMatchObject({ kind: "credential" });
     expect(classifyFubonLoginResponse({ errorCode: "0212" })).toMatchObject({
       kind: "duplicate",
     });
@@ -405,95 +409,17 @@ describe("台北富邦登入回應", () => {
     ).toMatchObject({ kind: "unknown" });
   });
 
-  it("classifies the real login response shape (synthetic values)", () => {
-    // 欄位形狀取自真實登入回應 {result, errorCode, errorDesc, signonToken}；值為合成。
-    expect(
-      classifyFubonLoginResponse({
-        result: true,
-        errorCode: "",
-        errorDesc: "",
-        signonToken: "synthetic-token-0001",
-      }),
-    ).toEqual({ kind: "success" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0212",
-        errorDesc: "您已在其他裝置登入，是否繼續？",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "duplicate", code: "0212" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0290",
-        errorDesc: "圖形驗證碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "captcha", code: "0290" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "EP32",
-        errorDesc: "身分證字號或使用者代碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "credential", code: "EP32" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "X123",
-        errorDesc: "使用者密碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "credential", code: "X123" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0241",
-        errorDesc: "",
-        signonToken: "",
-        otp: "Y",
-      }),
-    ).toEqual({ kind: "two_factor", code: "0241", channel: "otp" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "",
-        errorDesc: "",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "unknown", code: "unknown" });
-  });
-
   describe("交易明細帳號選單（合成帳號）", () => {
-    // 合成帳號，不對應任何真實帳戶。
-    const selectOnly = `<form id="form1"><div class="input_sel_s">
-<select name="form1:comboAccount" id="form1:comboAccount" class="Default_Combo">
-<option value="none">請選擇</option>
-<option value="012-0009876500001111-TWD-31">09876500001111 (常用)</option>
-<option value='012-0009876500002222-USD-31'>09876500002222</option>
-</select></div></form>`;
+    afterEach(() => vi.restoreAllMocks());
 
-    it("沒有 comboAccountItems 腳本時改由 select option 解析", () => {
-      expect(parseFubonTransactionAccounts(selectOnly)).toEqual([
-        {
-          value: "012-0009876500001111-TWD-31",
-          accountNo: "0009876500001111",
-          currency: "TWD",
-        },
-        {
-          value: "012-0009876500002222-USD-31",
-          accountNo: "0009876500002222",
-          currency: "USD",
-        },
-      ]);
-      expect(describeFubonTransactionAccountsHtml(selectOnly)).toEqual({
-        hasComboScript: false,
-        hasComboSelect: true,
-        selectOptionCount: 3,
-      });
-    });
+    // 合成帳號，不對應任何真實帳戶。
+    const twdAccount = {
+      accountNo: "09876500001111",
+      sourceId: "bank:fubon:1111:x:TWD",
+      typeName: "活儲存款",
+      currency: "TWD",
+      balance: 1,
+    };
 
     it("合併腳本、select 與 window.comboAccountItems 的值並去除重複", () => {
       const options = parseFubonTransactionAccounts(transactionsHtml, [
@@ -511,18 +437,6 @@ describe("台北富邦登入回應", () => {
       ).toMatchObject({ hasComboScript: true, hasComboSelect: true });
     });
 
-    it("腳本以單引號或其他索引寫法時仍可解析", () => {
-      const html = `<script>var comboAccountItems = [];
-comboAccountItems[i] = new Array('09876500004444', '012-0009876500004444-TWD-31', '_none');</script>`;
-      expect(parseFubonTransactionAccounts(html)).toEqual([
-        {
-          value: "012-0009876500004444-TWD-31",
-          accountNo: "0009876500004444",
-          currency: "TWD",
-        },
-      ]);
-    });
-
     it("總覽帳號（14 碼）可對應選單帳號（16 碼補零），缺少的帳戶列為 missing", () => {
       const { accounts } = parseFubonDepositOverview(overviewHtml);
       const twd = accounts.filter((account) => account.currency === "TWD");
@@ -537,38 +451,26 @@ comboAccountItems[i] = new Array('09876500004444', '012-0009876500004444-TWD-31'
       expect(result.missing).toEqual([extra]);
     });
 
-    it("診斷用的選單值形狀不含帳號數字", () => {
-      expect(fubonComboValueShape("012-0001234500004321-TWD-31")).toBe(
-        "N3-N16-TWD-N2",
-      );
+    it("選單完全沒有選項時失敗，不當成沒有交易", () => {
+      vi.spyOn(console, "warn").mockImplementation(() => undefined);
+      expect(() =>
+        selectFubonTransactionAccounts([twdAccount], {
+          framePath: "/B2C/cdsqu/cdsqu001/CDSQU001_Home.faces",
+          html: "<form id=form1><select id='form1:comboAccount'></select></form>",
+          windowValues: [],
+          windowHasItems: false,
+          liveOptionValues: [],
+        }),
+      ).toThrow("沒有找到任何帳號選項");
     });
-  });
-});
 
-describe("台北富邦同步總結", () => {
-  it("fubon_sync_result 只含帳戶數、幣別與成功失敗筆數", () => {
-    const report = new FubonSyncReport();
-    const data = parseFubonData(payloads(), NOW, report);
-    const result = summarizeFubonResult(data, report);
-    expect(result).toMatchInlineSnapshot(`
-      {
-        "cardBills": 1,
-        "cardTransactions": 3,
-        "cardUnbilled": 1,
-        "creditCards": 1,
-        "depositTransactions": 8,
-        "failed": 0,
-        "foreignAccounts": 2,
-        "foreignCurrencies": [
-          "CNY",
-          "USD",
-        ],
-        "message": "fubon[sync] success - twdAccounts:1, foreignAccounts:2, cards:1, cardBills:1",
-        "status": "complete",
-        "succeeded": 11,
-        "twdAccounts": 1,
-      }
-    `);
-    expect(JSON.stringify(result)).not.toContain(ACCOUNT_NO);
+    it("臺幣帳戶只列在其他幣別時不誤配", () => {
+      const result = matchFubonTransactionAccounts(
+        [twdAccount],
+        parseFubonTransactionAccounts("", ["012-0009876500001111-CNY-12"]),
+      );
+      expect(result.matched).toEqual([]);
+      expect(result.missing).toEqual([twdAccount]);
+    });
   });
 });

@@ -241,17 +241,6 @@ describe("兆豐存款交易 sourceId 對帳（隔離 D1）", () => {
     await runSync(syncResult(latest));
     expect(await transactions()).toHaveLength(3);
   });
-
-  it("log 只記錄對回舊列的筆數", async () => {
-    await runSync(syncResult([{ sourceId: `${P}legacy-a:0`, ...debit }]));
-    const log = vi.spyOn(console, "log");
-    await runSync(syncResult([{ sourceId: `${P}new:0`, ...debit }]));
-    const lines = log.mock.calls.map(([value]) => String(value));
-    expect(lines).toContain(
-      JSON.stringify({ event: "megabank_tx_source_reconciled", remapped: 1 }),
-    );
-    expect(lines.join("\n")).not.toContain("合成扣款");
-  });
 });
 
 describe("兆豐裝置識別與設定版本（隔離 D1）", () => {

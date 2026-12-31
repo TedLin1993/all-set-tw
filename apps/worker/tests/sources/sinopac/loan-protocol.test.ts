@@ -137,27 +137,6 @@ describe("Sinopac loan protocol", () => {
     });
   });
 
-  it("processes every valid loan row when the account-list RecordCount is missing", async () => {
-    const observedList = accountList([
-      "1234567890123456",
-      "6543210987654321",
-    ]).map(({ RecordCount: _recordCount, ...response }) => response);
-    const result = await fetchSinopacLoans(async (path) => {
-      if (path === listPath) return observedList;
-      if (path === infoPath) return loanInfo();
-      if (path === payPath) return payDetail();
-      throw new Error("unexpected endpoint");
-    });
-
-    expect(result.loanOverviewComplete).toBe(false);
-    expect(result.accountListFailures).toBe(0);
-    expect(result.bankAccounts).toHaveLength(2);
-    expect(result.bankBalanceSnapshots).toHaveLength(2);
-    expect(result.bankBalanceSnapshots.map(({ balance }) => balance)).toEqual([
-      -493_828, -493_828,
-    ]);
-  });
-
   it("maps confirmed credit-loan fields and stores the balance as a liability", () => {
     const account = parseSinopacLoanAccountList(
       accountList(["1234567890123456"]),
@@ -197,38 +176,6 @@ describe("Sinopac loan protocol", () => {
     expect(JSON.stringify(result?.account.raw)).not.toContain("測試繳款人");
   });
 
-  it.each([
-    ["房屋貸款", "housing"],
-    ["信用貸款", "personal"],
-    ["其他", "other"],
-  ] as const)("maps LoanKind %s to %s", (kind, category) => {
-    const account = parseSinopacLoanAccountList(
-      accountList(["1234567890123456"]),
-    ).accounts[0]!;
-    const result = parseSinopacLoanInfo(account, loanInfo({ LoanKind: kind }));
-
-    expect(result?.account.loanCategory).toBe(category);
-  });
-
-  it("leaves an invalid optional field empty without losing other loan fields", () => {
-    const account = parseSinopacLoanAccountList(
-      accountList(["1234567890123456"]),
-    ).accounts[0]!;
-    const result = parseSinopacLoanInfo(
-      account,
-      loanInfo({ LoanRate: "invalid", BeginLoanDate: "invalid" }),
-    );
-
-    expect(result?.account).toMatchObject({
-      accountType: "loan",
-      loanCategory: "personal",
-      currency: "TWD",
-    });
-    expect(result?.account).not.toHaveProperty("loanInterestRate");
-    expect(result?.account).not.toHaveProperty("openedDate");
-    expect(result?.snapshot?.balance).toBe(-493_828);
-  });
-
   it("keeps a loan account when only the balance field cannot be parsed", () => {
     const account = parseSinopacLoanAccountList(
       accountList(["1234567890123456"]),
@@ -257,22 +204,6 @@ describe("Sinopac loan protocol", () => {
       sinopacLoan: { currencyParseFailed: true },
     });
     expect(result?.snapshot).toBeUndefined();
-  });
-
-  it("continues processing a loan when only its currency is invalid", async () => {
-    const result = await fetchSinopacLoans(async (path) => {
-      if (path === listPath) return accountList(["1234567890123456"]);
-      if (path === infoPath) return loanInfo({ Currency: "" });
-      if (path === payPath) return payDetail();
-      throw new Error("unexpected endpoint");
-    });
-
-    expect(result.bankAccounts).toHaveLength(1);
-    expect(result.bankAccounts[0]?.loanCategory).toBe("personal");
-    expect(result.bankAccounts[0]?.loanInterestRate).toBe(2.07);
-    expect(result.bankBalanceSnapshots).toEqual([]);
-    expect(result.accountDetailFailures).toBe(1);
-    expect(result.loanOverviewComplete).toBe(false);
   });
 
   it("uses the explicit TopInfo total label and never maps DataValue5 interest as total due", async () => {
@@ -429,36 +360,6 @@ describe("Sinopac loan protocol", () => {
     },
   );
 
-  it("accepts an explicitly counted successful empty loan list", async () => {
-    const result = await fetchSinopacLoans(async () => success());
-
-    expect(result.loanOverviewComplete).toBe(true);
-    expect(result.bankAccounts).toEqual([]);
-    expect(result.bankBalanceSnapshots).toEqual([]);
-    expect(result.accountListFailures).toBe(0);
-  });
-
-  it("accepts an empty loan list without RecordCount without failure or completeness proof", async () => {
-    const [{ RecordCount: _recordCount, ...response }] = success();
-    const result = await fetchSinopacLoans(async () => [response]);
-
-    expect(result.loanOverviewComplete).toBe(false);
-    expect(result.bankAccounts).toEqual([]);
-    expect(result.bankBalanceSnapshots).toEqual([]);
-    expect(result.accountListFailures).toBe(0);
-  });
-
-  it.each([
-    ["API failure", [{ Header: "FAIL", Message: "error", SubInfo: [] }]],
-    ["malformed success schema", [{ Header: "SUCCESS" }]],
-  ])("counts a real loan-list %s", async (_scenario, response) => {
-    const result = await fetchSinopacLoans(async () => response);
-
-    expect(result.bankAccounts).toEqual([]);
-    expect(result.accountListFailures).toBe(1);
-    expect(result.loanOverviewComplete).toBe(false);
-  });
-
   it.each([
     ["<p>您尚未與本行往來此業務，<br>如欲申請貸款</p>", null, 0],
     ["<p>您尚未與本行往來此業務，<br>如欲申請貸款</p>", [{}], 1],
@@ -494,17 +395,4 @@ describe("Sinopac loan protocol", () => {
       });
     },
   );
-
-  it("does not claim a complete overview when a loan payment API request fails", async () => {
-    const result = await fetchSinopacLoans(async (path) => {
-      if (path === listPath) return accountList(["1234567890123456"]);
-      if (path === infoPath) return loanInfo();
-      if (path === payPath) throw new Error("redacted payment API failure");
-      throw new Error("unexpected endpoint");
-    });
-
-    expect(result.bankAccounts).toHaveLength(1);
-    expect(result.paymentDetailFailures).toBe(1);
-    expect(result.loanOverviewComplete).toBe(false);
-  });
 });

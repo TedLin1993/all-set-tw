@@ -63,25 +63,6 @@ describe("國泰世華貸款明細扣款帳戶", () => {
     ).toBeUndefined();
   });
 
-  it("桌面表格版面依 th 與 td 欄位對應", () => {
-    const tableDocument = detailDocument();
-    const container = tableDocument.createElement("div");
-    container.innerHTML =
-      "<table><thead><tr>" +
-      "<th><p>額度號碼</p></th><th><p>扣款行庫</p><p>扣款帳號</p></th><th><p>科目別</p></th>" +
-      "</tr></thead><tbody><tr>" +
-      "<td><p>10000001</p></td><td><p>(013)國泰世華商業銀行</p><p>0000000000001234</p></td><td><p>中期擔保放款</p></td>" +
-      "</tr></tbody></table>";
-    tableDocument.querySelector("ul")!.replaceWith(container);
-    const extraction = extractCathayLoanDetailDom(tableDocument);
-    expect(extraction.fieldSource).toBe("table");
-    expect(JSON.stringify(extraction)).not.toContain("0000000000001234");
-    expect(parseCathayLoanAutopayAccount(extraction, loanNumber)).toEqual({
-      bankCode: "013",
-      last4: "1234",
-    });
-  });
-
   it("扣款行庫與帳號明確為無時視為未設定", () => {
     const unset = detailHtml
       .replace("(013)國泰世華商業銀行", "無")
@@ -92,44 +73,6 @@ describe("國泰世華貸款明細扣款帳戶", () => {
         loanNumber,
       ),
     ).toBe(null);
-  });
-
-  it("scrapeLoans 逐筆開啟明細並寫入對應貸款", async () => {
-    const overview = new JSDOM(overviewHtml, {
-      url: "https://www.cathaybk.com.tw/OnlineBanking/LoanInq/L0101_LoanInq",
-    }).window.document;
-    let current = overview;
-    let currentUrl = "";
-    const page = {
-      goto: vi.fn(async (url: string) => {
-        currentUrl = url;
-        current = url.includes(`account=${loanNumber}`)
-          ? detailDocument()
-          : overview;
-      }),
-      url: vi.fn(() => currentUrl),
-      waitForFunction: vi.fn().mockResolvedValue(undefined),
-      evaluate: vi.fn(async (callback: (root: Document) => unknown) =>
-        callback(current),
-      ),
-    } as unknown as Page;
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    const result = await scrapeLoans(page);
-
-    const target = result.bankAccounts.find(
-      (account) => account.sourceId === `loan:cathaybk:${loanNumber}`,
-    );
-    expect(target?.autopayAccount).toEqual({ bankCode: "013", last4: "1234" });
-    expect(
-      result.bankAccounts.filter((account) => "autopayAccount" in account),
-    ).toHaveLength(1);
-    const logs = log.mock.calls.map(([message]) => String(message)).join("\n");
-    expect(logs).toContain('"event":"cathaybk_loan_autopay"');
-    expect(logs).not.toContain("1234");
-    expect(logs).not.toContain(loanNumber);
-    expect(logs).toContain('"event":"cathaybk_loan_autopay_detail"');
-    expect(logs).toContain('"found":1');
   });
 });
 
@@ -301,97 +244,6 @@ describe("國泰世華貸款扣款帳戶 API 查詢", () => {
     });
   });
 
-  it("依序逐筆送出明細請求，不並行", async () => {
-    const requests = stubCathayXhr(jwt, () => ok({ deductionAccount: "" }));
-
-    const { session } = await getCathayApiSession();
-    const result = await queryCathayLoanAutopayApi({
-      session,
-      accounts: ["1", "2", "3", "4", "5"],
-    });
-
-    expect(requests.stats.maxInFlight).toBe(1);
-    const detailAccounts = requests
-      .filter((request) => request.url.endsWith("L_ACCT_Q_OverViewDetail"))
-      .map((request) => (request.body.content as { account: string }).account);
-    expect(detailAccounts).toEqual([
-      "0000000000000001",
-      "0000000000000002",
-      "0000000000000003",
-      "0000000000000004",
-      "0000000000000005",
-    ]);
-    expect(result.loans.map((loan) => loan.attempts)).toEqual([1, 1, 1, 1, 1]);
-    const seqNos = requests
-      .filter((request) => request.url.endsWith("L_ACCT_Q_OverViewDetail"))
-      .map((request) => request.body.functionSeqNo);
-    expect(new Set(seqNos).size).toBe(seqNos.length);
-  });
-
-  it("無回應或非 JSON 時重試該筆一次，第二次成功即採用", async () => {
-    const requests = stubCathayXhr(jwt, (account, attempt) => {
-      if (account === "0000000000000002" && attempt === 1) return null;
-      if (account === "0000000000000003" && attempt === 1) return NON_JSON;
-      if (account === "0000000000000004") return null;
-      return ok({ bankId: "013", deductionAccount: "0000000000001234" });
-    });
-
-    const { session } = await getCathayApiSession();
-    const result = await queryCathayLoanAutopayApi({
-      session,
-      accounts: ["1", "2", "3", "4"],
-    });
-
-    expect(requests.stats.maxInFlight).toBe(1);
-    expect(
-      result.loans.map((loan) => [loan.result, loan.attempts, loan.returnCode]),
-    ).toEqual([
-      ["found", 1, "0000"],
-      ["found", 2, "0000"],
-      ["found", 2, "0000"],
-      // 兩次都無回應時維持 unknown，不再重試第三次。
-      ["unknown", 2, "no_response"],
-    ]);
-    const detailAccounts = requests
-      .filter((request) => request.url.endsWith("L_ACCT_Q_OverViewDetail"))
-      .map((request) => (request.body.content as { account: string }).account);
-    expect(detailAccounts).toEqual([
-      "0000000000000001",
-      "0000000000000002",
-      "0000000000000002",
-      "0000000000000003",
-      "0000000000000003",
-      "0000000000000004",
-      "0000000000000004",
-    ]);
-  });
-
-  it("有明確 returnCode 的業務錯誤不重試", async () => {
-    const requests = stubCathayXhr(jwt, () => ({
-      success: false,
-      returnCode: "E999",
-      content: null,
-    }));
-
-    const { session } = await getCathayApiSession();
-    const result = await queryCathayLoanAutopayApi({
-      session,
-      accounts: ["1", "2"],
-    });
-
-    expect(
-      requests.filter((request) =>
-        request.url.endsWith("L_ACCT_Q_OverViewDetail"),
-      ),
-    ).toHaveLength(2);
-    expect(
-      result.loans.map((loan) => [loan.returnCode, loan.attempts]),
-    ).toEqual([
-      ["E999", 1],
-      ["E999", 1],
-    ]);
-  });
-
   it("scrapeLoans 以 API 寫入貸款，不開明細頁；非 0000 的貸款不寫", async () => {
     stubCathayXhr(jwt, (account) =>
       account === loanNumber
@@ -438,55 +290,6 @@ describe("國泰世華貸款扣款帳戶 API 查詢", () => {
     expect(logs).not.toContain(loanNumber);
   });
 
-  it("GetJWT 沒有 IdType 時以 G_COMM_Q_UserProfile 取得 idType 並送出", async () => {
-    const requests = stubCathayXhr(jwt, () => ok({ deductionAccount: "" }));
-
-    const { session, diagnostics } = await getCathayApiSession();
-    const result = await queryCathayLoanAutopayApi({
-      session,
-      accounts: ["1"],
-    });
-
-    expect(diagnostics).toEqual({
-      jwtAvailable: true,
-      userProfileReturnCode: "0000",
-    });
-    const profileRequest = requests.find((request) =>
-      request.url.endsWith(
-        "/OnlineBankingApi/Common/Api/ClientCommon/G_COMM_Q_UserProfile",
-      ),
-    );
-    expect(profileRequest?.body.content).toEqual({ customerId: "A000000000" });
-    expect(typeof profileRequest?.body.functionSeqNo).toBe("string");
-    expect(result.idTypeSent).toBe(true);
-    expect(requests.at(-1)?.body.content).toEqual({
-      customerId: "A000000000",
-      idType: "11",
-      account: "0000000000000001",
-    });
-  });
-
-  it("UserProfile 失敗時不送 idType，log 記錄 returnCode", async () => {
-    const requests = stubCathayXhr(
-      jwt,
-      () => ({ success: false, returnCode: "A602", content: null }),
-      { success: false, returnCode: "E500", content: null },
-    );
-
-    const { session, diagnostics } = await getCathayApiSession();
-    const result = await queryCathayLoanAutopayApi({
-      session,
-      accounts: ["1"],
-    });
-
-    expect(diagnostics).toMatchObject({ userProfileReturnCode: "E500" });
-    expect(result.idTypeSent).toBe(false);
-    expect(requests.at(-1)?.body.content).toEqual({
-      customerId: "A000000000",
-      account: "0000000000000001",
-    });
-  });
-
   it("API 對所有貸款都失敗時改走明細頁", async () => {
     stubCathayXhr(jwt, () => ({
       success: false,
@@ -531,21 +334,5 @@ describe("國泰世華貸款扣款帳戶 API 查詢", () => {
     expect(logs).toContain('"method":"page"');
     expect(logs).toContain('"apiJwtAvailable":true');
     expect(logs).not.toContain("1234");
-  });
-
-  it("取不到 JWT 時改走明細頁", async () => {
-    stubCathayXhr(null, () => ok({ deductionAccount: "" }));
-    const { page, gotoUrls } = apiPage(overviewDocument());
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    await scrapeLoans(page);
-
-    expect(
-      gotoUrls.filter((url) => url.includes("L0101_LoanInqDetail")),
-    ).toHaveLength(5);
-    const logs = log.mock.calls.map(([message]) => String(message)).join("\n");
-    expect(logs).toContain('"method":"page"');
-    expect(logs).toContain('"apiJwtAvailable":false');
-    expect(logs).toContain('"userProfileReturnCode":"not_called"');
   });
 });

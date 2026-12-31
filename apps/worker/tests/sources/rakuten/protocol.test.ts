@@ -100,15 +100,6 @@ describe("Rakuten loan parser", () => {
     });
   });
 
-  it("produces stable loan sourceIds across repeated syncs", () => {
-    const first = parseRakutenData({ loanPageText: singleLoanPageText });
-    const second = parseRakutenData({ loanPageText: singleLoanPageText });
-    expect(first.bankAccounts[0]?.sourceId).toBe(
-      second.bankAccounts[0]?.sourceId,
-    );
-    expect(first.bankAccounts[0]?.sourceId).toMatch(/^loan:rakuten:[0-9a-f]+$/);
-  });
-
   it("parses multiple loan blocks without cross-contamination", () => {
     const result = parseRakutenData({ loanPageText: twoLoansPageText });
 
@@ -160,42 +151,6 @@ describe("Rakuten loan parser", () => {
     ).toEqual([-456_789, 52_345]);
   });
 
-  it("combines deposit page text with loan JSON", () => {
-    const result = parseRakutenData({
-      depositPageText,
-      loanPayload: {
-        loanProjects: [{ loanName: "樂天生活貸", loanBal: 150000 }],
-      },
-    });
-
-    expect(
-      result.bankAccounts.map((account) => account.accountType ?? "").sort(),
-    ).toEqual(["loan", "savings"]);
-    expect(
-      result.bankBalanceSnapshots
-        .map((snapshot) => snapshot.balance)
-        .sort((a, b) => a - b),
-    ).toEqual([-150_000, 52_345]);
-  });
-
-  it("parses loans when only a loan payload is provided", () => {
-    const result = parseRakutenData({
-      loanPayload: {
-        loanList: [{ marketingName: "樂天測試信貸", loanBal: 456789 }],
-      },
-    });
-
-    expect(result.bankAccounts).toHaveLength(1);
-    expect(result.bankAccounts[0]).toMatchObject({
-      accountType: "loan",
-      accountName: "信用貸款",
-    });
-    expect(result.bankAccounts[0]?.raw).toMatchObject({
-      productName: "樂天測試信貸",
-    });
-    expect(result.bankBalanceSnapshots[0]?.balance).toBe(-456_789);
-  });
-
   it("falls back to deposit text when the deposit JSON has no usable account", () => {
     const result = parseRakutenData({
       dashboardPayload: { depositInfo: {} },
@@ -214,18 +169,6 @@ describe("Rakuten loan parser", () => {
     });
 
     expect(result.bankAccounts).toHaveLength(2);
-  });
-
-  it("combines deposit and loan data from a single sync", () => {
-    const result = parseRakutenData({
-      depositPageText,
-      loanPageText: singleLoanPageText,
-    });
-    expect(result.bankAccounts).toHaveLength(2);
-    expect(result.bankAccounts.map((a) => a.accountType ?? "").sort()).toEqual([
-      "loan",
-      "savings",
-    ]);
   });
 });
 

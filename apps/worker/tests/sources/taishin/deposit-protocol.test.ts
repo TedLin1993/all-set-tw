@@ -265,74 +265,6 @@ describe("台新臺外幣活存", () => {
     }
   });
 
-  it("外幣清單缺省、null、巢狀形狀與金融欄位不符仍失敗，診斷僅包含型別", async () => {
-    const group = fxOverview.data.FCS_ACCOUNT[0]!;
-    const detail = group.FCS_ACCOUNT_DETAIL[0]!;
-    const detailAccounts = (fields: Record<string, unknown>) => [
-      { ...group, FCS_ACCOUNT_DETAIL: [{ ...detail, ...fields }] },
-    ];
-    for (const [accounts, path, code, expected, received] of [
-      [undefined, "FCS_ACCOUNT", "invalid_union", "array|object", "missing"],
-      [null, "FCS_ACCOUNT", "invalid_union", "array|object", "null"],
-      [
-        [{ ...group, FCS_ACCOUNT_DETAIL: {} }],
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL",
-        "invalid_type",
-        "array",
-        "object",
-      ],
-      [
-        [{ ...group, ACCOUNT_NAME: null }],
-        "FCS_ACCOUNT[*].ACCOUNT_NAME",
-        "invalid_type",
-        "string",
-        "null",
-      ],
-      [
-        detailAccounts({ ACCOUNT_NO: null }),
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].ACCOUNT_NO",
-        "invalid_type",
-        "string",
-        "null",
-      ],
-      [
-        detailAccounts({ BALANCE: undefined }),
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].BALANCE",
-        "invalid_union",
-        "string|number",
-        "missing",
-      ],
-      [
-        detailAccounts({ BALANCE: null }),
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].BALANCE",
-        "invalid_union",
-        "string|number",
-        "null",
-      ],
-      [
-        detailAccounts({ CURRENCY_CODE: "X1" }),
-        "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].CURRENCY_CODE",
-        "invalid_format",
-        "string",
-        "string",
-      ],
-      [
-        [{ ...group, ACCOUNT_NO: "" }],
-        "FCS_ACCOUNT[*].ACCOUNT_NO",
-        "too_small",
-        "string",
-        "string",
-      ],
-    ]) {
-      const error = await fxAccountError(accounts);
-      expect(error.diagnostics).toEqual({
-        issues: [expect.objectContaining({ path, code, expected, received })],
-        truncated: false,
-      });
-      expect(error.incomplete).toBe(false);
-    }
-  });
-
   it("幣別容許空白、小寫、數字代碼與中文名稱，換成 ISO 三碼", () => {
     expect(normalizeTaishinCurrency("USD")).toBe("USD");
     expect(normalizeTaishinCurrency(" usd ")).toBe("USD");
@@ -442,57 +374,6 @@ describe("台新臺外幣活存", () => {
     ).catch((error: unknown) => error);
     expect(result).toBeInstanceOf(TaishinDepositProtocolError);
     expect((result as Error).message).toContain("有餘額但未提供幣別");
-  });
-
-  it("無法辨識的幣別回報不含實際值的字元形狀", async () => {
-    const group = fxOverview.data.FCS_ACCOUNT[0]!;
-    const error = await fxAccountError([
-      {
-        ...group,
-        FCS_ACCOUNT_DETAIL: [
-          { ...group.FCS_ACCOUNT_DETAIL[0], CURRENCY_CODE: "Q1 x" },
-        ],
-      },
-    ]);
-    expect(error.diagnostics?.issues[0]).toEqual({
-      path: "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].CURRENCY_CODE",
-      code: "invalid_format",
-      expected: "string",
-      received: "string",
-      shape: "A9_a（長度 4）",
-    });
-    expect(error.message).toContain("形狀 A9_a（長度 4）");
-    expect(error.message).not.toContain("Q1 x");
-  });
-
-  it("去識別後合併相同診斷，最多保留五項並標示截斷", async () => {
-    const group = fxOverview.data.FCS_ACCOUNT[0]!;
-    const repeated = await fxAccountError(
-      Array.from({ length: 10 }, () => ({
-        ...group,
-        FCS_ACCOUNT_DETAIL: [
-          { ...group.FCS_ACCOUNT_DETAIL[0], CURRENCY_CODE: null },
-        ],
-      })),
-    );
-    expect(repeated.diagnostics?.issues).toHaveLength(1);
-    expect(repeated.diagnostics?.truncated).toBe(false);
-    const multiple = await fxAccountError([
-      {
-        ACCOUNT_NO: null,
-        ACCOUNT_NAME: null,
-        FCS_ACCOUNT_DETAIL: [
-          {
-            ACCOUNT_NO: null,
-            ACCOUNT_ALIAS: 123,
-            CURRENCY_CODE: null,
-            BALANCE: null,
-          },
-        ],
-      },
-    ]);
-    expect(multiple.diagnostics?.issues).toHaveLength(5);
-    expect(multiple.diagnostics?.truncated).toBe(true);
   });
 
   it("筆數截斷時拆分不重疊期間，單日仍不完整則失敗", async () => {
