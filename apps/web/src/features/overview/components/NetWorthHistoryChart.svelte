@@ -103,6 +103,8 @@
   );
   let chart = $state<ComponentProps<typeof LineChart>["context"]>();
   let pinnedDate = $state<string | null>(null);
+  /** 切換資產時沿用的日期；該類資產改用其他紀錄或剛好是末筆時，仍保留原本選的日期。 */
+  let requestedDate: string | null = null;
   /** 選擇的日期沒有紀錄或超出目前期間時，說明實際顯示的內容。 */
   let dateNotice = $state("");
   const hoverPoint = $derived(
@@ -125,6 +127,7 @@
   function selectDate(date: string | null) {
     dateNotice = "";
     pinnedDate = date === latestDate ? null : date;
+    requestedDate = pinnedDate;
   }
   function pickDate(date: string) {
     const point = findNetWorthPointAt(allChartData, date);
@@ -249,10 +252,13 @@
   }
 
   function setIncludedAssets(next: NetWorthAssetType[]) {
+    const date = requestedDate;
     includedAssets = next;
     // 沿用已選日期，方便比較同一天；所選資產當天沒有紀錄時會改用最近一筆並說明。
-    if (pinnedDate) pickDate(pinnedDate);
-    else dateNotice = "";
+    if (date) {
+      pickDate(date);
+      requestedDate = date;
+    } else dateNotice = "";
     localStorage.setItem(storageKey, JSON.stringify(next));
     localStorage.setItem(
       knownStorageKey,

@@ -190,7 +190,10 @@ test("資產走勢可切換資產並選擇日期，沒有紀錄時使用之前�
       ].flatMap(([date, value, cost]) => [
         { date, netWorth: value, assetType: "stock", source: "test" },
         { date, netWorth: cost, assetType: "stock_cost", source: "test" },
-        { date, netWorth: 500, assetType: "deposit", source: "bank" },
+        // 存款最後一筆早於股票，之後沿用前值。
+        ...(date <= "2026-05-12"
+          ? [{ date, netWorth: 500, assetType: "deposit", source: "bank" }]
+          : []),
       ]),
     }),
   );
@@ -220,6 +223,18 @@ test("資產走勢可切換資產並選擇日期，沒有紀錄時使用之前�
 
   await chart.getByRole("button", { name: "下一筆資產紀錄" }).click();
   await expect(chart).toContainText("2026/05/12 的資產合計 NT$2,400");
+
+  // 已選日期剛好是另一類資產的末筆時，切回來仍保留。
+  const toggle = (name: string) =>
+    page.getByRole("menuitemcheckbox", { name }).click();
+  await assets.click();
+  await toggle("存款");
+  await toggle("股票/ETF");
+  await expect(chart).toContainText("2026/05/12 NT$500");
+  await toggle("股票/ETF");
+  await expect(chart).toContainText("2026/05/12 的資產合計 NT$2,900");
+  await toggle("存款");
+  await page.keyboard.press("Escape");
 
   await date.fill("2025-03-07");
   await expect(chart).toContainText("2025/03/07 的資產合計 NT$1,000");
