@@ -760,6 +760,7 @@ export function normalizeTdccSnapshot(input: {
     Omit<BankBalanceSnapshot, "id" | "connectorId">
   > = [];
   const completeTimeDepositBankIdSet = new Set<string>();
+  const snapshotAsOfAt = normalizeTdccDate(asOfAt);
   for (const info of input.bankBalancesPayload.tspAccountInfos ?? []) {
     if (
       Array.isArray(info.tspTimeAccounts) &&
@@ -767,13 +768,88 @@ export function normalizeTdccSnapshot(input: {
     ) {
       completeTimeDepositBankIdSet.add(info.bankId);
     }
-    for (const account of info.tspTimeAccounts ?? []) {
-      if (account.isShow === false) continue;
+    const visibleTimeAccounts = (info.tspTimeAccounts ?? []).filter(
+      (account) => account.isShow !== false,
+    );
+    // 無 receiptNo 時一律將起息日與到期日放進 sourceId（不含金額，也不因單筆／多筆切換 ID），
+    // 同一組起息日與到期日仍有多筆時，再以穩定排序後加上序號區分。
+    const fallbackGroups = new Map<
+      string,
+      Array<{
+        account: (typeof visibleTimeAccounts)[number];
+        currency: string;
+        openedDate?: string;
+        maturityDate?: string;
+        amount: number;
+      }>
+    >();
+    const keyedEntries: Array<{
+      account: (typeof visibleTimeAccounts)[number];
+      currency: string;
+      sourceId: string;
+      openedDate?: string;
+      maturityDate?: string;
+      amount: number;
+    }> = [];
+    for (const account of visibleTimeAccounts) {
       const currency = (account.currency || "TWD").toUpperCase();
       const receiptNo = account.receiptNo?.trim();
-      const accountSourceId = receiptNo
-        ? `settlement:${info.bankId}:${account.accountNo}:time:${receiptNo}:${currency}`
-        : `settlement:${info.bankId}:${account.accountNo}:time:${currency}`;
+      const openedDate = normalizeTdccCalendarDate(account.valueDate);
+      const maturityDate = normalizeTdccCalendarDate(account.maturityDate);
+      const amount = Math.trunc(parseTdccNumber(account.amount));
+      if (receiptNo) {
+        keyedEntries.push({
+          account,
+          currency,
+          sourceId: `settlement:${info.bankId}:${account.accountNo}:time:${receiptNo}:${currency}`,
+          openedDate,
+          maturityDate,
+          amount,
+        });
+      } else {
+        const baseKey = `settlement:${info.bankId}:${account.accountNo}:time:${openedDate ?? "-"}:${maturityDate ?? "-"}:${currency}`;
+        const group = fallbackGroups.get(baseKey) ?? [];
+        group.push({ account, currency, openedDate, maturityDate, amount });
+        fallbackGroups.set(baseKey, group);
+      }
+    }
+    for (const group of fallbackGroups.values()) {
+      const sorted =
+        group.length === 1
+          ? group
+          : [...group].sort((a, b) =>
+              [
+                String(a.amount),
+                a.account.accountType ?? "",
+                a.account.remark ?? "",
+              ]
+                .join("|")
+                .localeCompare(
+                  [
+                    String(b.amount),
+                    b.account.accountType ?? "",
+                    b.account.remark ?? "",
+                  ].join("|"),
+                ),
+            );
+      for (let index = 0; index < sorted.length; index += 1) {
+        const entry = sorted[index];
+        const dateKey = `${entry.openedDate ?? "-"}:${entry.maturityDate ?? "-"}`;
+        const suffix = index === 0 ? dateKey : `${dateKey}:${index + 1}`;
+        keyedEntries.push({
+          ...entry,
+          sourceId: `settlement:${info.bankId}:${entry.account.accountNo}:time:${suffix}:${entry.currency}`,
+        });
+      }
+    }
+    for (const {
+      account,
+      currency,
+      sourceId: accountSourceId,
+      openedDate,
+      maturityDate,
+      amount,
+    } of keyedEntries) {
       const settlement = parseSettlementSourceId(accountSourceId);
       const bankName = settlement.bankCode
         ? TAIWAN_BANK_NAMES[settlement.bankCode]
@@ -783,10 +859,6 @@ export function normalizeTdccSnapshot(input: {
         settlement.accountLast4,
         `定存 末四碼 ${settlement.accountLast4 ?? "-"}`,
       );
-      const snapshotAsOfAt = normalizeTdccDate(asOfAt);
-      const numericAmount = parseTdccNumber(account.amount);
-      const openedDate = normalizeTdccCalendarDate(account.valueDate);
-      const maturityDate = normalizeTdccCalendarDate(account.maturityDate);
       timeAccounts.push({
         sourceId: accountSourceId,
         institutionName:
@@ -809,7 +881,7 @@ export function normalizeTdccSnapshot(input: {
       timeBalanceSnapshots.push({
         accountId: accountSourceId,
         sourceId: `${accountSourceId}:${snapshotAsOfAt}`,
-        balance: Math.trunc(numericAmount),
+        balance: amount,
         currency,
         asOfAt: snapshotAsOfAt,
         raw: account,
