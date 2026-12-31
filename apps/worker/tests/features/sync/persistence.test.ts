@@ -3073,7 +3073,7 @@ describe("同步資料完整性（隔離 D1）", () => {
         ],
       },
     });
-    expect(failedSnapshot.completeTimeDepositBankIds).toEqual([]);
+    expect(failedSnapshot.failedBankBalanceBankIds).toEqual(["812"]);
     expect(
       await absentTdccTimeDepositRecords(
         db,
@@ -3163,6 +3163,36 @@ describe("同步資料完整性（隔離 D1）", () => {
       )
       .first<{ balance: number }>();
     expect(latestClosedBalance?.balance).toBe(0);
+
+    // 銀行完全離開完整 TSP006 回應（tspAccountInfos: []）時，該行剩餘定存亦會停用並補寫零餘額。
+    const emptiedAt = "2027-01-03T00:00:00.000Z";
+    const emptySnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: emptiedAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [],
+      },
+    });
+    await persistStagedSyncWrite(db, {
+      records: await absentTdccTimeDepositRecords(db, emptySnapshot, emptiedAt),
+    });
+    const closedR001 = await db
+      .prepare(
+        `SELECT inactive_at FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ inactive_at: string | null }>();
+    expect(closedR001?.inactive_at).toBe(emptiedAt);
+    const latestR001Balance = await db
+      .prepare(
+        `SELECT balance FROM bank_balance_snapshots
+         WHERE account_id = 'tdcc:settlement:812:000000005678:time:R001:TWD'
+         ORDER BY as_of_at DESC LIMIT 1`,
+      )
+      .first<{ balance: number }>();
+    expect(latestR001Balance?.balance).toBe(0);
   });
 
   it("集保同帳號同幣別多筆無 receiptNo 可見定存全部保留，不互相覆蓋", () => {
@@ -3271,6 +3301,94 @@ describe("同步資料完整性（隔離 D1）", () => {
     expect(afterHide.bankBalanceSnapshots.map((row) => row.balance)).toEqual([
       30000, 20000,
     ]);
+
+    // 十進位精確加總：三筆浮點敏感金額無論排列順序皆為 60001。
+    const decimalA = { ...first, amount: "10000.05" };
+    const decimalB = { ...first, amount: "20000.10" };
+    const decimalC = { ...first, amount: "30000.85" };
+    for (const ordered of [
+      [decimalA, decimalB, decimalC],
+      [decimalA, decimalC, decimalB],
+    ]) {
+      const decimalSnapshot = normalizeTdccSnapshot({
+        stockPayload: {},
+        fundPayload: {},
+        trendPayload: null,
+        asOfAt,
+        bankBalancesPayload: {
+          tspAccountInfos: [
+            {
+              bankId: "812",
+              execStatue: "0000",
+              tspTimeAccounts: ordered,
+            },
+          ],
+        },
+      });
+      expect(
+        decimalSnapshot.bankBalanceSnapshots.map((row) => row.balance),
+      ).toEqual([60001]);
+    }
+
+    // 單筆空字串／純空白或同組含無效金額時：保留帳戶但不寫入 0 元快照。
+    const invalidSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              { ...first, receiptNo: "EMPTY", amount: "" },
+              { ...first, receiptNo: "SPACE", amount: "   " },
+              { ...first, amount: "10000.0" },
+              { ...first, amount: "--" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(
+      invalidSnapshot.bankAccounts.map((row) => row.sourceId),
+    ).toEqual([
+      "settlement:812:000000001234:time:EMPTY:TWD",
+      "settlement:812:000000001234:time:SPACE:TWD",
+      "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+    ]);
+    expect(invalidSnapshot.bankBalanceSnapshots).toEqual([]);
+
+    // 無效曆法日期（例如銀行佔位碼 00000000 或 20260230）視為無日期，不寫入假日期。
+    const invalidDateSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              {
+                ...first,
+                valueDate: "00000000",
+                maturityDate: "20260230",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(invalidDateSnapshot.bankAccounts).toMatchObject([
+      {
+        sourceId: "settlement:812:000000001234:time:-:-:TWD",
+      },
+    ]);
+    expect(invalidDateSnapshot.bankAccounts[0].openedDate).toBeUndefined();
+    expect(invalidDateSnapshot.bankAccounts[0].maturityDate).toBeUndefined();
   });
 
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {

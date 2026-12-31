@@ -299,8 +299,10 @@ export type TdccSnapshotRecords = {
   cashBalances: TdccCashBalance[];
   bankAccounts: Array<Omit<BankAccount, "id" | "connectorId">>;
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
-  /** 本次回應包含完整定存清單且查詢成功的銀行代碼，可用來將缺席的舊定存停用並歸零。 */
-  completeTimeDepositBankIds: string[];
+  /** 本次 TSP006 回應完整（_returnCode 為 0000 或缺席且具 tspAccountInfos 陣列），可用來對帳缺席定存。 */
+  hasCompleteBankBalances: boolean;
+  /** 本次 TSP006 查詢失敗（execStatue 不為 0000）的銀行代碼，對帳缺席定存時應略過。 */
+  failedBankBalanceBankIds: string[];
   netWorthHistory: NetWorthHistoryPoint[];
 };
 
@@ -759,21 +761,23 @@ export function normalizeTdccSnapshot(input: {
   const timeBalanceSnapshots: Array<
     Omit<BankBalanceSnapshot, "id" | "connectorId">
   > = [];
-  const completeTimeDepositBankIdSet = new Set<string>();
+  const bankBalancesPayload = input.bankBalancesPayload;
+  const hasCompleteBankBalances =
+    Array.isArray(bankBalancesPayload.tspAccountInfos) &&
+    (bankBalancesPayload._returnCode === undefined ||
+      bankBalancesPayload._returnCode === "0000");
+  const failedBankBalanceBankIdSet = new Set<string>();
   const snapshotAsOfAt = normalizeTdccDate(asOfAt);
-  for (const info of input.bankBalancesPayload.tspAccountInfos ?? []) {
-    if (
-      Array.isArray(info.tspTimeAccounts) &&
-      (info.execStatue === undefined || info.execStatue === "0000")
-    ) {
-      completeTimeDepositBankIdSet.add(info.bankId);
+  for (const info of bankBalancesPayload.tspAccountInfos ?? []) {
+    if (info.execStatue !== undefined && info.execStatue !== "0000") {
+      failedBankBalanceBankIdSet.add(info.bankId);
     }
     const visibleTimeAccounts = (info.tspTimeAccounts ?? []).filter(
       (account) => account.isShow !== false,
     );
     // 無 receiptNo 時一律將起息日與到期日放進 sourceId（不含金額與序號）；
-    // 同一組起息日與到期日仍有多筆可見定存時，加總為單一帳戶並保留原始明細，
-    // 避免單筆隱藏或消失時因重新分配序號而交換身分。
+    // 同一組起息日與到期日仍有多筆可見定存時，以十進位整數加總為單一帳戶並保留原始明細，
+    // 避免單筆隱藏或消失時因重新分配序號而交換身分，也避免浮點加總誤差。
     const fallbackGroups = new Map<
       string,
       Array<{
@@ -781,7 +785,6 @@ export function normalizeTdccSnapshot(input: {
         currency: string;
         openedDate?: string;
         maturityDate?: string;
-        amount: number;
       }>
     >();
     const keyedEntries: Array<{
@@ -790,8 +793,7 @@ export function normalizeTdccSnapshot(input: {
       accountType?: string;
       openedDate?: string;
       maturityDate?: string;
-      amount: number;
-      rawAmountInvalid: boolean;
+      parsedTotal: { truncated: number; isZero: boolean } | undefined;
       raw: unknown;
     }> = [];
     for (const account of visibleTimeAccounts) {
@@ -799,7 +801,6 @@ export function normalizeTdccSnapshot(input: {
       const receiptNo = account.receiptNo?.trim();
       const openedDate = normalizeTdccCalendarDate(account.valueDate);
       const maturityDate = normalizeTdccCalendarDate(account.maturityDate);
-      const amount = parseTdccNumber(account.amount);
       if (receiptNo) {
         keyedEntries.push({
           sourceId: `settlement:${info.bankId}:${account.accountNo}:time:${receiptNo}:${currency}`,
@@ -807,29 +808,25 @@ export function normalizeTdccSnapshot(input: {
           accountType: account.accountType || undefined,
           openedDate,
           maturityDate,
-          amount,
-          rawAmountInvalid:
-            parseOptionalTdccNumber(String(account.amount)) === undefined,
+          parsedTotal: sumTdccDecimalAmounts([String(account.amount ?? "")]),
           raw: account,
         });
       } else {
         const baseKey = `settlement:${info.bankId}:${account.accountNo}:time:${openedDate ?? "-"}:${maturityDate ?? "-"}:${currency}`;
         const group = fallbackGroups.get(baseKey) ?? [];
-        group.push({ account, currency, openedDate, maturityDate, amount });
+        group.push({ account, currency, openedDate, maturityDate });
         fallbackGroups.set(baseKey, group);
       }
     }
     for (const [sourceId, group] of fallbackGroups) {
       const first = group[0];
-      const totalAmount = group.reduce((sum, entry) => sum + entry.amount, 0);
       const distinctTypes = new Set(
         group.map((entry) => entry.account.accountType || "").filter(Boolean),
       );
       const accountType =
         distinctTypes.size === 1 ? [...distinctTypes][0] : undefined;
-      const rawAmountInvalid = group.some(
-        (entry) =>
-          parseOptionalTdccNumber(String(entry.account.amount)) === undefined,
+      const parsedTotal = sumTdccDecimalAmounts(
+        group.map((entry) => String(entry.account.amount ?? "")),
       );
       keyedEntries.push({
         sourceId,
@@ -837,8 +834,7 @@ export function normalizeTdccSnapshot(input: {
         accountType,
         openedDate: first.openedDate,
         maturityDate: first.maturityDate,
-        amount: totalAmount,
-        rawAmountInvalid,
+        parsedTotal,
         raw:
           group.length === 1
             ? first.account
@@ -854,8 +850,7 @@ export function normalizeTdccSnapshot(input: {
       accountType,
       openedDate,
       maturityDate,
-      amount,
-      rawAmountInvalid,
+      parsedTotal,
       raw,
     } of keyedEntries) {
       const settlement = parseSettlementSourceId(accountSourceId);
@@ -881,18 +876,20 @@ export function normalizeTdccSnapshot(input: {
         ...(openedDate ? { openedDate } : {}),
         ...(maturityDate ? { maturityDate } : {}),
         raw,
-        ...(currency === "NAN" && !rawAmountInvalid && amount === 0
+        ...(currency === "NAN" && parsedTotal?.isZero
           ? { inactiveAt: asOfAt }
           : {}),
       });
-      timeBalanceSnapshots.push({
-        accountId: accountSourceId,
-        sourceId: `${accountSourceId}:${snapshotAsOfAt}`,
-        balance: Math.trunc(amount),
-        currency,
-        asOfAt: snapshotAsOfAt,
-        raw,
-      });
+      if (parsedTotal !== undefined) {
+        timeBalanceSnapshots.push({
+          accountId: accountSourceId,
+          sourceId: `${accountSourceId}:${snapshotAsOfAt}`,
+          balance: parsedTotal.truncated,
+          currency,
+          asOfAt: snapshotAsOfAt,
+          raw,
+        });
+      }
     }
   }
 
@@ -920,7 +917,8 @@ export function normalizeTdccSnapshot(input: {
       ...cashBalances.map(toBankBalanceSnapshot),
       ...timeBalanceSnapshots,
     ]),
-    completeTimeDepositBankIds: Array.from(completeTimeDepositBankIdSet),
+    hasCompleteBankBalances,
+    failedBankBalanceBankIds: Array.from(failedBankBalanceBankIdSet),
     netWorthHistory,
   };
 }
@@ -1085,6 +1083,40 @@ function parseOptionalTdccNumber(value: string) {
   return value && Number.isFinite(parsed) ? parsed : undefined;
 }
 
+/**
+ * 以十進位整數（BigInt）精確加總金額字串，避免浮點誤差導致截斷少計 1；
+ * 任一項目為空字串、純空白或非十進位數字時回傳 undefined。
+ */
+function sumTdccDecimalAmounts(
+  values: string[],
+): { truncated: number; isZero: boolean } | undefined {
+  if (values.length === 0) return undefined;
+  const parsed: Array<{ negative: boolean; intPart: string; fracPart: string }> =
+    [];
+  let maxScale = 0;
+  for (const rawValue of values) {
+    const cleaned = rawValue.trim().replace(/,/g, "");
+    if (!cleaned) return undefined;
+    const match = cleaned.match(/^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))$/);
+    if (!match) return undefined;
+    const negative = match[1] === "-";
+    const intPart = match[2] ?? "0";
+    const fracPart = match[3] ?? match[4] ?? "";
+    if (fracPart.length > maxScale) maxScale = fracPart.length;
+    parsed.push({ negative, intPart, fracPart });
+  }
+  let sum = 0n;
+  for (const item of parsed) {
+    const digits = `${item.intPart}${item.fracPart.padEnd(maxScale, "0")}`;
+    const scaled = BigInt(digits);
+    sum += item.negative ? -scaled : scaled;
+  }
+  const divisor = 10n ** BigInt(maxScale);
+  const truncated = Number(sum / divisor);
+  if (!Number.isSafeInteger(truncated)) return undefined;
+  return { truncated, isZero: sum === 0n };
+}
+
 export function normalizeTdccBankAuthorizedAt(value: string) {
   const local = value.trim().replace(/\//g, "-");
   if (local === "1970-01-01T00:00:00") return "1970-01-01";
@@ -1115,10 +1147,15 @@ function normalizeTdccCalendarDate(value?: string): string | undefined {
   const trimmed = value?.trim();
   if (!trimmed) return undefined;
   const compact = trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
-  if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
-  const dashed = trimmed.replace(/\//g, "-");
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dashed)) return dashed;
-  return undefined;
+  const dashed = compact
+    ? `${compact[1]}-${compact[2]}-${compact[3]}`
+    : trimmed.replace(/\//g, "-");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dashed)) return undefined;
+  const parsed = new Date(`${dashed}T00:00:00Z`);
+  return Number.isFinite(parsed.getTime()) &&
+    parsed.toISOString().startsWith(dashed)
+    ? dashed
+    : undefined;
 }
 
 // Manual exports use compact ROC dates; preserve the legacy identity conversion.

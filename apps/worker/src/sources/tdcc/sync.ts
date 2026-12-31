@@ -999,12 +999,11 @@ export async function absentTdccTimeDepositRecords(
   db: D1Database,
   snapshot: Pick<
     TdccSnapshotInitialization["snapshot"],
-    "bankAccounts" | "completeTimeDepositBankIds"
+    "bankAccounts" | "hasCompleteBankBalances" | "failedBankBalanceBankIds"
   >,
   now: string,
 ) {
-  const bankIds = snapshot.completeTimeDepositBankIds;
-  if (bankIds.length === 0) return [];
+  if (!snapshot.hasCompleteBankBalances) return [];
   const currentSourceIds = new Set(
     snapshot.bankAccounts
       .filter((account) => account.accountType === "time_deposit")
@@ -1017,9 +1016,12 @@ export async function absentTdccTimeDepositRecords(
        WHERE connector_id = 'tdcc'
          AND account_type = 'time_deposit'
          AND inactive_at IS NULL
-         AND bank_code IN (SELECT value FROM json_each(?))`,
+         AND (
+           bank_code IS NULL
+           OR bank_code NOT IN (SELECT value FROM json_each(?))
+         )`,
     )
-    .bind(JSON.stringify(bankIds))
+    .bind(JSON.stringify(snapshot.failedBankBalanceBankIds))
     .all<{
       source_id: string;
       institution_name: string | null;
