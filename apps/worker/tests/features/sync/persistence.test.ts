@@ -3229,15 +3229,47 @@ describe("同步資料完整性（隔離 D1）", () => {
         openedDate: "2026-01-01",
         maturityDate: "2027-01-01",
       },
-      {
-        sourceId:
-          "settlement:812:000000001234:time:2026-01-01:2027-01-01:2:TWD",
-        openedDate: "2026-01-01",
-        maturityDate: "2027-01-01",
-      },
     ]);
     expect(snapshot.bankBalanceSnapshots.map((row) => row.balance)).toEqual([
-      30000, 10000, 20000,
+      30000, 30000,
+    ]);
+    expect(
+      (
+        snapshot.bankAccounts[1].raw as {
+          count: number;
+          items: unknown[];
+        }
+      ).count,
+    ).toBe(2);
+
+    // 其中一筆同起訖日定存隱藏後，群組維持相同 sourceId 並反映剩餘餘額，不交換身分。
+    const afterHide = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: "2027-01-02T00:00:00.000Z",
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              differentDates,
+              sameDates,
+              { ...first, isShow: false },
+            ],
+          },
+        ],
+      },
+    });
+    expect(
+      afterHide.bankAccounts.map((row) => row.sourceId),
+    ).toEqual([
+      "settlement:812:000000001234:time:2026-03-01:2027-03-01:TWD",
+      "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+    ]);
+    expect(afterHide.bankBalanceSnapshots.map((row) => row.balance)).toEqual([
+      30000, 20000,
     ]);
   });
 
