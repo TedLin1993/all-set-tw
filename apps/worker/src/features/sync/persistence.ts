@@ -424,6 +424,51 @@ export async function stageSyncWriteRecords(
   }
 }
 
+/**
+ * Atomically replace staged records for the specified entity types in a run,
+ * preserving staged records of other entity types (e.g. paginated transactions).
+ */
+export async function replaceStagedSyncWriteRecords(
+  db: D1Database,
+  runId: string,
+  entityTypes: readonly SyncEntityType[],
+  records: SyncWriteRecord[],
+) {
+  if (entityTypes.length === 0) return;
+  const createdAt = new Date().toISOString();
+  const statements: D1PreparedStatement[] = [
+    db
+      .prepare(
+        `DELETE FROM sync_write_staging
+         WHERE run_id = ?1
+           AND entity_type IN (SELECT value FROM json_each(?2))`,
+      )
+      .bind(runId, JSON.stringify(entityTypes)),
+  ];
+  for (let offset = 0; offset < records.length; offset += STAGING_CHUNK_SIZE) {
+    const chunk = records.slice(offset, offset + STAGING_CHUNK_SIZE);
+    statements.push(
+      db
+        .prepare(
+          `INSERT INTO sync_write_staging (run_id, entity_type, record_key, payload, created_at)
+         SELECT
+           ?1,
+           json_extract(value, '$.entityType'),
+           json_extract(value, '$.recordKey'),
+           json_extract(value, '$.payload'),
+           ?2
+         FROM json_each(?3)
+         WHERE 1
+         ON CONFLICT(run_id, entity_type, record_key) DO UPDATE SET
+           payload = excluded.payload,
+           created_at = excluded.created_at`,
+        )
+        .bind(runId, createdAt, JSON.stringify(chunk)),
+    );
+  }
+  await db.batch(statements);
+}
+
 export async function promoteStagedSyncWrite(
   db: D1Database,
   input: {

@@ -175,7 +175,25 @@ export function linkCanonicalBankAccountsStatement(
         AND preferred.bank_code = bank_accounts.bank_code
         AND preferred.account_last4 = bank_accounts.account_last4
         AND preferred.currency = bank_accounts.currency
-      ORDER BY preferred.connector_id
+        AND (COALESCE(preferred.account_type, '') = 'time_deposit')
+          = (COALESCE(bank_accounts.account_type, '') = 'time_deposit')
+        AND (
+          COALESCE(preferred.account_type, '') <> 'time_deposit'
+          OR preferred.inactive_at IS NULL
+          OR (
+            preferred.opened_date = bank_accounts.opened_date
+            AND preferred.maturity_date = bank_accounts.maturity_date
+          )
+        )
+      ORDER BY
+        CASE
+          WHEN COALESCE(preferred.account_type, '') = 'time_deposit'
+            AND preferred.opened_date = bank_accounts.opened_date
+            AND preferred.maturity_date = bank_accounts.maturity_date
+          THEN 0
+          ELSE 1
+        END,
+        preferred.connector_id
       LIMIT 1
     )
     WHERE connector_id NOT IN (${primaryIds})

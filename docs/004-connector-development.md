@@ -254,6 +254,8 @@ npm run build
 
 銀行未提供幣別的帳戶，集保回傳 `currency: "NAN"`。不可推定為臺幣：餘額為 0 時以 `inactive_at` 停用、不顯示，仍照常寫入餘額快照；餘額不為 0 時照常顯示，之後有餘額也會自動恢復。既有帳戶由 migration `0095` 停用。
 
+`tsp/TSP006` 回傳的 `tspTimeAccounts` 會同步為 `accountType: "time_deposit"` 的銀行帳戶與餘額快照（過濾 `isShow === false`，餘額取 `amount` 並以十進位整數精確加總後截斷，金額為空、純空白或無效時保留帳戶但不寫入該次快照；`valueDate`／`maturityDate` 轉為 `YYYY-MM-DD` 寫入 `openedDate`／`maturityDate`），不排入 `TSP007` 交易明細查詢。`sourceId` 有 `receiptNo` 時為 `settlement:<bankId>:<accountNo>:time:<receiptNo>:<currency>`；無 `receiptNo` 時一律為 `settlement:<bankId>:<accountNo>:time:<openedDate>:<maturityDate>:<currency>`（日期缺席以 `-` 佔位，不含 `amount` 與序號），同一組起息日與到期日仍有多筆可見定存時加總為單一帳戶並將原始明細保存在 `raw.items`，避免單筆隱藏或消失時因重新分配序號而交換身分。當本次 `TSP006` 回應完整（`_returnCode` 為 `"0000"` 或缺席且具 `tspAccountInfos` 陣列）時，除 `execStatue` 不為 `"0000"` 的失敗銀行外，先前啟用但這次缺席（含銀行省略 `tspTimeAccounts` 或離開清單）或改為 `isShow: false` 的 TDCC 定存會設為 `inactive_at` 並補寫零餘額快照，避免殘留於列表與淨值；初始化重試時也會原子替換該 run 的 snapshot staging（保留交易階段資料），避免上一輪未 promote 的隱藏定存殘留。跨來源連結（`linkCanonicalBankAccountsStatement`）不將定存與非定存帳戶跨類型連結，定存候選除排除已停用（`inactive_at IS NOT NULL`）的直接帳戶外，起息日與到期日皆相符的同張到期存單仍維持連結並優先配對。
+
 ### 玉山銀行
 
 - **登入**：新版網銀走 `/esb/`，欄位為 `input[name="id"]`、`input[name="userName"]`、`input[name="pxssword"]`。重複登入代碼 `9005` 時再送一次「確定登入」。

@@ -48,6 +48,7 @@ import {
 import { deactivateMissingChbLoanAccountsStatement } from "../../../src/sources/chb/repository";
 import { parseHncbApiData } from "../../../src/sources/hncb/protocol";
 import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
+import { absentTdccTimeDepositRecords } from "../../../src/sources/tdcc/sync";
 import { parseMegabankData } from "../../../src/sources/megabank/protocol";
 import {
   parseCathayCurrentBills,
@@ -2884,6 +2885,548 @@ describe("同步資料完整性（隔離 D1）", () => {
     await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
     await migrate();
     expect(await visible()).toEqual(["bank:hncb:000000004444:TWD", twd]);
+  });
+
+  it("集保 tspTimeAccounts 同步為定存帳戶與餘額快照，過濾隱藏項目且不與活存誤連", async () => {
+    const asOfAt = "2026-12-31T07:20:56.000Z";
+    const snapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000001234",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20260101",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+              {
+                accountNo: "000000005678",
+                receiptNo: "R001",
+                accountType: "整存整付",
+                currency: "TWD",
+                amount: "20000.0",
+                valueDate: "20250701",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+              {
+                accountNo: "000000009999",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "1000.0",
+                isShow: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:1234:hash:TWD",
+            accountType: "savings",
+            currency: "TWD",
+          },
+          asOfAt,
+        ),
+        ...snapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, asOfAt),
+        ),
+        ...snapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, asOfAt),
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+
+    const accounts = await db
+      .prepare(
+        `SELECT source_id, account_name, account_type, opened_date, maturity_date, canonical_account_id
+         FROM bank_accounts
+         WHERE connector_id = 'tdcc'
+         ORDER BY source_id`,
+      )
+      .all<{
+        source_id: string;
+        account_name: string;
+        account_type: string;
+        opened_date: string | null;
+        maturity_date: string | null;
+        canonical_account_id: string | null;
+      }>();
+    expect(
+      accounts.results.map((row) => ({
+        sourceId: row.source_id,
+        accountName: row.account_name,
+        accountType: row.account_type,
+        openedDate: row.opened_date,
+        maturityDate: row.maturity_date,
+        linked: row.canonical_account_id !== null,
+      })),
+    ).toEqual([
+      {
+        sourceId: "settlement:812:000000001234:TWD",
+        accountName: "台幣活存帳戶 末四碼 1234",
+        accountType: "checking",
+        openedDate: null,
+        maturityDate: null,
+        linked: true,
+      },
+      {
+        sourceId: "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+        accountName: "定存 末四碼 1234",
+        accountType: "time_deposit",
+        openedDate: "2026-01-01",
+        maturityDate: "2027-01-01",
+        linked: false,
+      },
+      {
+        sourceId: "settlement:812:000000005678:time:R001:TWD",
+        accountName: "整存整付 末四碼 5678",
+        accountType: "time_deposit",
+        openedDate: "2025-07-01",
+        maturityDate: "2027-01-01",
+        linked: false,
+      },
+    ]);
+
+    const balances = await db
+      .prepare(
+        `SELECT account_id, balance FROM bank_balance_snapshots
+         WHERE connector_id = 'tdcc'
+         ORDER BY account_id`,
+      )
+      .all<{ account_id: string; balance: number }>();
+    expect(balances.results).toEqual([
+      { account_id: "tdcc:settlement:812:000000001234:TWD", balance: 100 },
+      {
+        account_id:
+          "tdcc:settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+        balance: 50000,
+      },
+      {
+        account_id: "tdcc:settlement:812:000000005678:time:R001:TWD",
+        balance: 20000,
+      },
+    ]);
+
+    // 已停用的直接銀行定存（起訖日不同）不應吸收新的 TDCC 定存。
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:closed:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            openedDate: "2024-01-01",
+            maturityDate: "2025-01-01",
+            inactiveAt: "2026-12-01T00:00:00.000Z",
+          },
+          asOfAt,
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+    const tdcc5678 = await db
+      .prepare(
+        `SELECT canonical_account_id FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ canonical_account_id: string | null }>();
+    expect(tdcc5678?.canonical_account_id).toBeNull();
+
+    // 起息日與到期日皆相同的已停用直接銀行定存（例如到期當日直接銀行先同步失效）仍維持連結，
+    // 且優先於同末四碼但日期不同的啟用中定存。
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:other-active:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            openedDate: "2026-06-01",
+            maturityDate: "2027-06-01",
+          },
+          asOfAt,
+        ),
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:same-matured:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            openedDate: "2025-07-01",
+            maturityDate: "2027-01-01",
+            inactiveAt: "2027-01-01T00:00:00.000Z",
+          },
+          asOfAt,
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+    const tdcc5678Linked = await db
+      .prepare(
+        `SELECT canonical_account_id FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ canonical_account_id: string | null }>();
+    expect(tdcc5678Linked?.canonical_account_id).toBe(
+      "taishin:bank:taishin:5678:same-matured:TWD",
+    );
+
+    // 銀行查詢失敗（execStatue != 0000）時不可誤停用既有定存。
+    const failedSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: "2027-01-01T00:00:00.000Z",
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "9999",
+            tspTimeAccounts: [],
+          },
+        ],
+      },
+    });
+    expect(failedSnapshot.failedBankBalanceBankIds).toEqual(["812"]);
+    expect(
+      await absentTdccTimeDepositRecords(
+        db,
+        failedSnapshot,
+        "2027-01-01T00:00:00.000Z",
+      ),
+    ).toEqual([]);
+
+    // 完整清單中改為 isShow: false（或消失）的定存會停用並補寫零餘額快照。
+    const later = "2027-01-02T00:00:00.000Z";
+    const nextSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: later,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000001234",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20260101",
+                maturityDate: "20270101",
+                isShow: false,
+              },
+              {
+                accountNo: "000000005678",
+                receiptNo: "R001",
+                accountType: "整存整付",
+                currency: "TWD",
+                amount: "20000.0",
+                valueDate: "20250701",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const absentRecords = await absentTdccTimeDepositRecords(
+      db,
+      nextSnapshot,
+      later,
+    );
+    await persistStagedSyncWrite(db, {
+      records: [
+        ...nextSnapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, later),
+        ),
+        ...nextSnapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, later),
+        ),
+        ...absentRecords,
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+
+    const closedTdcc = await db
+      .prepare(
+        `SELECT inactive_at FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD'`,
+      )
+      .first<{ inactive_at: string | null }>();
+    expect(closedTdcc?.inactive_at).toBe(later);
+
+    const latestClosedBalance = await db
+      .prepare(
+        `SELECT balance FROM bank_balance_snapshots
+         WHERE account_id = 'tdcc:settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD'
+         ORDER BY as_of_at DESC LIMIT 1`,
+      )
+      .first<{ balance: number }>();
+    expect(latestClosedBalance?.balance).toBe(0);
+
+    // 銀行完全離開完整 TSP006 回應（tspAccountInfos: []）時，該行剩餘定存亦會停用並補寫零餘額。
+    const emptiedAt = "2027-01-03T00:00:00.000Z";
+    const emptySnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: emptiedAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [],
+      },
+    });
+    await persistStagedSyncWrite(db, {
+      records: await absentTdccTimeDepositRecords(db, emptySnapshot, emptiedAt),
+    });
+    const closedR001 = await db
+      .prepare(
+        `SELECT inactive_at FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ inactive_at: string | null }>();
+    expect(closedR001?.inactive_at).toBe(emptiedAt);
+    const latestR001Balance = await db
+      .prepare(
+        `SELECT balance FROM bank_balance_snapshots
+         WHERE account_id = 'tdcc:settlement:812:000000005678:time:R001:TWD'
+         ORDER BY as_of_at DESC LIMIT 1`,
+      )
+      .first<{ balance: number }>();
+    expect(latestR001Balance?.balance).toBe(0);
+  });
+
+  it("集保同帳號同幣別多筆無 receiptNo 可見定存全部保留，不互相覆蓋", () => {
+    const asOfAt = "2026-12-31T07:20:56.000Z";
+    const first = {
+      accountNo: "000000001234",
+      receiptNo: "",
+      accountType: "",
+      currency: "TWD",
+      amount: "10000.0",
+      valueDate: "20260101",
+      maturityDate: "20270101",
+      isShow: true,
+    };
+    const sameDates = {
+      accountNo: "000000001234",
+      receiptNo: "",
+      accountType: "",
+      currency: "TWD",
+      amount: "20000.0",
+      valueDate: "20260101",
+      maturityDate: "20270101",
+      isShow: true,
+    };
+    const differentDates = {
+      accountNo: "000000001234",
+      receiptNo: "",
+      accountType: "",
+      currency: "TWD",
+      amount: "30000.0",
+      valueDate: "20260301",
+      maturityDate: "20270301",
+      isShow: true,
+    };
+    const snapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [differentDates, sameDates, first],
+          },
+        ],
+      },
+    });
+    expect(
+      snapshot.bankAccounts.map((row) => ({
+        sourceId: row.sourceId,
+        openedDate: row.openedDate,
+        maturityDate: row.maturityDate,
+      })),
+    ).toEqual([
+      {
+        sourceId: "settlement:812:000000001234:time:2026-03-01:2027-03-01:TWD",
+        openedDate: "2026-03-01",
+        maturityDate: "2027-03-01",
+      },
+      {
+        sourceId: "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+        openedDate: "2026-01-01",
+        maturityDate: "2027-01-01",
+      },
+    ]);
+    expect(snapshot.bankBalanceSnapshots.map((row) => row.balance)).toEqual([
+      30000, 30000,
+    ]);
+    expect(
+      (
+        snapshot.bankAccounts[1].raw as {
+          count: number;
+          items: unknown[];
+        }
+      ).count,
+    ).toBe(2);
+
+    // 其中一筆同起訖日定存隱藏後，群組維持相同 sourceId 並反映剩餘餘額，不交換身分。
+    const afterHide = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: "2027-01-02T00:00:00.000Z",
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              differentDates,
+              sameDates,
+              { ...first, isShow: false },
+            ],
+          },
+        ],
+      },
+    });
+    expect(afterHide.bankAccounts.map((row) => row.sourceId)).toEqual([
+      "settlement:812:000000001234:time:2026-03-01:2027-03-01:TWD",
+      "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+    ]);
+    expect(afterHide.bankBalanceSnapshots.map((row) => row.balance)).toEqual([
+      30000, 20000,
+    ]);
+
+    // 十進位精確加總：三筆浮點敏感金額無論排列順序皆為 60001。
+    const decimalA = { ...first, amount: "10000.05" };
+    const decimalB = { ...first, amount: "20000.10" };
+    const decimalC = { ...first, amount: "30000.85" };
+    for (const ordered of [
+      [decimalA, decimalB, decimalC],
+      [decimalA, decimalC, decimalB],
+    ]) {
+      const decimalSnapshot = normalizeTdccSnapshot({
+        stockPayload: {},
+        fundPayload: {},
+        trendPayload: null,
+        asOfAt,
+        bankBalancesPayload: {
+          tspAccountInfos: [
+            {
+              bankId: "812",
+              execStatue: "0000",
+              tspTimeAccounts: ordered,
+            },
+          ],
+        },
+      });
+      expect(
+        decimalSnapshot.bankBalanceSnapshots.map((row) => row.balance),
+      ).toEqual([60001]);
+    }
+
+    // 單筆空字串／純空白或同組含無效金額時：保留帳戶但不寫入 0 元快照。
+    const invalidSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              { ...first, receiptNo: "EMPTY", amount: "" },
+              { ...first, receiptNo: "SPACE", amount: "   " },
+              { ...first, amount: "10000.0" },
+              { ...first, amount: "--" },
+            ],
+          },
+        ],
+      },
+    });
+    expect(invalidSnapshot.bankAccounts.map((row) => row.sourceId)).toEqual([
+      "settlement:812:000000001234:time:EMPTY:TWD",
+      "settlement:812:000000001234:time:SPACE:TWD",
+      "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
+    ]);
+    expect(invalidSnapshot.bankBalanceSnapshots).toEqual([]);
+
+    // 無效曆法日期（例如銀行佔位碼 00000000 或 20260230）視為無日期，不寫入假日期。
+    const invalidDateSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspTimeAccounts: [
+              {
+                ...first,
+                valueDate: "00000000",
+                maturityDate: "20260230",
+              },
+            ],
+          },
+        ],
+      },
+    });
+    expect(invalidDateSnapshot.bankAccounts).toMatchObject([
+      {
+        sourceId: "settlement:812:000000001234:time:-:-:TWD",
+      },
+    ]);
+    expect(invalidDateSnapshot.bankAccounts[0].openedDate).toBeUndefined();
+    expect(invalidDateSnapshot.bankAccounts[0].maturityDate).toBeUndefined();
   });
 
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {

@@ -94,7 +94,9 @@ import {
 } from "../../features/sync/connector-state";
 import {
   promoteStagedSyncWrite,
+  replaceStagedSyncWriteRecords,
   stageSyncWriteRecords,
+  type SyncEntityType,
 } from "../../features/sync/persistence";
 
 const TDCC_JOB_ID = "tdcc:all";
@@ -407,7 +409,18 @@ async function initializeTdccRun(
     tradeCursors: initialized.previous?.tradeCursors,
   });
   const records = snapshotRecords(env, run.scope, initialized, now);
-  await stageSyncWriteRecords(env.DB, run.id, records);
+  if (includesBank(run.scope)) {
+    const snapshot = initialized.snapshot ?? normalizeTdccSnapshot(initialized);
+    records.push(
+      ...(await absentTdccTimeDepositRecords(env.DB, snapshot, now)),
+    );
+  }
+  await replaceStagedSyncWriteRecords(
+    env.DB,
+    run.id,
+    snapshotEntityTypes(run.scope),
+    records,
+  );
   await createTdccPageItems(env, run, initialized, config.tradeHistoryMaxPages);
   const session = JSON.parse(cursor) as TdccCursorState;
   const phase = firstPendingPhase(run.scope, initialized);
@@ -978,6 +991,97 @@ async function assertTdccPageNotSeen(
   if (existing?.status === "done") {
     throw new Error("TDCC pagination returned a repeated page cursor.");
   }
+}
+
+function parseStoredJson(value: string | null): unknown {
+  if (!value) return undefined;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return undefined;
+  }
+}
+
+export async function absentTdccTimeDepositRecords(
+  db: D1Database,
+  snapshot: Pick<
+    TdccSnapshotInitialization["snapshot"],
+    "bankAccounts" | "hasCompleteBankBalances" | "failedBankBalanceBankIds"
+  >,
+  now: string,
+) {
+  if (!snapshot.hasCompleteBankBalances) return [];
+  const currentSourceIds = new Set(
+    snapshot.bankAccounts
+      .filter((account) => account.accountType === "time_deposit")
+      .map((account) => account.sourceId),
+  );
+  const existing = await db
+    .prepare(
+      `SELECT source_id, institution_name, account_name, currency, opened_date, maturity_date, raw_payload
+       FROM bank_accounts
+       WHERE connector_id = 'tdcc'
+         AND account_type = 'time_deposit'
+         AND inactive_at IS NULL
+         AND (
+           bank_code IS NULL
+           OR bank_code NOT IN (SELECT value FROM json_each(?))
+         )`,
+    )
+    .bind(JSON.stringify(snapshot.failedBankBalanceBankIds))
+    .all<{
+      source_id: string;
+      institution_name: string | null;
+      account_name: string | null;
+      currency: string;
+      opened_date: string | null;
+      maturity_date: string | null;
+      raw_payload: string | null;
+    }>();
+  const records = [];
+  for (const row of existing.results) {
+    if (currentSourceIds.has(row.source_id)) continue;
+    records.push(
+      bankAccountRecord(
+        "tdcc",
+        {
+          sourceId: row.source_id,
+          institutionName: row.institution_name ?? undefined,
+          accountName: row.account_name ?? undefined,
+          accountType: "time_deposit",
+          currency: row.currency,
+          openedDate: row.opened_date ?? undefined,
+          maturityDate: row.maturity_date ?? undefined,
+          inactiveAt: now,
+          raw: parseStoredJson(row.raw_payload),
+        },
+        now,
+      ),
+      bankBalanceSnapshotRecord(
+        "tdcc",
+        {
+          accountId: row.source_id,
+          sourceId: `${row.source_id}:${now}`,
+          balance: 0,
+          currency: row.currency,
+          asOfAt: now,
+          raw: { reason: "absent_from_complete_tsp006_time_deposits" },
+        },
+        now,
+      ),
+    );
+  }
+  return records;
+}
+
+function snapshotEntityTypes(scope: TdccRunScope): SyncEntityType[] {
+  return [
+    ...(includesBank(scope)
+      ? (["bank_account", "bank_balance_snapshot"] as const)
+      : []),
+    ...(includesInvestments(scope) ? (["investment_position"] as const) : []),
+    ...(scope !== "trades" ? (["net_worth_history"] as const) : []),
+  ];
 }
 
 function snapshotRecords(

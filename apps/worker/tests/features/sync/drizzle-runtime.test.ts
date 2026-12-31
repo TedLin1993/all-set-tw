@@ -63,6 +63,7 @@ import {
   failTdccSyncRun,
   processTdccSyncChunk,
 } from "../../../src/sources/tdcc/sync";
+import { bankTransactionRecord } from "../../../src/features/sync/record-mapper";
 import { encryptJson } from "../../../src/platform/crypto";
 
 vi.mock("cloudflare:workers", () => ({ DurableObject: class {} }));
@@ -81,12 +82,16 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
     const db = harness.binding;
     await db.batch([
       db.prepare("DROP TRIGGER IF EXISTS fail_run_update"),
+      db.prepare("DROP TRIGGER IF EXISTS fail_tdcc_item_insert"),
       ...[
         "einvoice_sync_run_items",
         "einvoice_sync_runs",
         "tdcc_sync_run_items",
         "tdcc_sync_runs",
         "sync_write_staging",
+        "bank_transactions",
+        "bank_balance_snapshots",
+        "bank_accounts",
         "invoices",
         "connector_settings",
         "sync_jobs",
@@ -815,6 +820,180 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
         status: "terminal",
       });
       expect(await job()).toMatchObject({ ...schedule, enabled: 0 });
+    }
+  });
+
+  it("集保 initialize 重試時原子替換上一輪 snapshot staging，隱藏定存不殘留且保留交易 staging", async () => {
+    const db = harness.binding;
+    const key = "11".repeat(32);
+    const encryptedConfig = await encryptJson(
+      {
+        userId: "A123456789",
+        password: "synthetic",
+        deviceId: "synthetic-device",
+        devType: "Android:14",
+        devModel: "synthetic",
+        session: { tokenId: "synthetic-token", richUrl: null },
+      },
+      key,
+    );
+    await db.batch([
+      db
+        .prepare(
+          `INSERT INTO sync_jobs (id, connector_id, scope, enabled, interval_minutes, next_run_at, created_at, updated_at)
+           VALUES ('tdcc:all', 'tdcc', 'all', 1, 1440, ?, ?, ?)`,
+        )
+        .bind(now, now, now),
+      db
+        .prepare(
+          "INSERT INTO connector_settings (id, connector_id, encrypted_config, created_at, updated_at) VALUES ('tdcc', 'tdcc', ?, ?, ?)",
+        )
+        .bind(encryptedConfig, now, now),
+    ]);
+    const runId = "tdcc-init-retry";
+    await createOrGetActiveTdccRun(db, {
+      id: runId,
+      trigger: "manual",
+      scope: "bank",
+      encryptedConfig,
+      phase: "initialize",
+    });
+
+    let hideTimeDeposit = false;
+    const jsonResponse = (body: unknown) =>
+      new Response(
+        JSON.stringify({
+          responseHeader: { returnCode: "0000", returnMsg: "OK" },
+          responseBody: body,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: string | URL | Request) => {
+        const url = typeof input === "string" ? input : input.toString();
+        if (url.endsWith("/TR001")) return jsonResponse({ accounts: [] });
+        if (url.endsWith("/TR051V1")) return jsonResponse({ fundDetails: [] });
+        if (url.endsWith("/tsp/TSP006")) {
+          return jsonResponse({
+            tspAccountInfos: [
+              {
+                bankId: "812",
+                execStatue: "0000",
+                tspAccount: [
+                  {
+                    accountNo: "000000001234",
+                    accountType: "台幣活存帳戶",
+                    currency: "TWD",
+                    balanceAmt: "100",
+                    isShow: true,
+                  },
+                ],
+                tspTimeAccounts: [
+                  {
+                    accountNo: "000000007777",
+                    receiptNo: "RETRY1",
+                    accountType: "",
+                    currency: "TWD",
+                    amount: "50000.0",
+                    valueDate: "20270104",
+                    maturityDate: "20280104",
+                    isShow: !hideTimeDeposit,
+                  },
+                ],
+              },
+            ],
+          });
+        }
+        if (url.endsWith("/tsp/TSP007")) {
+          return jsonResponse({ transactionDetails: [] });
+        }
+        throw new Error(`Unexpected fetch URL: ${url}`);
+      }),
+    );
+
+    const env = { DB: db, CONFIG_ENCRYPTION_KEY: key } as Env;
+    try {
+      // 首次初始化寫入 snapshot staging 後，在建立分頁工作時失敗。
+      await db
+        .prepare(
+          `CREATE TRIGGER fail_tdcc_item_insert
+           BEFORE INSERT ON tdcc_sync_run_items
+           BEGIN
+             SELECT RAISE(ABORT, 'synthetic_init_retry');
+           END`,
+        )
+        .run();
+      await expect(processTdccSyncChunk(env, runId)).rejects.toThrow();
+
+      // 確認上一輪的定存已進入 staging，且 run 仍停留在 initialize 階段。
+      expect(
+        await db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM sync_write_staging
+             WHERE run_id = ? AND record_key = 'tdcc:settlement:812:000000007777:time:RETRY1:TWD'`,
+          )
+          .bind(runId)
+          .first("n"),
+      ).toBe(1);
+
+      // 預先放入一筆同 run 的交易 staging，驗證重試只替換 snapshot entity types。
+      await stageSyncWriteRecords(db, runId, [
+        bankTransactionRecord(
+          "tdcc",
+          {
+            accountId: "settlement:812:000000001234:TWD",
+            sourceId: "retry-preserved-tx",
+            postedDate: "2027-01-04",
+            amount: 100,
+            currency: "TWD",
+            description: "轉入",
+          },
+          now,
+        ),
+      ]);
+
+      // 解除失敗並重試同一 run；此時該定存已改為 isShow: false。
+      await db.prepare("DROP TRIGGER fail_tdcc_item_insert").run();
+      hideTimeDeposit = true;
+
+      let outcome = await processTdccSyncChunk(env, runId);
+      let guard = 0;
+      while (outcome.status === "continue" && guard < 5) {
+        outcome = await processTdccSyncChunk(env, runId);
+        guard += 1;
+      }
+      expect(outcome).toEqual({ status: "completed" });
+
+      expect(
+        await db
+          .prepare(
+            `SELECT source_id FROM bank_accounts
+             WHERE connector_id = 'tdcc'
+             ORDER BY source_id`,
+          )
+          .all<{ source_id: string }>(),
+      ).toMatchObject({
+        results: [{ source_id: "settlement:812:000000001234:TWD" }],
+      });
+      expect(
+        await db
+          .prepare(
+            `SELECT COUNT(*) AS n FROM bank_balance_snapshots
+             WHERE account_id = 'tdcc:settlement:812:000000007777:time:RETRY1:TWD'`,
+          )
+          .first("n"),
+      ).toBe(0);
+      expect(
+        await db
+          .prepare(
+            `SELECT source_id FROM bank_transactions
+             WHERE source_id = 'retry-preserved-tx'`,
+          )
+          .first<{ source_id: string }>(),
+      ).toEqual({ source_id: "retry-preserved-tx" });
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 

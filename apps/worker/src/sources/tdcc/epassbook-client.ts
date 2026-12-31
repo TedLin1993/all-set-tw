@@ -316,8 +316,10 @@ export class EPassbookClient {
   }
 
   async getBankBalances(): Promise<{
+    _returnCode?: string;
     tspAccountInfos?: Array<{
       bankId: string;
+      execStatue?: string;
       tspAccount?: Array<{
         accountNo: string;
         accountType?: string;
@@ -325,6 +327,17 @@ export class EPassbookClient {
         balanceAmt: string;
         availableBalance?: string;
         isShow?: boolean;
+      }>;
+      tspTimeAccounts?: Array<{
+        accountNo: string;
+        receiptNo?: string;
+        accountType?: string;
+        currency: string;
+        amount: string;
+        valueDate?: string;
+        maturityDate?: string;
+        isShow?: boolean;
+        remark?: string;
       }>;
     }>;
   }> {
