@@ -2886,6 +2886,152 @@ describe("同步資料完整性（隔離 D1）", () => {
     expect(await visible()).toEqual(["bank:hncb:000000004444:TWD", twd]);
   });
 
+  it("集保 tspTimeAccounts 同步為定存帳戶與餘額快照，過濾隱藏項目且不與活存誤連", async () => {
+    const asOfAt = "2026-12-31T07:20:56.000Z";
+    const snapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000001234",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20260101",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+              {
+                accountNo: "000000005678",
+                receiptNo: "R001",
+                accountType: "整存整付",
+                currency: "TWD",
+                amount: "20000.0",
+                valueDate: "20250701",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+              {
+                accountNo: "000000009999",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "1000.0",
+                isShow: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:1234:hash:TWD",
+            accountType: "savings",
+            currency: "TWD",
+          },
+          asOfAt,
+        ),
+        ...snapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, asOfAt),
+        ),
+        ...snapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, asOfAt),
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+
+    const accounts = await db
+      .prepare(
+        `SELECT source_id, account_name, account_type, opened_date, maturity_date, canonical_account_id
+         FROM bank_accounts
+         WHERE connector_id = 'tdcc'
+         ORDER BY source_id`,
+      )
+      .all<{
+        source_id: string;
+        account_name: string;
+        account_type: string;
+        opened_date: string | null;
+        maturity_date: string | null;
+        canonical_account_id: string | null;
+      }>();
+    expect(
+      accounts.results.map((row) => ({
+        sourceId: row.source_id,
+        accountName: row.account_name,
+        accountType: row.account_type,
+        openedDate: row.opened_date,
+        maturityDate: row.maturity_date,
+        linked: row.canonical_account_id !== null,
+      })),
+    ).toEqual([
+      {
+        sourceId: "settlement:812:000000001234:TWD",
+        accountName: "台幣活存帳戶 末四碼 1234",
+        accountType: "checking",
+        openedDate: null,
+        maturityDate: null,
+        linked: true,
+      },
+      {
+        sourceId: "settlement:812:000000001234:time:TWD",
+        accountName: "定存 末四碼 1234",
+        accountType: "time_deposit",
+        openedDate: "2026-01-01",
+        maturityDate: "2027-01-01",
+        linked: false,
+      },
+      {
+        sourceId: "settlement:812:000000005678:time:R001:TWD",
+        accountName: "整存整付 末四碼 5678",
+        accountType: "time_deposit",
+        openedDate: "2025-07-01",
+        maturityDate: "2027-01-01",
+        linked: false,
+      },
+    ]);
+
+    const balances = await db
+      .prepare(
+        `SELECT account_id, balance FROM bank_balance_snapshots
+         WHERE connector_id = 'tdcc'
+         ORDER BY account_id`,
+      )
+      .all<{ account_id: string; balance: number }>();
+    expect(balances.results).toEqual([
+      { account_id: "tdcc:settlement:812:000000001234:TWD", balance: 100 },
+      {
+        account_id: "tdcc:settlement:812:000000001234:time:TWD",
+        balance: 50000,
+      },
+      {
+        account_id: "tdcc:settlement:812:000000005678:time:R001:TWD",
+        balance: 20000,
+      },
+    ]);
+  });
+
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {
     const runMigration0085 = async () => {
       const sql = readFileSync(

@@ -326,6 +326,17 @@ export class EPassbookClient {
         availableBalance?: string;
         isShow?: boolean;
       }>;
+      tspTimeAccounts?: Array<{
+        accountNo: string;
+        receiptNo?: string;
+        accountType?: string;
+        currency: string;
+        amount: string;
+        valueDate?: string;
+        maturityDate?: string;
+        isShow?: boolean;
+        remark?: string;
+      }>;
     }>;
   }> {
     return this.post("tsp/TSP006", {});

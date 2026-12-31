@@ -753,6 +753,61 @@ export function normalizeTdccSnapshot(input: {
       ]
     : [];
 
+  const timeAccounts: Array<Omit<BankAccount, "id" | "connectorId">> = [];
+  const timeBalanceSnapshots: Array<
+    Omit<BankBalanceSnapshot, "id" | "connectorId">
+  > = [];
+  for (const info of input.bankBalancesPayload.tspAccountInfos ?? []) {
+    for (const account of info.tspTimeAccounts ?? []) {
+      if (account.isShow === false) continue;
+      const currency = (account.currency || "TWD").toUpperCase();
+      const receiptNo = account.receiptNo?.trim();
+      const accountSourceId = receiptNo
+        ? `settlement:${info.bankId}:${account.accountNo}:time:${receiptNo}:${currency}`
+        : `settlement:${info.bankId}:${account.accountNo}:time:${currency}`;
+      const settlement = parseSettlementSourceId(accountSourceId);
+      const bankName = settlement.bankCode
+        ? TAIWAN_BANK_NAMES[settlement.bankCode]
+        : undefined;
+      const accountName = depositAccountName(
+        account.accountType || undefined,
+        settlement.accountLast4,
+        `定存 末四碼 ${settlement.accountLast4 ?? "-"}`,
+      );
+      const snapshotAsOfAt = normalizeTdccDate(asOfAt);
+      const numericAmount = parseTdccNumber(account.amount);
+      const openedDate = normalizeTdccCalendarDate(account.valueDate);
+      const maturityDate = normalizeTdccCalendarDate(account.maturityDate);
+      timeAccounts.push({
+        sourceId: accountSourceId,
+        institutionName:
+          bankName ||
+          (settlement.bankCode
+            ? `銀行代碼 ${settlement.bankCode}`
+            : undefined) ||
+          "TDCC ePassbook",
+        accountName,
+        accountType: "time_deposit",
+        currency,
+        ...(openedDate ? { openedDate } : {}),
+        ...(maturityDate ? { maturityDate } : {}),
+        raw: account,
+        ...(currency === "NAN" &&
+        parseOptionalTdccNumber(String(account.amount)) === 0
+          ? { inactiveAt: asOfAt }
+          : {}),
+      });
+      timeBalanceSnapshots.push({
+        accountId: accountSourceId,
+        sourceId: `${accountSourceId}:${snapshotAsOfAt}`,
+        balance: Math.trunc(numericAmount),
+        currency,
+        asOfAt: snapshotAsOfAt,
+        raw: account,
+      });
+    }
+  }
+
   return {
     holdings,
     investmentPositions: dedupeBySourceId(holdings.map(toInvestmentPosition)),
@@ -770,10 +825,12 @@ export function normalizeTdccSnapshot(input: {
           ? { inactiveAt: asOfAt }
           : {}),
       })),
+      ...timeAccounts,
     ]),
     bankBalanceSnapshots: dedupeByAccountAndSourceId([
       ...holdings.flatMap(toSettlementBalanceSnapshot),
       ...cashBalances.map(toBankBalanceSnapshot),
+      ...timeBalanceSnapshots,
     ]),
     netWorthHistory,
   };
@@ -963,6 +1020,16 @@ export function normalizeTdccBankAuthorizedAt(value: string) {
     return day;
   }
   return normalizeTdccDate(value).slice(0, 10);
+}
+
+function normalizeTdccCalendarDate(value?: string): string | undefined {
+  const trimmed = value?.trim();
+  if (!trimmed) return undefined;
+  const compact = trimmed.match(/^(\d{4})(\d{2})(\d{2})$/);
+  if (compact) return `${compact[1]}-${compact[2]}-${compact[3]}`;
+  const dashed = trimmed.replace(/\//g, "-");
+  if (/^\d{4}-\d{2}-\d{2}$/.test(dashed)) return dashed;
+  return undefined;
 }
 
 // Manual exports use compact ROC dates; preserve the legacy identity conversion.

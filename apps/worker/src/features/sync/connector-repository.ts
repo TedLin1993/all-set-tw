@@ -175,6 +175,8 @@ export function linkCanonicalBankAccountsStatement(
         AND preferred.bank_code = bank_accounts.bank_code
         AND preferred.account_last4 = bank_accounts.account_last4
         AND preferred.currency = bank_accounts.currency
+        AND (COALESCE(preferred.account_type, '') = 'time_deposit')
+          = (COALESCE(bank_accounts.account_type, '') = 'time_deposit')
       ORDER BY preferred.connector_id
       LIMIT 1
     )

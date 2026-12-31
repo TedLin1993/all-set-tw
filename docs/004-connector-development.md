@@ -254,6 +254,8 @@ npm run build
 
 銀行未提供幣別的帳戶，集保回傳 `currency: "NAN"`。不可推定為臺幣：餘額為 0 時以 `inactive_at` 停用、不顯示，仍照常寫入餘額快照；餘額不為 0 時照常顯示，之後有餘額也會自動恢復。既有帳戶由 migration `0095` 停用。
 
+`tsp/TSP006` 回傳的 `tspTimeAccounts` 會同步為 `accountType: "time_deposit"` 的銀行帳戶與餘額快照（過濾 `isShow === false`，餘額取 `amount`，`valueDate`／`maturityDate` 轉為 `YYYY-MM-DD` 寫入 `openedDate`／`maturityDate`），不排入 `TSP007` 交易明細查詢；`sourceId` 使用 `settlement:<bankId>:<accountNo>:time[:<receiptNo>]:<currency>`，避免與活存帳戶衝突。跨來源連結（`linkCanonicalBankAccountsStatement`）不將定存與非定存帳戶跨類型連結。
+
 ### 玉山銀行
 
 - **登入**：新版網銀走 `/esb/`，欄位為 `input[name="id"]`、`input[name="userName"]`、`input[name="pxssword"]`。重複登入代碼 `9005` 時再送一次「確定登入」。
