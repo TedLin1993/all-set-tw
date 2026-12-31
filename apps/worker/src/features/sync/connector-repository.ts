@@ -177,6 +177,10 @@ export function linkCanonicalBankAccountsStatement(
         AND preferred.currency = bank_accounts.currency
         AND (COALESCE(preferred.account_type, '') = 'time_deposit')
           = (COALESCE(bank_accounts.account_type, '') = 'time_deposit')
+        AND (
+          COALESCE(preferred.account_type, '') <> 'time_deposit'
+          OR preferred.inactive_at IS NULL
+        )
       ORDER BY preferred.connector_id
       LIMIT 1
     )

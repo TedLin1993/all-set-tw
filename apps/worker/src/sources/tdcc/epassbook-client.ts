@@ -318,6 +318,7 @@ export class EPassbookClient {
   async getBankBalances(): Promise<{
     tspAccountInfos?: Array<{
       bankId: string;
+      execStatue?: string;
       tspAccount?: Array<{
         accountNo: string;
         accountType?: string;

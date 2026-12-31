@@ -299,6 +299,8 @@ export type TdccSnapshotRecords = {
   cashBalances: TdccCashBalance[];
   bankAccounts: Array<Omit<BankAccount, "id" | "connectorId">>;
   bankBalanceSnapshots: Array<Omit<BankBalanceSnapshot, "id" | "connectorId">>;
+  /** 本次回應包含完整定存清單且查詢成功的銀行代碼，可用來將缺席的舊定存停用並歸零。 */
+  completeTimeDepositBankIds: string[];
   netWorthHistory: NetWorthHistoryPoint[];
 };
 
@@ -757,7 +759,14 @@ export function normalizeTdccSnapshot(input: {
   const timeBalanceSnapshots: Array<
     Omit<BankBalanceSnapshot, "id" | "connectorId">
   > = [];
+  const completeTimeDepositBankIdSet = new Set<string>();
   for (const info of input.bankBalancesPayload.tspAccountInfos ?? []) {
+    if (
+      Array.isArray(info.tspTimeAccounts) &&
+      (info.execStatue === undefined || info.execStatue === "0000")
+    ) {
+      completeTimeDepositBankIdSet.add(info.bankId);
+    }
     for (const account of info.tspTimeAccounts ?? []) {
       if (account.isShow === false) continue;
       const currency = (account.currency || "TWD").toUpperCase();
@@ -832,6 +841,7 @@ export function normalizeTdccSnapshot(input: {
       ...cashBalances.map(toBankBalanceSnapshot),
       ...timeBalanceSnapshots,
     ]),
+    completeTimeDepositBankIds: Array.from(completeTimeDepositBankIdSet),
     netWorthHistory,
   };
 }

@@ -48,6 +48,7 @@ import {
 import { deactivateMissingChbLoanAccountsStatement } from "../../../src/sources/chb/repository";
 import { parseHncbApiData } from "../../../src/sources/hncb/protocol";
 import { normalizeTdccSnapshot } from "../../../src/sources/tdcc/protocol";
+import { absentTdccTimeDepositRecords } from "../../../src/sources/tdcc/sync";
 import { parseMegabankData } from "../../../src/sources/megabank/protocol";
 import {
   parseCathayCurrentBills,
@@ -3030,6 +3031,137 @@ describe("同步資料完整性（隔離 D1）", () => {
         balance: 20000,
       },
     ]);
+
+    // 已停用的直接銀行定存不應吸收新的 TDCC 定存。
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:closed:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            inactiveAt: "2026-12-01T00:00:00.000Z",
+          },
+          asOfAt,
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+    const tdcc5678 = await db
+      .prepare(
+        `SELECT canonical_account_id FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ canonical_account_id: string | null }>();
+    expect(tdcc5678?.canonical_account_id).toBeNull();
+
+    // 銀行查詢失敗（execStatue != 0000）時不可誤停用既有定存。
+    const failedSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: "2027-01-01T00:00:00.000Z",
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "9999",
+            tspTimeAccounts: [],
+          },
+        ],
+      },
+    });
+    expect(failedSnapshot.completeTimeDepositBankIds).toEqual([]);
+    expect(
+      await absentTdccTimeDepositRecords(
+        db,
+        failedSnapshot,
+        "2027-01-01T00:00:00.000Z",
+      ),
+    ).toEqual([]);
+
+    // 完整清單中改為 isShow: false（或消失）的定存會停用並補寫零餘額快照。
+    const later = "2027-01-02T00:00:00.000Z";
+    const nextSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: later,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000001234",
+                receiptNo: "",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20260101",
+                maturityDate: "20270101",
+                isShow: false,
+              },
+              {
+                accountNo: "000000005678",
+                receiptNo: "R001",
+                accountType: "整存整付",
+                currency: "TWD",
+                amount: "20000.0",
+                valueDate: "20250701",
+                maturityDate: "20270101",
+                isShow: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    const absentRecords = await absentTdccTimeDepositRecords(
+      db,
+      nextSnapshot,
+      later,
+    );
+    await persistStagedSyncWrite(db, {
+      records: [
+        ...nextSnapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, later),
+        ),
+        ...nextSnapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, later),
+        ),
+        ...absentRecords,
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+
+    const closedTdcc = await db
+      .prepare(
+        `SELECT inactive_at FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000001234:time:TWD'`,
+      )
+      .first<{ inactive_at: string | null }>();
+    expect(closedTdcc?.inactive_at).toBe(later);
+
+    const latestClosedBalance = await db
+      .prepare(
+        `SELECT balance FROM bank_balance_snapshots
+         WHERE account_id = 'tdcc:settlement:812:000000001234:time:TWD'
+         ORDER BY as_of_at DESC LIMIT 1`,
+      )
+      .first<{ balance: number }>();
+    expect(latestClosedBalance?.balance).toBe(0);
   });
 
   it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {
