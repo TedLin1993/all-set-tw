@@ -180,8 +180,20 @@ export function linkCanonicalBankAccountsStatement(
         AND (
           COALESCE(preferred.account_type, '') <> 'time_deposit'
           OR preferred.inactive_at IS NULL
+          OR (
+            preferred.opened_date = bank_accounts.opened_date
+            AND preferred.maturity_date = bank_accounts.maturity_date
+          )
         )
-      ORDER BY preferred.connector_id
+      ORDER BY
+        CASE
+          WHEN COALESCE(preferred.account_type, '') = 'time_deposit'
+            AND preferred.opened_date = bank_accounts.opened_date
+            AND preferred.maturity_date = bank_accounts.maturity_date
+          THEN 0
+          ELSE 1
+        END,
+        preferred.connector_id
       LIMIT 1
     )
     WHERE connector_id NOT IN (${primaryIds})

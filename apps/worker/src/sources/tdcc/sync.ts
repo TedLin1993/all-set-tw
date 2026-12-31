@@ -94,7 +94,9 @@ import {
 } from "../../features/sync/connector-state";
 import {
   promoteStagedSyncWrite,
+  replaceStagedSyncWriteRecords,
   stageSyncWriteRecords,
+  type SyncEntityType,
 } from "../../features/sync/persistence";
 
 const TDCC_JOB_ID = "tdcc:all";
@@ -413,7 +415,12 @@ async function initializeTdccRun(
       ...(await absentTdccTimeDepositRecords(env.DB, snapshot, now)),
     );
   }
-  await stageSyncWriteRecords(env.DB, run.id, records);
+  await replaceStagedSyncWriteRecords(
+    env.DB,
+    run.id,
+    snapshotEntityTypes(run.scope),
+    records,
+  );
   await createTdccPageItems(env, run, initialized, config.tradeHistoryMaxPages);
   const session = JSON.parse(cursor) as TdccCursorState;
   const phase = firstPendingPhase(run.scope, initialized);
@@ -1065,6 +1072,16 @@ export async function absentTdccTimeDepositRecords(
     );
   }
   return records;
+}
+
+function snapshotEntityTypes(scope: TdccRunScope): SyncEntityType[] {
+  return [
+    ...(includesBank(scope)
+      ? (["bank_account", "bank_balance_snapshot"] as const)
+      : []),
+    ...(includesInvestments(scope) ? (["investment_position"] as const) : []),
+    ...(scope !== "trades" ? (["net_worth_history"] as const) : []),
+  ];
 }
 
 function snapshotRecords(

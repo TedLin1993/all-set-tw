@@ -1091,8 +1091,11 @@ function sumTdccDecimalAmounts(
   values: string[],
 ): { truncated: number; isZero: boolean } | undefined {
   if (values.length === 0) return undefined;
-  const parsed: Array<{ negative: boolean; intPart: string; fracPart: string }> =
-    [];
+  const parsed: Array<{
+    negative: boolean;
+    intPart: string;
+    fracPart: string;
+  }> = [];
   let maxScale = 0;
   for (const rawValue of values) {
     const cleaned = rawValue.trim().replace(/,/g, "");

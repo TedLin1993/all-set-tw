@@ -3354,7 +3354,11 @@ describe("同步資料完整性（隔離 D1）", () => {
     );
     await promoteStagedSyncWrite(db, {
       runId: retryRunId,
-      entityTypes: ["bank_account", "bank_balance_snapshot", "bank_transaction"],
+      entityTypes: [
+        "bank_account",
+        "bank_balance_snapshot",
+        "bank_transaction",
+      ],
     });
 
     const ghostAccount = await db
@@ -3470,9 +3474,7 @@ describe("同步資料完整性（隔離 D1）", () => {
         ],
       },
     });
-    expect(
-      afterHide.bankAccounts.map((row) => row.sourceId),
-    ).toEqual([
+    expect(afterHide.bankAccounts.map((row) => row.sourceId)).toEqual([
       "settlement:812:000000001234:time:2026-03-01:2027-03-01:TWD",
       "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
     ]);
@@ -3529,9 +3531,7 @@ describe("同步資料完整性（隔離 D1）", () => {
         ],
       },
     });
-    expect(
-      invalidSnapshot.bankAccounts.map((row) => row.sourceId),
-    ).toEqual([
+    expect(invalidSnapshot.bankAccounts.map((row) => row.sourceId)).toEqual([
       "settlement:812:000000001234:time:EMPTY:TWD",
       "settlement:812:000000001234:time:SPACE:TWD",
       "settlement:812:000000001234:time:2026-01-01:2027-01-01:TWD",
