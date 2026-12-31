@@ -7,6 +7,7 @@ import { calculateCurrentFinancialSnapshot } from "../../../src/features/sync/re
 import {
   persistStagedSyncWrite,
   promoteStagedSyncWrite,
+  replaceStagedSyncWriteRecords,
   stageSyncWriteRecords,
   type SyncWriteRecord,
 } from "../../../src/features/sync/persistence";
@@ -3033,7 +3034,7 @@ describe("同步資料完整性（隔離 D1）", () => {
       },
     ]);
 
-    // 已停用的直接銀行定存不應吸收新的 TDCC 定存。
+    // 已停用的直接銀行定存（起訖日不同）不應吸收新的 TDCC 定存。
     await persistStagedSyncWrite(db, {
       records: [
         bankAccountRecord(
@@ -3042,6 +3043,8 @@ describe("同步資料完整性（隔離 D1）", () => {
             sourceId: "bank:taishin:5678:closed:TWD",
             accountType: "time_deposit",
             currency: "TWD",
+            openedDate: "2024-01-01",
+            maturityDate: "2025-01-01",
             inactiveAt: "2026-12-01T00:00:00.000Z",
           },
           asOfAt,
@@ -3056,6 +3059,46 @@ describe("同步資料完整性（隔離 D1）", () => {
       )
       .first<{ canonical_account_id: string | null }>();
     expect(tdcc5678?.canonical_account_id).toBeNull();
+
+    // 起息日與到期日皆相同的已停用直接銀行定存（例如到期當日直接銀行先同步失效）仍維持連結，
+    // 且優先於同末四碼但日期不同的啟用中定存。
+    await persistStagedSyncWrite(db, {
+      records: [
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:other-active:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            openedDate: "2026-06-01",
+            maturityDate: "2027-06-01",
+          },
+          asOfAt,
+        ),
+        bankAccountRecord(
+          "taishin",
+          {
+            sourceId: "bank:taishin:5678:same-matured:TWD",
+            accountType: "time_deposit",
+            currency: "TWD",
+            openedDate: "2025-07-01",
+            maturityDate: "2027-01-01",
+            inactiveAt: "2027-01-01T00:00:00.000Z",
+          },
+          asOfAt,
+        ),
+      ],
+    });
+    await linkCanonicalBankAccountsStatement(db).run();
+    const tdcc5678Linked = await db
+      .prepare(
+        `SELECT canonical_account_id FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000005678:time:R001:TWD'`,
+      )
+      .first<{ canonical_account_id: string | null }>();
+    expect(tdcc5678Linked?.canonical_account_id).toBe(
+      "taishin:bank:taishin:5678:same-matured:TWD",
+    );
 
     // 銀行查詢失敗（execStatue != 0000）時不可誤停用既有定存。
     const failedSnapshot = normalizeTdccSnapshot({
@@ -3193,6 +3236,141 @@ describe("同步資料完整性（隔離 D1）", () => {
       )
       .first<{ balance: number }>();
     expect(latestR001Balance?.balance).toBe(0);
+
+    // 初始化重試時以 replaceStagedSyncWriteRecords 替換上一輪 snapshot staging，
+    // 僅存在上一輪 staging 而於重試時隱藏的定存不會被 promote，但已暫存的交易仍保留。
+    const retryRunId = "tdcc-init-retry-run";
+    const retryFirstAt = "2027-01-04T00:00:00.000Z";
+    const retrySecondAt = "2027-01-04T00:01:00.000Z";
+    const retryFirstSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: retryFirstAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000007777",
+                receiptNo: "RETRY1",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20270104",
+                maturityDate: "20280104",
+                isShow: true,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await replaceStagedSyncWriteRecords(
+      db,
+      retryRunId,
+      ["bank_account", "bank_balance_snapshot"],
+      [
+        ...retryFirstSnapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, retryFirstAt),
+        ),
+        ...retryFirstSnapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, retryFirstAt),
+        ),
+      ],
+    );
+    await stageSyncWriteRecords(db, retryRunId, [
+      bankTransactionRecord(
+        "tdcc",
+        {
+          accountId: "settlement:812:000000001234:TWD",
+          sourceId: "retry-preserved-tx",
+          postedDate: "2027-01-04",
+          amount: 100,
+          currency: "TWD",
+          description: "轉入",
+        },
+        retryFirstAt,
+      ),
+    ]);
+    const retrySecondSnapshot = normalizeTdccSnapshot({
+      stockPayload: {},
+      fundPayload: {},
+      trendPayload: null,
+      asOfAt: retrySecondAt,
+      bankBalancesPayload: {
+        tspAccountInfos: [
+          {
+            bankId: "812",
+            execStatue: "0000",
+            tspAccount: [
+              {
+                accountNo: "000000001234",
+                accountType: "台幣活存帳戶",
+                currency: "TWD",
+                balanceAmt: "100",
+                isShow: true,
+              },
+            ],
+            tspTimeAccounts: [
+              {
+                accountNo: "000000007777",
+                receiptNo: "RETRY1",
+                accountType: "",
+                currency: "TWD",
+                amount: "50000.0",
+                valueDate: "20270104",
+                maturityDate: "20280104",
+                isShow: false,
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await replaceStagedSyncWriteRecords(
+      db,
+      retryRunId,
+      ["bank_account", "bank_balance_snapshot"],
+      [
+        ...retrySecondSnapshot.bankAccounts.map((row) =>
+          bankAccountRecord("tdcc", row, retrySecondAt),
+        ),
+        ...retrySecondSnapshot.bankBalanceSnapshots.map((row) =>
+          bankBalanceSnapshotRecord("tdcc", row, retrySecondAt),
+        ),
+      ],
+    );
+    await promoteStagedSyncWrite(db, {
+      runId: retryRunId,
+      entityTypes: ["bank_account", "bank_balance_snapshot", "bank_transaction"],
+    });
+
+    const ghostAccount = await db
+      .prepare(
+        `SELECT id FROM bank_accounts
+         WHERE source_id = 'settlement:812:000000007777:time:RETRY1:TWD'`,
+      )
+      .first<{ id: string }>();
+    expect(ghostAccount).toBeNull();
+    const preservedTx = await db
+      .prepare(
+        `SELECT source_id FROM bank_transactions
+         WHERE source_id = 'retry-preserved-tx'`,
+      )
+      .first<{ source_id: string }>();
+    expect(preservedTx?.source_id).toBe("retry-preserved-tx");
   });
 
   it("集保同帳號同幣別多筆無 receiptNo 可見定存全部保留，不互相覆蓋", () => {
