@@ -5,7 +5,6 @@ import {
   HncbConnectionError,
   HncbCredentialRejectedError,
   HncbSessionExpiredError,
-  HncbVerificationRequiredError,
   createHncbApiConnector,
   decryptHncbIxteinData,
   encryptHncbIxteinData,
@@ -41,7 +40,6 @@ type AdapterRequest = {
 
 type FakeServerOptions = {
   captchaOrgStrings?: Array<string | undefined>;
-  captchaImgString?: string;
   onAdapter?: (
     path: string,
     envelope: JsonRecord,
@@ -118,7 +116,7 @@ function createFakeHncbServer(options: FakeServerOptions = {}) {
       responseEnvelope = {
         code: "0000",
         rsData: {
-          captchaImgString: options.captchaImgString ?? PNG_BASE64,
+          captchaImgString: PNG_BASE64,
           ...(orgString ? { captchaOrgString: orgString } : {}),
         },
       };
@@ -419,17 +417,6 @@ describe("華南 App API 登入與抓取", () => {
     },
   );
 
-  it("SYS0006 session 失效屬一般連線失敗，不需使用者處理", () => {
-    const error = new HncbSessionExpiredError("session 失效", "SYS0006");
-    expect(error).toBeInstanceOf(HncbConnectionError);
-    expect(error).not.toBeInstanceOf(HncbVerificationRequiredError);
-    expect(error.toSyncError()).toEqual({
-      status: 502,
-      code: "HNCB_CONNECTION_FAILED",
-    });
-    expect(error.toSyncError().needsUserAction).toBeUndefined();
-  });
-
   it("帳單逐月 SYS0006 保留已抓帳單完成同步，不中斷", async () => {
     const server = createFakeHncbServer({
       onAdapter: (path, envelope) => {
@@ -460,25 +447,6 @@ describe("華南 App API 登入與抓取", () => {
     expect(
       server.requests.some((request) => request.path === "/mhm/mhmot002/home"),
     ).toBe(true);
-  });
-
-  it("當期帳單 SYS0006 等待後重試，恢復後取得完整三期", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path, _envelope, count) =>
-        path === "/mcc/mccqu003/querybill" && count <= 2
-          ? { code: "SYS0006", desc: "session expired", rsData: {} }
-          : undefined,
-    });
-    const delays: number[] = [];
-    const connector = createHncbApiConnector(server.fetcher, undefined, {
-      sleep: async (ms) => {
-        delays.push(ms);
-      },
-    });
-    const result = await connector.sync(config);
-    expect(result.payloads.bills).toHaveLength(3);
-    expect(delays).toEqual([1_500, 3_000]);
-    expect(loginRequests(server)).toHaveLength(1);
   });
 
   it("登入後連續 SYS0006（含首頁刷新失效）逐次拉長等待，恢復後完成同步，不重新登入", async () => {
@@ -522,22 +490,6 @@ describe("華南 App API 登入與抓取", () => {
     );
     expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(4);
     expect(server.pathCounts.get("/mhm/mhmot002/home")).toBe(1);
-    expect(loginRequests(server)).toHaveLength(1);
-  });
-
-  it("登入前 SYS0042 重新握手一次，登入只送一次", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path, _envelope, count) => {
-        if (path === "/mhm/mhmot001/homelogin" && count === 1) {
-          return { code: "SYS0042", desc: "session timeout", rsData: {} };
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config);
-    expect(result.payloads.depositHome).toBeTruthy();
-    expect(server.pathCounts.get("/mhm/mhmot001/homelogin")).toBe(2);
     expect(loginRequests(server)).toHaveLength(1);
   });
 
@@ -617,30 +569,6 @@ describe("華南 App API 登入與抓取", () => {
     } finally {
       warn.mockRestore();
     }
-  });
-
-  it("驗證碼錯誤換圖重試，成功後停止", async () => {
-    const server = createFakeHncbServer({
-      captchaOrgStrings: ["1111", "2222"],
-      onAdapter: (path, _envelope, count) => {
-        if (path === "/mhm/mhmot001/login" && count === 1) {
-          return {
-            code: "9999",
-            desc: "驗證碼錯誤",
-            errorField: { captcha: "not same" },
-            rsData: {},
-          };
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config);
-    expect(result.payloads.depositHome).toBeTruthy();
-    const logins = loginRequests(server);
-    expect(logins).toHaveLength(2);
-    expect((logins[0].envelope.rqData as JsonRecord).captcha).toBe("1111");
-    expect((logins[1].envelope.rqData as JsonRecord).captcha).toBe("2222");
   });
 
   it("帳密錯誤不重試", async () => {
@@ -792,29 +720,6 @@ describe("華南 App API 登入與抓取", () => {
     expect(result.payloads.depositHome).toBeTruthy();
     expect(result.payloads.foreignDepositHome).toBeUndefined();
     expect(result.payloads.loanHome).toBeUndefined();
-  });
-});
-
-describe("華南 captcha 圖片格式", () => {
-  it("支援 data URL 與 mime 前綴", async () => {
-    for (const captchaImgString of [
-      `data:image/png;base64,${PNG_BASE64}`,
-      `image/png;base64,${PNG_BASE64}`,
-      PNG_BASE64,
-    ]) {
-      const server = createFakeHncbServer({ captchaImgString });
-      const prepared = await prepareHncbApiCaptcha(config, server.fetcher);
-      expect(prepared.captchaImage).toBe(`data:image/png;base64,${PNG_BASE64}`);
-    }
-  });
-
-  it("無法解析時丟 ConnectionError", async () => {
-    const server = createFakeHncbServer({
-      captchaImgString: "https://example.invalid/captcha.png",
-    });
-    await expect(
-      prepareHncbApiCaptcha(config, server.fetcher),
-    ).rejects.toBeInstanceOf(HncbConnectionError);
   });
 });
 

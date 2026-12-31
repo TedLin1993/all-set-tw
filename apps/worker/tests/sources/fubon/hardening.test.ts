@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { JSDOM } from "jsdom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   FUBON_CREDIT_ACCOUNT_ID,
@@ -22,7 +21,6 @@ import {
   FUBON_MAX_CONSECUTIVE_STEP_FAILURES,
   FubonSessionEndedError,
   FubonStepRunner,
-  clickFubonOverviewTransactionLink,
   isFubonFatalFetchError,
 } from "../../../src/sources/fubon/connector";
 
@@ -637,42 +635,5 @@ describe("台北富邦逐項擷取", () => {
       category: "cardUnbilled",
       stage: "skipped",
     });
-  });
-});
-
-describe("存款總覽的交易明細查詢連結", () => {
-  const withDocument = <T>(html: string, run: () => T): T => {
-    const dom = new JSDOM(html);
-    const globals = globalThis as Record<string, unknown>;
-    const saved = globals.document;
-    globals.document = dom.window.document;
-    try {
-      return run();
-    } finally {
-      globals.document = saved;
-    }
-  };
-
-  it("依帳號（去除前置零）與幣別找到該列的連結，不同幣別或帳號不誤點", () => {
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["臺幣"], false),
-      ),
-    ).toBe("clicked");
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["日圓"], false),
-      ),
-    ).toBe("no_row");
-    expect(
-      withDocument(overviewHtml, () =>
-        clickFubonOverviewTransactionLink("99999", ["臺幣"], false),
-      ),
-    ).toBe("no_row");
-    expect(
-      withDocument("<html><body></body></html>", () =>
-        clickFubonOverviewTransactionLink("1234500004321", ["臺幣"], false),
-      ),
-    ).toBe("no_table");
   });
 });

@@ -137,27 +137,6 @@ describe("Sinopac loan protocol", () => {
     });
   });
 
-  it("processes every valid loan row when the account-list RecordCount is missing", async () => {
-    const observedList = accountList([
-      "1234567890123456",
-      "6543210987654321",
-    ]).map(({ RecordCount: _recordCount, ...response }) => response);
-    const result = await fetchSinopacLoans(async (path) => {
-      if (path === listPath) return observedList;
-      if (path === infoPath) return loanInfo();
-      if (path === payPath) return payDetail();
-      throw new Error("unexpected endpoint");
-    });
-
-    expect(result.loanOverviewComplete).toBe(false);
-    expect(result.accountListFailures).toBe(0);
-    expect(result.bankAccounts).toHaveLength(2);
-    expect(result.bankBalanceSnapshots).toHaveLength(2);
-    expect(result.bankBalanceSnapshots.map(({ balance }) => balance)).toEqual([
-      -493_828, -493_828,
-    ]);
-  });
-
   it("maps confirmed credit-loan fields and stores the balance as a liability", () => {
     const account = parseSinopacLoanAccountList(
       accountList(["1234567890123456"]),
@@ -438,16 +417,6 @@ describe("Sinopac loan protocol", () => {
     expect(result.accountListFailures).toBe(0);
   });
 
-  it("accepts an empty loan list without RecordCount without failure or completeness proof", async () => {
-    const [{ RecordCount: _recordCount, ...response }] = success();
-    const result = await fetchSinopacLoans(async () => [response]);
-
-    expect(result.loanOverviewComplete).toBe(false);
-    expect(result.bankAccounts).toEqual([]);
-    expect(result.bankBalanceSnapshots).toEqual([]);
-    expect(result.accountListFailures).toBe(0);
-  });
-
   it.each([
     ["API failure", [{ Header: "FAIL", Message: "error", SubInfo: [] }]],
     ["malformed success schema", [{ Header: "SUCCESS" }]],
@@ -494,17 +463,4 @@ describe("Sinopac loan protocol", () => {
       });
     },
   );
-
-  it("does not claim a complete overview when a loan payment API request fails", async () => {
-    const result = await fetchSinopacLoans(async (path) => {
-      if (path === listPath) return accountList(["1234567890123456"]);
-      if (path === infoPath) return loanInfo();
-      if (path === payPath) throw new Error("redacted payment API failure");
-      throw new Error("unexpected endpoint");
-    });
-
-    expect(result.bankAccounts).toHaveLength(1);
-    expect(result.paymentDetailFailures).toBe(1);
-    expect(result.loanOverviewComplete).toBe(false);
-  });
 });

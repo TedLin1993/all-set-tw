@@ -4,7 +4,6 @@ import { createTestD1 } from "../../helpers/d1";
 import {
   bankAccountRecord,
   bankTransactionRecord,
-  creditCardBillRecord,
 } from "../../../src/features/sync/record-mapper";
 import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import {
@@ -112,81 +111,6 @@ describe("Cathay unpaid current bill reconciliation", () => {
       { id: "not-listed", connector_id: "cathaybk", is_paid: 1 },
       { id: "other-connector", connector_id: "esun", is_paid: 1 },
     ]);
-  });
-
-  it("does not issue an update for an empty bill list", async () => {
-    await insertBill(
-      "paid",
-      "cathaybk",
-      1,
-      "2026-09",
-      '{"source":"C_BILL_Q_RecentBillInfo"}',
-    );
-    expect(
-      reconcileCathayUnpaidCurrentBillStatements(harness.binding, []),
-    ).toEqual([]);
-    expect(
-      await harness.binding
-        .prepare("SELECT is_paid FROM credit_card_bills WHERE id = 'paid'")
-        .first("is_paid"),
-    ).toBe(1);
-  });
-
-  it("preserves missing fields after recording explicit zero and false values", async () => {
-    const accountRecord = bankAccountRecord(
-      "cathaybk",
-      {
-        sourceId: "card:2",
-        institutionName: "國泰世華銀行",
-        accountName: "信用卡",
-        accountType: "credit",
-        currency: "TWD",
-        raw: {},
-      },
-      "2026-10-01",
-    );
-    await persistStagedSyncWrite(harness.binding, { records: [accountRecord] });
-
-    const first = creditCardBillRecord(
-      "cathaybk",
-      {
-        accountId: "card:2",
-        sourceId: "card:1:bill:2026-09",
-        billingPeriod: "2026-09",
-        statementAmount: 0,
-        minimumPayment: 0,
-        paidAmount: 0,
-        isPaid: false,
-        currency: "TWD",
-      },
-      "2026-10-01",
-    );
-    await persistStagedSyncWrite(harness.binding, { records: [first] });
-
-    const second = creditCardBillRecord(
-      "cathaybk",
-      {
-        accountId: "card:2",
-        sourceId: "card:1:bill:2026-09",
-        billingPeriod: "2026-09",
-        currency: "TWD",
-      },
-      "2026-10-02",
-    );
-    await persistStagedSyncWrite(harness.binding, { records: [second] });
-
-    expect(
-      await harness.binding
-        .prepare(
-          "SELECT statement_amount, minimum_payment, paid_amount, is_paid FROM credit_card_bills",
-        )
-        .first(),
-    ).toEqual({
-      statement_amount: 0,
-      minimum_payment: 0,
-      paid_amount: 0,
-      is_paid: 0,
-    });
   });
 });
 

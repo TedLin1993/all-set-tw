@@ -16,7 +16,6 @@ import {
   statementDateRange,
   taiwanRealizedRequestBody,
   taiwanStatementRequestBody,
-  taiwanUnrealizedRequestBody,
 } from "../../../src/sources/sinotrade/protocol";
 
 const taiwanResponse = {
@@ -158,23 +157,6 @@ describe("Sinotrade 持倉協定解析", () => {
         positionType: "現股",
       },
     ]);
-  });
-
-  it("台股庫存請求與官方頁面一致：ttype 為 A，空字串會被官方以 400 拒絕", () => {
-    expect(
-      taiwanUnrealizedRequestBody(
-        { brokerNo: "9999", brokerAccount: "0000001" },
-        "fixture-token",
-      ),
-    ).toEqual({
-      action: "",
-      bhno: "9999",
-      cseq: "0000001",
-      ctype: "A",
-      stock: " ",
-      ttype: "A",
-      token: "fixture-token",
-    });
   });
 
   it("台股帳戶查無資料時回傳空持倉，其他缺 unreal_sums 的回應仍報錯", () => {

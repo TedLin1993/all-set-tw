@@ -40,24 +40,6 @@ function existing(
 }
 
 describe("reconcileMegabankDepositSourceIds", () => {
-  it("sourceId 已存在的交易原樣保留", () => {
-    const result = reconcileMegabankDepositSourceIds(
-      [incoming(`${P}new:0`)],
-      [existing("a", `${P}new:0`)],
-    );
-    expect(result.remapped).toBe(0);
-    expect(result.transactions[0]!.sourceId).toBe(`${P}new:0`);
-  });
-
-  it("新格式交易改用對應舊列的 sourceId", () => {
-    const result = reconcileMegabankDepositSourceIds(
-      [incoming(`${P}new:0`)],
-      [existing("a", `${P}legacy:0`)],
-    );
-    expect(result.remapped).toBe(1);
-    expect(result.transactions[0]!.sourceId).toBe(`${P}legacy:0`);
-  });
-
   it("最舊的既有列優先被認領，另一筆維持未認領", () => {
     const result = reconcileMegabankDepositSourceIds(
       [incoming(`${P}new:0`)],

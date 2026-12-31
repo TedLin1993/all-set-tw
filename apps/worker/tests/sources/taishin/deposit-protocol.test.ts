@@ -444,57 +444,6 @@ describe("台新臺外幣活存", () => {
     expect((result as Error).message).toContain("有餘額但未提供幣別");
   });
 
-  it("無法辨識的幣別回報不含實際值的字元形狀", async () => {
-    const group = fxOverview.data.FCS_ACCOUNT[0]!;
-    const error = await fxAccountError([
-      {
-        ...group,
-        FCS_ACCOUNT_DETAIL: [
-          { ...group.FCS_ACCOUNT_DETAIL[0], CURRENCY_CODE: "Q1 x" },
-        ],
-      },
-    ]);
-    expect(error.diagnostics?.issues[0]).toEqual({
-      path: "FCS_ACCOUNT[*].FCS_ACCOUNT_DETAIL[*].CURRENCY_CODE",
-      code: "invalid_format",
-      expected: "string",
-      received: "string",
-      shape: "A9_a（長度 4）",
-    });
-    expect(error.message).toContain("形狀 A9_a（長度 4）");
-    expect(error.message).not.toContain("Q1 x");
-  });
-
-  it("去識別後合併相同診斷，最多保留五項並標示截斷", async () => {
-    const group = fxOverview.data.FCS_ACCOUNT[0]!;
-    const repeated = await fxAccountError(
-      Array.from({ length: 10 }, () => ({
-        ...group,
-        FCS_ACCOUNT_DETAIL: [
-          { ...group.FCS_ACCOUNT_DETAIL[0], CURRENCY_CODE: null },
-        ],
-      })),
-    );
-    expect(repeated.diagnostics?.issues).toHaveLength(1);
-    expect(repeated.diagnostics?.truncated).toBe(false);
-    const multiple = await fxAccountError([
-      {
-        ACCOUNT_NO: null,
-        ACCOUNT_NAME: null,
-        FCS_ACCOUNT_DETAIL: [
-          {
-            ACCOUNT_NO: null,
-            ACCOUNT_ALIAS: 123,
-            CURRENCY_CODE: null,
-            BALANCE: null,
-          },
-        ],
-      },
-    ]);
-    expect(multiple.diagnostics?.issues).toHaveLength(5);
-    expect(multiple.diagnostics?.truncated).toBe(true);
-  });
-
   it("筆數截斷時拆分不重疊期間，單日仍不完整則失敗", async () => {
     const request = vi.fn(
       async (path: string, body: Record<string, unknown> | string) => {

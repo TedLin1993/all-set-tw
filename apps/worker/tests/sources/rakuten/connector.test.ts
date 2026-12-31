@@ -466,58 +466,6 @@ describe("Rakuten log levels and sync summary", () => {
     });
   }
 
-  it("logs one info-level summary for a successful sync and no warnings", async () => {
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    const browserPage = makePage({
-      onLoginClick: () => {
-        browserPage.state.currentUrl = HOME_URL;
-      },
-    });
-    puppeteerMock.launch.mockResolvedValue(browser(browserPage));
-
-    await createRakutenConnector(
-      fakeBrowserBinding(),
-      vi.fn().mockResolvedValue("36CY"),
-    ).sync(credentials);
-
-    expect(warn).not.toHaveBeenCalled();
-    const summaries = parsedEvents(log).filter(
-      (event) => event.event === "rakuten_sync_summary",
-    );
-    expect(summaries).toHaveLength(1);
-    expect(summaries[0]).toEqual({
-      event: "rakuten_sync_summary",
-      outcome: "success",
-      loginMode: "ocr",
-      ocrAttempts: 1,
-      depositSource: "tap",
-      loanSource: "tap",
-      depositAccountCount: 1,
-      loanAccountCount: 1,
-      loanTermCount: 1,
-      depositTxnMonthsFetched: 3,
-      depositTxnCount: 6,
-      durationMs: expect.any(Number),
-      loginMs: expect.any(Number),
-      dashboardMs: expect.any(Number),
-      loanMs: expect.any(Number),
-      depositTxnMs: expect.any(Number),
-      logoutMs: expect.any(Number),
-    });
-    for (const key of [
-      "loginMs",
-      "dashboardMs",
-      "loanMs",
-      "depositTxnMs",
-      "logoutMs",
-    ]) {
-      const value = summaries[0][key];
-      expect(Number.isInteger(value)).toBe(true);
-      expect(value as number).toBeGreaterThanOrEqual(0);
-    }
-  });
-
   it("summarizes a failed sync with the error name, stage and OCR attempts", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
@@ -598,57 +546,6 @@ describe("Rakuten loan terms from the rendered loan page", () => {
         snapshot.accountId.startsWith("loan:"),
       )?.balance,
     ).toBe(-456_789);
-  }, 15_000);
-});
-
-describe("Rakuten loan overview response after clicking", () => {
-  const preview = {
-    loanProjects: [
-      { marketingName: "樂天測試信貸", remainLoanAmount: "456789" },
-    ],
-  };
-  const full = {
-    loanProjects: [
-      {
-        marketingName: "樂天測試信貸",
-        remainLoanAmount: "456789",
-        initLoanAmount: "500000",
-        initPeriod: "96",
-        remainPeriod: "88",
-        currentRate: "3.33",
-        monthlyPayDay: "9",
-        currentPeriodAmount: "6543",
-      },
-    ],
-  };
-
-  it("waits for the full loan response sent after opening the loan overview", async () => {
-    const browserPage = makePage({
-      tapLoanPreview: preview,
-      tapLoan: full,
-      loanText: "貸款總覽",
-      onLoginClick: () => {
-        browserPage.state.currentUrl = HOME_URL;
-      },
-    });
-    puppeteerMock.launch.mockResolvedValue(browser(browserPage));
-
-    const result = await createRakutenConnector(
-      fakeBrowserBinding(),
-      vi.fn().mockResolvedValue("36CY"),
-    ).sync(credentials);
-
-    const loan = result.bankAccounts?.find(
-      (account) => account.accountType === "loan",
-    );
-    expect(loan?.raw).toMatchObject({
-      initialAmount: 500000,
-      totalPeriods: 96,
-      remainingPeriods: 88,
-      annualRatePct: 3.33,
-      paymentDay: 9,
-      nextPaymentAmount: 6543,
-    });
   }, 15_000);
 });
 

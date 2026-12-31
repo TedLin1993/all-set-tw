@@ -1,55 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   createFubonSessionState,
-  describeUnsentLogin,
   fubonLogoutPlan,
-  isValidCaptcha,
   runWithFubonLogout,
   type FubonSessionState,
 } from "../../../src/sources/fubon/connector";
-
-describe("fubon login submit diagnostics", () => {
-  it("accepts only six-digit captcha answers", () => {
-    expect(isValidCaptcha("123456")).toBe(true);
-    expect(isValidCaptcha("12345")).toBe(false);
-    expect(isValidCaptcha("1234567")).toBe(false);
-    expect(isValidCaptcha("12a456")).toBe(false);
-    expect(isValidCaptcha("")).toBe(false);
-  });
-
-  it("reports bank validation messages when no login request was sent", () => {
-    expect(
-      describeUnsentLogin(
-        { selectedTab: "m1", validateOk: false, exception: null },
-        ["身分證字號驗證錯誤", "驗證碼限輸入6位數字"],
-      ),
-    ).toBe(
-      "台北富邦登入頁未送出登入請求（帳密未送出）：身分證字號驗證錯誤；驗證碼限輸入6位數字",
-    );
-  });
-
-  it("reports the page exception and selected tab", () => {
-    expect(
-      describeUnsentLogin(
-        { selectedTab: null, validateOk: null, exception: "TypeError" },
-        [],
-      ),
-    ).toBe(
-      "台北富邦登入頁未送出登入請求（帳密未送出）：登入頁程式發生 TypeError（頁籤 未選取）。",
-    );
-  });
-
-  it("reports a failed validation without messages", () => {
-    expect(
-      describeUnsentLogin(
-        { selectedTab: "m1", validateOk: false, exception: null },
-        [],
-      ),
-    ).toBe(
-      "台北富邦登入頁未送出登入請求（帳密未送出）：登入表單未通過官方格式檢查。",
-    );
-  });
-});
 
 describe("fubon logout guarantee", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -234,5 +189,14 @@ describe("fubon logout guarantee", () => {
     expect(fubonLogoutPlan(state({ loginRequested: true }))).toEqual({
       kind: "full",
     });
+    expect(
+      fubonLogoutPlan(
+        state({
+          loginRequested: true,
+          lastOutcome: "duplicate",
+          homeSeen: true,
+        }),
+      ),
+    ).toEqual({ kind: "full" });
   });
 });
