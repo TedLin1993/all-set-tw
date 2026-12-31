@@ -176,6 +176,80 @@ test("總覽本月收支可直達收支明細與現金流，跨夜更新同期�
   await expect(list.getByText("測試薪資", { exact: true })).toBeVisible();
 });
 
+test("資產走勢可切換資產並選擇日期，沒有紀錄時使用之前最近一筆", async ({
+  page,
+}) => {
+  await page.clock.setFixedTime(new Date("2026-07-15T12:00:00+08:00"));
+  await page.route("**/api/history/net-worth/chart", (route) =>
+    route.fulfill({
+      json: [
+        ["2025-03-07", 1000, 900],
+        ["2026-05-08", 2000, 1500],
+        ["2026-05-12", 2400, 1500],
+        ["2026-07-15", 3000, 2000],
+      ].flatMap(([date, value, cost]) => [
+        { date, netWorth: value, assetType: "stock", source: "test" },
+        { date, netWorth: cost, assetType: "stock_cost", source: "test" },
+        // 存款最後一筆早於股票，之後沿用前值。
+        ...(date <= "2026-05-12"
+          ? [{ date, netWorth: 500, assetType: "deposit", source: "bank" }]
+          : []),
+      ]),
+    }),
+  );
+  await page.goto("/");
+  const chart = page.getByRole("region", { name: "資產走勢", exact: true });
+  const date = chart.getByLabel("選擇資產日期");
+  await expect(date).toHaveValue("2026-07-15");
+  await expect(chart).toContainText("已選資產合計 目前 NT$3,500");
+  await expect(chart).not.toContainText("市值變化");
+
+  const assets = chart.getByRole("button", { name: /^走勢包含的資產/ });
+  await expect(assets).toContainText("全部資產");
+  await assets.click();
+  await page.getByRole("menuitemcheckbox", { name: "存款" }).click();
+  await page.keyboard.press("Escape");
+  await expect(assets).toContainText("股票/ETF");
+  await expect(chart).toContainText("已選資產合計 目前 NT$3,000");
+  await expect(chart).toContainText("2026/05/08 起市值變化 +NT$1,000");
+
+  await date.fill("2026-05-10");
+  await expect(date).toHaveValue("2026-05-08");
+  await expect(chart).toContainText("2026/05/08 的資產合計 NT$2,000");
+  await expect(chart).toContainText("2026/05/10 沒有紀錄，改顯示 2026/05/08");
+  await expect(chart).toContainText("目前市值 NT$3,000 +NT$1,000（+50.0%）");
+  await expect(chart).toContainText("投入成本 NT$1,500");
+  await expect(chart).toContainText("未實現損益 +NT$500");
+
+  await chart.getByRole("button", { name: "下一筆資產紀錄" }).click();
+  await expect(chart).toContainText("2026/05/12 的資產合計 NT$2,400");
+
+  // 已選日期剛好是另一類資產的末筆時，切回來仍保留。
+  const toggle = (name: string) =>
+    page.getByRole("menuitemcheckbox", { name }).click();
+  await assets.click();
+  await toggle("存款");
+  await toggle("股票/ETF");
+  await expect(chart).toContainText("2026/05/12 NT$500");
+  await toggle("股票/ETF");
+  await expect(chart).toContainText("2026/05/12 的資產合計 NT$2,900");
+  await toggle("存款");
+  await page.keyboard.press("Escape");
+
+  await date.fill("2025-03-07");
+  await expect(chart).toContainText("2025/03/07 的資產合計 NT$1,000");
+  await expect(chart).toContainText("已切換到全部期間");
+
+  await assets.click();
+  await page.getByRole("menuitemcheckbox", { name: "全部" }).click();
+  await page.keyboard.press("Escape");
+  await expect(assets).toContainText("全部資產");
+  await expect(chart).toContainText("2025/03/07 的資產合計 NT$1,500");
+
+  await chart.getByRole("button", { name: "回到最新" }).click();
+  await expect(chart).toContainText("已選資產合計 目前 NT$3,500");
+});
+
 test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({
   page,
 }) => {

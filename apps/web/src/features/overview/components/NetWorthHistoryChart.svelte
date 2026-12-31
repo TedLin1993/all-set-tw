@@ -1,13 +1,15 @@
 <script lang="ts">
   import { onMount, type ComponentProps } from "svelte";
   import {
+    CalendarDays,
+    Check,
     ChevronLeft,
     ChevronRight,
     ChevronDown,
     Info,
     TrendingUp,
   } from "@lucide/svelte";
-  import { Popover } from "bits-ui";
+  import { DropdownMenu, Popover } from "bits-ui";
   import { Area, LineChart, Spline } from "layerchart";
   import { taipeiDateKey } from "@taiwan-fin-hub/shared";
   import { moneyState } from "@/shared/state/money-visibility.svelte";
@@ -22,6 +24,7 @@
   import {
     buildNetWorthChartData,
     filterNetWorthTimeframe,
+    findNetWorthPointAt,
     getNetWorthComparison,
     getAvailableNetWorthAssets,
     getStockUnrealizedPnl,
@@ -45,6 +48,8 @@
   const gradientId = `net-worth-fill-${uid.replace(/:/g, "")}`;
   const storageKey = "taiwan-fin-hub-net-worth-chart-included-assets";
   const knownStorageKey = "taiwan-fin-hub-net-worth-chart-known-assets";
+  const assetItemClass =
+    "flex min-h-11 cursor-pointer items-center gap-2 rounded-lg px-3 outline-none data-highlighted:bg-ink/5 data-disabled:cursor-default";
   const timeframes: NetWorthTimeframe[] = ["1M", "3M", "6M", "1Y", "ALL"];
 
   const timeframeLabels: Record<NetWorthTimeframe, string> = {
@@ -58,16 +63,32 @@
   let includedAssets = $state<NetWorthAssetType[]>([
     ...NET_WORTH_DEFAULT_ASSETS,
   ]);
-  let focusedAsset = $state<NetWorthAssetType | null>(null);
-  let settingsOpen = $state(false);
-  let timeframe = $state<NetWorthTimeframe>("1Y");
   let displayMode = $state<NetWorthDisplayMode>("sum");
+  let focusedAsset = $state<NetWorthAssetType | null>(null);
+  let timeframe = $state<NetWorthTimeframe>("1Y");
 
   const availableAssets = $derived(getAvailableNetWorthAssets(data));
-  /** 沒有歷史資料的資產類型無法納入，直接不顯示篩選選項。 */
+  /** 沒有歷史資料的資產類型沒有走勢可看，不顯示選項。 */
   const assetOptions = $derived(
     NET_WORTH_ASSET_SERIES.filter(({ key }) => availableAssets.has(key)),
   );
+  const selectedSeries = $derived(
+    assetOptions.filter(({ key }) => includedAssets.includes(key)),
+  );
+  const allSelected = $derived(selectedSeries.length === assetOptions.length);
+  /** 不必展開選單也能看出圖上納入哪些資產。 */
+  const assetLabel = $derived(
+    selectedSeries.length === 0
+      ? "選擇資產"
+      : selectedSeries.length === 1
+        ? selectedSeries[0]!.label
+        : allSelected
+          ? "全部資產"
+          : `已選 ${selectedSeries.length} 類`,
+  );
+  /** 只有一類資產時，分類與總和相同，不提供切換。 */
+  const canBreakdown = $derived(selectedSeries.length > 1);
+  const breakdown = $derived(canBreakdown && displayMode === "breakdown");
   const allChartData = $derived(buildNetWorthChartData(data, includedAssets));
   const chartData = $derived(filterNetWorthTimeframe(allChartData, timeframe));
   const latest = $derived(chartData.at(-1));
@@ -82,19 +103,46 @@
   );
   let chart = $state<ComponentProps<typeof LineChart>["context"]>();
   let pinnedDate = $state<string | null>(null);
+  /** 切換資產時沿用的日期；該類資產改用其他紀錄或剛好是末筆時，仍保留原本選的日期。 */
+  let requestedDate: string | null = null;
+  /** 選擇的日期沒有紀錄或超出目前期間時，說明實際顯示的內容。 */
+  let dateNotice = $state("");
   const hoverPoint = $derived(
     chart?.tooltip?.data as NetWorthChartPoint | null | undefined,
   );
   const dateIndices = $derived(
     new Map(chartData.map((point, index) => [point.date, index])),
   );
-  const selectedIndex = $derived.by(() => {
-    const date = hoverPoint?.date ?? pinnedDate;
-    return (date ? dateIndices.get(date) : undefined) ?? chartData.length - 1;
-  });
-  const selected = $derived(chartData[selectedIndex]);
-  function selectDate(date: string) {
+  /** 上方摘要與日期按鈕只跟著已選日期，不隨滑鼠預覽變動。 */
+  const shownIndex = $derived(
+    (pinnedDate ? dateIndices.get(pinnedDate) : undefined) ??
+      chartData.length - 1,
+  );
+  const shown = $derived(chartData[shownIndex]);
+  const showingLatest = $derived(shownIndex === chartData.length - 1);
+  /** 圖上的標記與分類圖例：預覽中的日期優先，否則為已選日期。 */
+  const selected = $derived(
+    chartData[(hoverPoint && dateIndices.get(hoverPoint.date)) ?? shownIndex],
+  );
+  function selectDate(date: string | null) {
+    dateNotice = "";
     pinnedDate = date === latestDate ? null : date;
+    requestedDate = pinnedDate;
+  }
+  function pickDate(date: string) {
+    const point = findNetWorthPointAt(allChartData, date);
+    if (!point) return;
+    const notices: string[] = [];
+    if (point.date !== date)
+      notices.push(
+        `${formatDate(date)} 沒有紀錄，改顯示 ${formatDate(point.date)}`,
+      );
+    if (!dateIndices.has(point.date)) {
+      timeframe = "ALL";
+      notices.push("已切換到全部期間");
+    }
+    selectDate(point.date);
+    dateNotice = notices.join("；");
   }
   function changeLabel(value: number, percent: number | null) {
     if (moneyState.hidden) return formatCurrency(value);
@@ -111,27 +159,24 @@
       return "text-subtle";
     return value > 0 ? "text-moss" : "text-coral";
   }
-  const comparison = $derived(getNetWorthComparison(chartData, selected));
-  const selectedSeries = $derived(
-    NET_WORTH_ASSET_SERIES.filter(
-      ({ key }) => includedAssets.includes(key) && availableAssets.has(key),
-    ),
-  );
+  const comparison = $derived(getNetWorthComparison(chartData, shown));
   const activeFocus = $derived(
-    displayMode === "breakdown" &&
-      selectedSeries.some(({ key }) => key === focusedAsset)
+    breakdown && selectedSeries.some(({ key }) => key === focusedAsset)
       ? focusedAsset
       : null,
   );
+  const onlyStock = $derived(
+    selectedSeries.length === 1 && selectedSeries[0]!.key === "stock",
+  );
+  /** 差額包含期間投入的金額；只看股票時標明是市值變化，避免被當成報酬。 */
+  const changeSuffix = $derived(onlyStock ? "市值變化" : "");
   /** 成本只能與股票市值比較；同時選了存款等其他資產時不顯示。 */
   const showCost = $derived(
-    selectedSeries.length === 1 &&
-      selectedSeries[0]!.key === "stock" &&
-      chartData.some((point) => point.stockCost !== undefined),
+    onlyStock && chartData.some((point) => point.stockCost !== undefined),
   );
-  const latestCost = $derived(showCost ? latest?.stockCost : undefined);
-  const latestPnl = $derived(
-    showCost && latest ? getStockUnrealizedPnl(latest) : null,
+  const shownCost = $derived(showCost ? shown?.stockCost : undefined);
+  const shownPnl = $derived(
+    showCost && shown ? getStockUnrealizedPnl(shown) : null,
   );
   /** 成本線含美股買進、但美股市值還沒進入走勢的區間；這段的未實現損益不含美股。 */
   const costIncludesUnvalued = $derived(
@@ -139,7 +184,7 @@
   );
   const chartConfig: ChartConfig = $derived({
     selectedTotal: {
-      label: showCost ? "市值" : "淨資產",
+      label: onlyStock ? "市值" : "淨資產",
       color: "var(--color-steel)",
     },
     ...Object.fromEntries(
@@ -148,11 +193,11 @@
     stockCost: { label: "投入成本", color: "var(--chart-stock-cost, #c9a227)" },
   });
   const chartSeries = $derived([
-    ...(displayMode === "sum"
+    ...(!breakdown
       ? [
           {
             key: "selectedTotal",
-            label: showCost ? "市值" : "淨資產",
+            label: onlyStock ? "市值" : "淨資產",
             value: "selectedTotal",
             color: "var(--color-selectedTotal)",
           },
@@ -199,13 +244,21 @@
   });
 
   function toggleAsset(asset: NetWorthAssetType) {
-    if (!availableAssets.has(asset)) return;
-    const next = includedAssets.includes(asset)
-      ? includedAssets.filter((item) => item !== asset)
-      : [...includedAssets, asset];
-    if (next.length === 0) return;
-    pinnedDate = null;
+    setIncludedAssets(
+      includedAssets.includes(asset)
+        ? includedAssets.filter((item) => item !== asset)
+        : [...includedAssets, asset],
+    );
+  }
+
+  function setIncludedAssets(next: NetWorthAssetType[]) {
+    const date = requestedDate;
     includedAssets = next;
+    // 沿用已選日期，方便比較同一天；所選資產當天沒有紀錄時會改用最近一筆並說明。
+    if (date) {
+      pickDate(date);
+      requestedDate = date;
+    } else dateNotice = "";
     localStorage.setItem(storageKey, JSON.stringify(next));
     localStorage.setItem(
       knownStorageKey,
@@ -218,10 +271,12 @@
     startsAtTimeframeCutoff(chartData, timeframe),
   );
 
-  function pointLabel(date: string | undefined) {
-    return latestIsCurrent && date === latestDate
-      ? "目前"
-      : (date?.replaceAll("-", "/") ?? "");
+  function formatDate(date: string) {
+    return date.replaceAll("-", "/");
+  }
+
+  function pointLabel(date: string) {
+    return latestIsCurrent && date === latestDate ? "目前" : formatDate(date);
   }
 
   /** 提示框的未實現損益：該日市值減投入成本；美股市值還沒進入走勢時不含美股。 */
@@ -260,7 +315,7 @@
 {#snippet chartTooltip()}
   <ChartTooltip
     focusedKey={activeFocus}
-    indicator={displayMode === "sum" ? "dot" : "line"}
+    indicator={breakdown ? "line" : "dot"}
     titleFormatter={(point) => pointLabel((point as NetWorthChartPoint).date)}
     valueFormatter={(value) => formatCurrency(Number(value))}
     footer={showCost ? pnlFooter : undefined}
@@ -269,74 +324,104 @@
 
 <section class="min-w-0 max-w-full" aria-label="資產走勢">
   <div class="grid gap-3 pb-3">
-    <h2 class="flex items-center gap-2 text-base font-semibold">
-      <TrendingUp class="size-4 text-steel" />資產走勢
-    </h2>
-    <div class="flex flex-wrap items-start justify-between gap-x-2 gap-y-3">
-      <div class="min-w-0">
-        <TabsList
-          aria-label="資產走勢期間"
-          class="grid h-11 grid-cols-5 gap-1 rounded-lg border-0 bg-ink/5 p-0.5 text-caption"
-        >
-          {#each timeframes as option (option)}
-            <TabsTrigger
-              class={`h-10 cursor-pointer rounded-md px-2.5 py-1 text-sm font-semibold shadow-none ${timeframe === option ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
-              active={timeframe === option}
-              onclick={() => {
-                timeframe = option;
-                pinnedDate = null;
-              }}>{option === "ALL" ? "全部" : option}</TabsTrigger
+    <div class="flex min-h-11 flex-wrap items-center justify-between gap-2">
+      <h2 class="flex items-center gap-2 text-base font-semibold">
+        <TrendingUp class="size-4 text-steel" />資產走勢
+      </h2>
+      {#if assetOptions.length > 1 || (assetOptions.length === 1 && !allSelected)}
+        <div class="ml-auto flex items-center gap-2">
+          {#if canBreakdown}
+            <TabsList
+              aria-label="走勢呈現方式"
+              class="h-11 gap-1 rounded-lg border-0 bg-ink/5 p-0.5"
             >
-          {/each}
-        </TabsList>
-      </div>
-      <button
-        type="button"
-        aria-expanded={settingsOpen}
-        aria-controls="net-worth-display-settings"
-        onclick={() => (settingsOpen = !settingsOpen)}
-        class="flex min-h-10 cursor-pointer items-center gap-1.5 text-caption text-subtle"
-      >
-        顯示設定 <ChevronDown
-          class={`size-3.5 transition-transform ${settingsOpen ? "rotate-180" : ""}`}
-        />
-      </button>
-      <div
-        id="net-worth-display-settings"
-        hidden={!settingsOpen}
-        class="flex basis-full flex-wrap [&[hidden]]:hidden items-center justify-between gap-3 border-t border-ink/5 pt-3"
-      >
-        <div
-          class="flex flex-wrap items-center gap-1.5"
-          aria-label="資產類型篩選"
-        >
-          <span class="text-caption font-medium text-subtle">包含</span>
-          {#each assetOptions as option (option.key)}
-            {@const active = includedAssets.includes(option.key)}
-            <button
-              class={`flex items-center gap-1.5 rounded-md px-2 py-2 text-caption font-medium transition hover:bg-ink/5 hover:text-steel ${active ? "bg-ink/5 text-ink" : "bg-transparent text-subtle"}`}
-              aria-pressed={active}
-              onclick={() => toggleAsset(option.key)}
-              ><span
-                class="size-2 rounded-full"
-                style={`background:${option.color}`}
-              ></span>{option.label}</button
+              {#each [{ key: "sum", label: "總和" }, { key: "breakdown", label: "分類" }] as const as option (option.key)}
+                <TabsTrigger
+                  class={`h-10 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${displayMode === option.key ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+                  active={displayMode === option.key}
+                  onclick={() => (displayMode = option.key)}
+                  >{option.label}</TabsTrigger
+                >
+              {/each}
+            </TabsList>
+          {/if}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger
+              class="flex h-11 cursor-pointer items-center gap-1.5 rounded-md border border-input px-3 text-sm font-semibold hover:bg-ink/5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-          {/each}
+              <span class="sr-only">走勢包含的資產：</span>{assetLabel}
+              <ChevronDown class="size-4 text-subtle" aria-hidden="true" />
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={4}
+                collisionPadding={12}
+                class="z-[70] min-w-44 rounded-xl border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg outline-none"
+              >
+                {#if assetOptions.length > 1}
+                  <DropdownMenu.CheckboxItem
+                    class={assetItemClass}
+                    closeOnSelect={false}
+                    disabled={allSelected}
+                    bind:checked={
+                      () => allSelected,
+                      () =>
+                        setIncludedAssets(
+                          NET_WORTH_ASSET_SERIES.map(({ key }) => key),
+                        )
+                    }
+                  >
+                    <span class="flex-1">全部</span>
+                    {#if allSelected}<Check
+                        class="size-4 text-steel"
+                        aria-hidden="true"
+                      />{/if}
+                  </DropdownMenu.CheckboxItem>
+                  <DropdownMenu.Separator class="my-1 h-px bg-border" />
+                {/if}
+                {#each assetOptions as option (option.key)}
+                  {@const active = includedAssets.includes(option.key)}
+                  <!-- 至少保留一類，最後一個已選項目不能取消。 -->
+                  <DropdownMenu.CheckboxItem
+                    class={assetItemClass}
+                    closeOnSelect={false}
+                    disabled={active && selectedSeries.length === 1}
+                    bind:checked={() => active, () => toggleAsset(option.key)}
+                  >
+                    <span
+                      class="size-2 rounded-full"
+                      style={`background:${option.color}`}
+                    ></span>
+                    <span class="flex-1">{option.label}</span>
+                    {#if active}<Check
+                        class="size-4 text-steel"
+                        aria-hidden="true"
+                      />{/if}
+                  </DropdownMenu.CheckboxItem>
+                {/each}
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
-        <TabsList
-          class="h-9 gap-1 rounded-lg border-0 bg-ink/5 p-0.5 text-caption"
-        >
-          {#each [{ key: "sum", label: "總和" }, { key: "breakdown", label: "分類" }] as option (option.key)}
-            <TabsTrigger
-              class={`h-8 cursor-pointer rounded-md px-2 py-0.5 text-sm font-semibold shadow-none ${displayMode === option.key ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
-              active={displayMode === option.key}
-              onclick={() => (displayMode = option.key as NetWorthDisplayMode)}
-              >{option.label}</TabsTrigger
-            >
-          {/each}
-        </TabsList>
-      </div>
+      {/if}
+    </div>
+    <div class="min-w-0">
+      <TabsList
+        aria-label="資產走勢期間"
+        class="grid h-11 grid-cols-5 gap-1 rounded-lg sm:w-fit border-0 bg-ink/5 p-0.5 text-caption"
+      >
+        {#each timeframes as option (option)}
+          <TabsTrigger
+            class={`h-10 cursor-pointer rounded-md px-2.5 py-1 text-sm font-semibold shadow-none ${timeframe === option ? "bg-steel-solid text-white" : "text-subtle hover:bg-ink/5 hover:text-ink"}`}
+            active={timeframe === option}
+            onclick={() => {
+              timeframe = option;
+              selectDate(null);
+            }}>{option === "ALL" ? "全部" : option}</TabsTrigger
+          >
+        {/each}
+      </TabsList>
     </div>
   </div>
   <div class="min-w-0 overflow-hidden">
@@ -356,64 +441,90 @@
           class="flex max-w-md flex-wrap items-center justify-between gap-x-2 gap-y-1"
         >
           <div class="min-w-0">
-            <p class="mb-1 flex items-baseline gap-2 text-caption text-subtle">
-              已選資產合計
+            <p
+              class="mb-1 flex items-baseline gap-1.5 text-caption text-subtle"
+            >
+              {#if showingLatest}已選資產合計{/if}
               <time
-                datetime={latest.date}
+                datetime={shown.date}
                 class="font-semibold tabular-nums text-steel"
-                >{pointLabel(latest.date)}</time
+                >{pointLabel(shown.date)}</time
               >
+              {#if !showingLatest}的資產合計{/if}
             </p>
             <p
               class="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl"
             >
-              {formatCurrency(latest.selectedTotal)}
+              {formatCurrency(shown.selectedTotal)}
             </p>
           </div>
-          {#if chartData.length > 1}
-            <div
-              class="flex items-center text-steel max-[360px]:w-full max-[360px]:justify-between"
-            >
+          {#if allChartData.length > 1}
+            <div class="-mx-3 flex items-center text-steel sm:mx-0">
               <button
                 type="button"
                 aria-label="上一筆資產紀錄"
                 class="grid size-11 place-items-center rounded-full enabled:hover:bg-ink/5 disabled:opacity-30"
-                disabled={selectedIndex === 0}
-                onclick={() => selectDate(chartData[selectedIndex - 1].date)}
+                disabled={shownIndex === 0}
+                onclick={() => selectDate(chartData[shownIndex - 1].date)}
                 ><ChevronLeft class="size-5" /></button
               >
-              <button
-                type="button"
-                aria-label="回到最新資產紀錄"
-                class="min-h-11 px-1 text-sm font-semibold disabled:text-subtle"
-                disabled={selectedIndex === chartData.length - 1}
-                onclick={() => (pinnedDate = null)}>最新</button
+              <!-- 透明的原生日期欄位蓋住整個按鈕，點任何位置都由瀏覽器開啟日期選擇器。 -->
+              <div
+                class={`relative flex h-10 min-w-34 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-3 text-sm font-semibold tabular-nums focus-within:ring-2 focus-within:ring-ring ${showingLatest ? "border-border hover:bg-ink/5" : "border-steel bg-steel/10"}`}
               >
+                <CalendarDays class="size-4" aria-hidden="true" />
+                <span aria-hidden="true">{formatDate(shown.date)}</span>
+                <input
+                  type="date"
+                  aria-label="選擇資產日期"
+                  class="absolute inset-0 size-full cursor-pointer text-base opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:size-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
+                  min={allChartData[0].date}
+                  max={latest.date}
+                  value={shown.date}
+                  onchange={({ currentTarget: input }) => {
+                    // 鍵盤輸入年份途中會先出現超出範圍的日期，離開欄位時才處理。
+                    if (!input.value || !input.validity.valid) return;
+                    pickDate(input.value);
+                    input.value = shown.date;
+                  }}
+                  onblur={({ currentTarget: input }) => {
+                    if (input.value && !input.validity.valid)
+                      pickDate(input.value);
+                    input.value = shown.date;
+                  }}
+                />
+              </div>
               <button
                 type="button"
                 aria-label="下一筆資產紀錄"
                 class="grid size-11 place-items-center rounded-full enabled:hover:bg-ink/5 disabled:opacity-30"
-                disabled={selectedIndex === chartData.length - 1}
-                onclick={() => selectDate(chartData[selectedIndex + 1].date)}
+                disabled={showingLatest}
+                onclick={() => selectDate(chartData[shownIndex + 1].date)}
                 ><ChevronRight class="size-5" /></button
               >
             </div>
           {/if}
         </div>
         {#if comparison}
-          <p
-            class="mt-1 flex flex-wrap items-baseline gap-x-2 text-sm text-subtle"
+          <div
+            class="mt-1 flex min-h-9 flex-wrap items-center gap-x-2 text-sm text-subtle"
             title={`${pointLabel(comparison.previousDate)} → ${pointLabel(comparison.currentDate)}`}
           >
             <span>
-              {#if selected.date === latestDate && latestIsCurrent}
+              {#if !showingLatest}
+                {pointLabel(latest.date)}{onlyStock ? "市值" : ""}
+                <span class="font-semibold tabular-nums text-ink"
+                  >{formatCurrency(latest.selectedTotal)}</span
+                >
+              {:else if latestIsCurrent}
                 {coversTimeframe
                   ? timeframeLabels[timeframe]
-                  : `${pointLabel(comparison.previousDate)} 起`}
+                  : `${pointLabel(comparison.previousDate)} 起`}{changeSuffix}
               {:else}
                 {pointLabel(comparison.previousDate)} → {pointLabel(
                   comparison.currentDate,
                 )}
+                {changeSuffix}
               {/if}
             </span>
             <span
@@ -423,8 +534,16 @@
             >
               {changeLabel(comparison.changeValue, comparison.changePercent)}
             </span>
-          </p>
+            {#if !showingLatest}
+              <button
+                type="button"
+                class="min-h-9 cursor-pointer px-1 font-semibold text-steel underline underline-offset-4"
+                onclick={() => selectDate(null)}>回到最新</button
+              >
+            {/if}
+          </div>
         {/if}
+        <p role="status" class="text-caption text-subtle">{dateNotice}</p>
         {#if showCost}
           <dl class="mt-3 flex max-w-md flex-wrap gap-x-3 gap-y-2 tabular-nums">
             <div class="flex-1">
@@ -456,17 +575,17 @@
               <dd
                 class="mt-1 whitespace-nowrap text-base font-semibold tracking-tight"
               >
-                {latestCost === undefined
+                {shownCost === undefined
                   ? "尚無紀錄"
-                  : formatCurrency(latestCost)}
+                  : formatCurrency(shownCost)}
               </dd>
             </div>
             <div class="flex-1">
               <dt class="text-caption text-subtle">
-                未實現損益{latestPnl?.excludesUnvalued ? "（不含美股）" : ""}
+                未實現損益{shownPnl?.excludesUnvalued ? "（不含美股）" : ""}
               </dt>
-              {#if latestPnl}
-                {@const { pnl, percent } = latestPnl}
+              {#if shownPnl}
+                {@const { pnl, percent } = shownPnl}
                 <dd
                   class="mt-1 min-h-11 font-semibold {pnl > 0
                     ? 'text-moss'
@@ -542,7 +661,7 @@
                 pointer-events="none"
               />
             {/if}
-            {#if displayMode === "sum"}
+            {#if !breakdown}
               <defs>
                 <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
                   <stop
@@ -585,7 +704,7 @@
                 stroke-linejoin="round"
               />
             {/if}
-            {#if displayMode !== "sum"}
+            {#if breakdown}
               {#each selectedSeries as series (series.key)}
                 {@const value = selected[series.key]}
                 <g
@@ -614,7 +733,7 @@
           {/snippet}
         </LineChart>
       </ChartContainer>
-      {#if displayMode === "breakdown"}
+      {#if breakdown}
         <div
           class="mt-2 grid w-full min-w-0 grid-cols-2 gap-2 pt-3 sm:flex sm:flex-wrap"
           aria-label="分類資產圖例"

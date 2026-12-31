@@ -124,6 +124,14 @@ export function filterNetWorthTimeframe(
     : points.filter((point) => point.date >= cutoff);
 }
 
+/** 指定日期當天或之前最近的一筆；早於所有紀錄時取首筆。 */
+export function findNetWorthPointAt(
+  points: NetWorthChartPoint[],
+  date: string,
+): NetWorthChartPoint | undefined {
+  return points.filter((point) => point.date <= date).at(-1) ?? points[0];
+}
+
 /** 篩選後的首筆是否就在期間起點；不是時，區間變化不足以稱為「近一年」等完整期間。 */
 export function startsAtTimeframeCutoff(
   points: NetWorthChartPoint[],
