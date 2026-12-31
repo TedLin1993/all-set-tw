@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildNetWorthChartData,
   filterNetWorthTimeframe,
+  findNetWorthPointAt,
   getNetWorthComparison,
   getStockUnrealizedPnl,
   restoreIncludedNetWorthAssets,
@@ -201,4 +202,16 @@ it("比較選取日期與最新紀錄，選取最新時改比較區間起點", (
     changePercent: null,
   });
   expect(getNetWorthComparison([points[0]], points[0])).toBeNull();
+});
+
+it("選取沒有紀錄的日期時使用之前最近一筆，早於所有紀錄時使用首筆", () => {
+  const points = [
+    { date: "2026-02-27", selectedTotal: 100 },
+    { date: "2026-03-15", selectedTotal: 130 },
+    { date: "2026-03-31", selectedTotal: 160 },
+  ];
+  expect(findNetWorthPointAt(points, "2026-03-15")).toBe(points[1]);
+  expect(findNetWorthPointAt(points, "2026-03-30")).toBe(points[1]);
+  expect(findNetWorthPointAt(points, "2026-01-01")).toBe(points[0]);
+  expect(findNetWorthPointAt([], "2026-03-15")).toBeUndefined();
 });
