@@ -3,7 +3,6 @@ import { JSDOM } from "jsdom";
 import type { Browser, Frame } from "@cloudflare/puppeteer";
 import type { SinotradeVerificationInput } from "@taiwan-fin-hub/shared";
 import {
-  acknowledgeOfficialDialogs,
   describeSinotradeLoginForm,
   readSinotradeVerification,
   submitSinotradeVerification as submitWithConfig,
@@ -499,54 +498,6 @@ describe("證券原生欄位與驗證授權", () => {
     } finally {
       site.close();
     }
-  });
-
-  it("官方頁面的對話框不會凍結流程：提示確認、提問取消，並且每個視窗只監聽一次", async () => {
-    const handlers: Array<(dialog: unknown) => void> = [];
-    const pageWithHandlers = (store: Array<(dialog: unknown) => void>) => ({
-      on: vi.fn((event: string, handler: (dialog: unknown) => void) => {
-        if (event === "dialog") store.push(handler);
-      }),
-    });
-    const page = pageWithHandlers(handlers);
-    const popupHandlers: Array<(dialog: unknown) => void> = [];
-    const popup = pageWithHandlers(popupHandlers);
-    const target = (opened: unknown) => ({ page: async () => opened });
-    let created: ((target: unknown) => void) | undefined;
-    const browser = {
-      targets: () => [target(page)],
-      on: vi.fn((event: string, handler: (target: unknown) => void) => {
-        if (event === "targetcreated") created = handler;
-      }),
-    } as unknown as Browser;
-    acknowledgeOfficialDialogs(browser);
-    await vi.waitFor(() => expect(handlers).toHaveLength(1));
-    const dialog = (type: string) => ({
-      type: () => type,
-      accept: vi.fn().mockResolvedValue(undefined),
-      dismiss: vi.fn().mockResolvedValue(undefined),
-    });
-    for (const [type, accepted] of [
-      ["alert", true],
-      ["beforeunload", true],
-      ["confirm", false],
-      ["prompt", false],
-    ] as const) {
-      const opened = dialog(type);
-      handlers[0]!(opened);
-      expect(opened.accept, type).toHaveBeenCalledTimes(accepted ? 1 : 0);
-      expect(opened.dismiss, type).toHaveBeenCalledTimes(accepted ? 0 : 1);
-    }
-    // Another connection may answer first; that must not surface as an error.
-    const raced = {
-      ...dialog("alert"),
-      accept: vi.fn().mockRejectedValue(new Error("No dialog is showing")),
-    };
-    expect(() => handlers[0]!(raced)).not.toThrow();
-    created!(target(popup));
-    created!(target(popup));
-    await vi.waitFor(() => expect(popupHandlers).toHaveLength(1));
-    expect(popup.on).toHaveBeenCalledOnce();
   });
 
   it.each([

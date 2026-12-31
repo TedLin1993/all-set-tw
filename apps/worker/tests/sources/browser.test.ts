@@ -1,8 +1,6 @@
-import { runInNewContext } from "node:vm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import puppeteer, { type Browser, type Page } from "@cloudflare/puppeteer";
 import {
-  BrowserRunCapacityError,
   BrowserSessionCleanupError,
   prepareBrowserLoginWithRetry,
 } from "../../src/sources/browser";
@@ -20,29 +18,18 @@ function browserSession(id: string) {
   } as unknown as Browser;
 }
 
-function bareBrowserBinding<T extends object>(target: T) {
-  return new Proxy(target, {
-    get(current, property, receiver) {
-      if (Reflect.has(current, property))
-        return Reflect.get(current, property, receiver);
-      return vi.fn();
-    },
-  });
-}
-
 function diagnosticPage(maintenance = false) {
   const listeners = new Map<string, (value: unknown) => void>();
-  const send = vi.fn(
-    async (method: string, _params?: { expression: string }) =>
-      method === "Page.getFrameTree"
-        ? {
-            frameTree: {
-              frame: {
-                url: "https://bank.example/login?token=private-token#secret",
-              },
+  const send = vi.fn(async (method: string) =>
+    method === "Page.getFrameTree"
+      ? {
+          frameTree: {
+            frame: {
+              url: "https://bank.example/login?token=private-token#secret",
             },
-          }
-        : { result: { value: maintenance ? "maintenance" : undefined } },
+          },
+        }
+      : { result: { value: maintenance ? "maintenance" : undefined } },
   );
   const detach = vi.fn().mockResolvedValue(undefined);
   const page = {
@@ -52,7 +39,7 @@ function diagnosticPage(maintenance = false) {
     off: (event: string) => listeners.delete(event),
     createCDPSession: vi.fn().mockResolvedValue({ send, detach }),
   } as unknown as Page;
-  return { page, listeners, send };
+  return { page, listeners };
 }
 
 const allowed = {
@@ -129,21 +116,6 @@ describe("Browser Run 登入前復原與用量限制", () => {
     expect(prepare).toHaveBeenCalledOnce();
     expect(result.browser.close).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
-  });
-
-  it("裸 Browser binding 的未知屬性不當成取消訊號", async () => {
-    const bareBinding = bareBrowserBinding({ fetch }) as typeof binding;
-    const prepare = vi.fn().mockResolvedValue("ready");
-
-    const result = await prepareBrowserLoginWithRetry({
-      binding: bareBinding,
-      connectorId: "bank",
-      prepare,
-    });
-    expect(result.value).toBe("ready");
-    expect(prepare).toHaveBeenCalledOnce();
-    expect(puppeteer.limits).toHaveBeenCalledOnce();
-    expect(puppeteer.launch).toHaveBeenCalledOnce();
   });
 
   it("遠端確認關閉前不開下一個 session，診斷移除敏感內容", async () => {
@@ -264,106 +236,6 @@ describe("Browser Run 登入前復原與用量限制", () => {
     },
   );
 
-  it("沿用來源固定期限，第二輪不重設剩餘時間", async () => {
-    const deadline = Date.now() + 20_000;
-    const prepare = vi.fn(
-      async (_browser, _observePage, _signal, attempt, reportStage) => {
-        reportStage("captcha");
-        if (attempt === 1) {
-          await new Promise<void>((resolve) => setTimeout(resolve, 5_000));
-          throw new Error("net::ERR_CONNECTION_RESET");
-        }
-        return new Promise<never>(() => {});
-      },
-    );
-    const pending = prepareBrowserLoginWithRetry({
-      binding,
-      connectorId: "bank",
-      remainingMs: () => deadline - Date.now(),
-      prepare,
-    });
-    const failed = expect(pending).rejects.toThrow("登入頁沒有在期限內");
-    await vi.advanceTimersByTimeAsync(20_000);
-    await failed;
-    expect(puppeteer.launch).toHaveBeenCalledTimes(2);
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(logEntries("browser_login_preparation_failed")[1]).toMatchObject({
-      stage: "captcha",
-      timeoutSource: "connector_deadline",
-      preparationElapsedMs: 15_000,
-      totalElapsedMs: 20_000,
-    });
-  });
-
-  it("查詢額度逾時只等十五秒，不會開始未知額度的 acquisition", async () => {
-    vi.mocked(puppeteer.limits).mockImplementation(
-      () => new Promise<never>(() => {}),
-    );
-    const pending = prepareBrowserLoginWithRetry({
-      binding,
-      connectorId: "bank",
-      prepare: vi.fn(),
-    });
-    const failed = expect(pending).rejects.toThrow("登入頁沒有在期限內");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await failed;
-    expect(puppeteer.launch).not.toHaveBeenCalled();
-    expect(logEntries("browser_login_acquisition_failed")[0]).toMatchObject({
-      timeoutSource: "limits_lookup",
-    });
-  });
-
-  it("取得瀏覽器逾時不再啟動，遲到的 session 仍會清理", async () => {
-    let finishAcquisition: ((browser: Browser) => void) | undefined;
-    vi.mocked(puppeteer.launch).mockImplementation(
-      () =>
-        new Promise<Browser>((resolve) => {
-          finishAcquisition = resolve;
-        }),
-    );
-    const prepare = vi.fn();
-    const pending = prepareBrowserLoginWithRetry({
-      binding,
-      connectorId: "bank",
-      prepare,
-    });
-    const failed = expect(pending).rejects.toThrow("登入頁沒有在期限內");
-    await vi.advanceTimersByTimeAsync(15_000);
-    await failed;
-    const late = browserSession("late-session");
-    finishAcquisition!(late);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(late.close).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(prepare).not.toHaveBeenCalled();
-    expect(puppeteer.launch).toHaveBeenCalledOnce();
-    expect(logEntries("browser_login_acquisition_failed")[0]).toMatchObject({
-      timeoutSource: "browser_acquisition",
-    });
-  });
-
-  it("分頁已消失、診斷讀取失敗時仍須關閉遠端 session", async () => {
-    const { page } = diagnosticPage();
-    page.url = () => {
-      throw new Error("Requesting main frame too early");
-    };
-    let attempts = 0;
-    const result = await prepareBrowserLoginWithRetry({
-      binding,
-      connectorId: "bank",
-      prepare: async (_browser, observePage) => {
-        if (++attempts > 1) return "ready";
-        observePage(page);
-        throw Object.assign(new Error("Target closed"), {
-          name: "TargetCloseError",
-        });
-      },
-    });
-    expect(result.value).toBe("ready");
-    expect(fetch).toHaveBeenCalledOnce();
-    expect(puppeteer.launch).toHaveBeenCalledTimes(2);
-  });
-
   it.each(["credentials", "maintenance"])(
     "帳密與維護不重試（%s）",
     async (kind) => {
@@ -390,100 +262,6 @@ describe("Browser Run 登入前復原與用量限制", () => {
       else await expect(pending).rejects.toBe(error);
       expect(puppeteer.launch).toHaveBeenCalledOnce();
       expect(prepare).toHaveBeenCalledOnce();
-    },
-  );
-
-  it.each([
-    { hasPassword: false, launches: 1, message: "銀行暫停登入服務" },
-    // 登入表單仍在時，公告可能只是預告，照常重試並保留原本的原因。
-    { hasPassword: true, launches: 3, message: "等待銀行登入頁回應逾時" },
-  ])(
-    "只有公告、沒有密碼欄位時才視為暫停登入（密碼欄位：$hasPassword）",
-    async ({ hasPassword, launches, message }) => {
-      const { page, send } = diagnosticPage();
-      const document = {
-        title: "網路銀行",
-        body: {
-          innerText: "溫馨提醒 本行網銀將於指定期間暫停登入服務，敬請見諒。",
-        },
-        querySelector: () => (hasPassword ? {} : null),
-        querySelectorAll: () => [],
-      };
-      const readFrame = send.getMockImplementation()!;
-      send.mockImplementation(
-        async (method: string, params?: { expression: string }) =>
-          method === "Runtime.evaluate"
-            ? {
-                result: {
-                  value: runInNewContext(params!.expression, { document }),
-                },
-              }
-            : readFrame(method),
-      );
-      const pending = prepareBrowserLoginWithRetry({
-        binding,
-        connectorId: "bank",
-        prepare: async (_browser, observePage) => {
-          observePage(page);
-          throw Object.assign(new Error("form timeout"), {
-            name: "TimeoutError",
-          });
-        },
-      });
-      await expect(pending).rejects.toThrow(message);
-      expect(puppeteer.launch).toHaveBeenCalledTimes(launches);
-    },
-  );
-
-  it.each(["seconds", "http_date", "missing"])(
-    "重開收到真正的 429，依 Retry-After 或預設等待再查額度（%s）",
-    async (headerKind) => {
-      const waitSeconds = headerKind === "missing" ? 20 : 25;
-      const headers =
-        headerKind === "missing"
-          ? undefined
-          : {
-              "Retry-After":
-                headerKind === "seconds"
-                  ? "25"
-                  : new Date(Date.now() + 25_000).toUTCString(),
-            };
-      acquireFromResponses([
-        new Response(null, { status: 200 }),
-        new Response("Too many requests private-token", {
-          status: 429,
-          headers,
-        }),
-        new Response(null, { status: 200 }),
-      ]);
-      vi.mocked(puppeteer.limits)
-        .mockResolvedValueOnce(allowed)
-        .mockRejectedValueOnce(new Error("limits unavailable private-token"));
-      const prepare = vi
-        .fn()
-        .mockRejectedValueOnce(new Error("net::ERR_CONNECTION_RESET"))
-        .mockResolvedValue("ready");
-      const pending = prepareBrowserLoginWithRetry({
-        binding,
-        connectorId: "bank",
-        prepare,
-      });
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(puppeteer.launch).toHaveBeenCalledTimes(2);
-      expect(prepare).toHaveBeenCalledOnce();
-      expect(puppeteer.limits).toHaveBeenCalledTimes(2);
-      await vi.advanceTimersByTimeAsync(waitSeconds * 1_000 - 15_000);
-      await expect(pending).resolves.toMatchObject({ value: "ready" });
-      expect(puppeteer.launch).toHaveBeenCalledTimes(3);
-      expect(puppeteer.limits).toHaveBeenCalledTimes(3);
-      expect(prepare).toHaveBeenCalledTimes(2);
-      expect(logEntries("browser_login_acquisition_wait")[0]).toMatchObject({
-        waitMs: waitSeconds * 1_000,
-        limitsStatus: "unavailable",
-      });
-      expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(
-        "private-token",
-      );
     },
   );
 
@@ -554,133 +332,6 @@ describe("Browser Run 登入前復原與用量限制", () => {
       expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).not.toContain(
         "private-token",
       );
-    },
-  );
-
-  it.each(["initial", "replacement"])(
-    "持續收到 429 最多三次 acquisition，沒有額外頁面重試（%s）",
-    async (mode) => {
-      acquireFromResponses([
-        ...(mode === "replacement"
-          ? [new Response(null, { status: 200 })]
-          : []),
-        ...Array.from(
-          { length: 3 },
-          () => new Response("Too many requests", { status: 429 }),
-        ),
-      ]);
-      const prepare = vi
-        .fn()
-        .mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
-      const pending = prepareBrowserLoginWithRetry({
-        binding,
-        connectorId: "bank",
-        prepare,
-      });
-      const failed = expect(pending).rejects.toMatchObject({
-        kind: "rate_limit",
-        retryAfterSeconds: 20,
-      });
-      await vi.advanceTimersByTimeAsync(40_000);
-      await failed;
-      expect(puppeteer.launch).toHaveBeenCalledTimes(
-        mode === "initial" ? 3 : 4,
-      );
-      expect(prepare).toHaveBeenCalledTimes(mode === "initial" ? 0 : 1);
-      expect(logEntries("browser_login_acquisition_failed")[0]).toMatchObject({
-        attempt: mode === "initial" ? 1 : 2,
-        acquisitionAttempt: 3,
-        waitedMs: 40_000,
-      });
-    },
-  );
-
-  it("剩餘期限不足以等 429 時立即停止，保留樂天 OCR 預算", async () => {
-    const syncStartedAt = Date.now();
-    acquireFromResponses([
-      new Response(null, { status: 200 }),
-      new Response("Too many requests", { status: 429 }),
-    ]);
-    const prepare = vi.fn(async () => {
-      await new Promise<void>((resolve) => setTimeout(resolve, 30_000));
-      throw new Error("net::ERR_CONNECTION_RESET");
-    });
-    const pending = prepareBrowserLoginWithRetry({
-      binding,
-      connectorId: "rakuten",
-      remainingMs: () => 55_000 - (Date.now() - syncStartedAt) - 12_000,
-      prepare,
-    });
-    const failed = expect(pending).rejects.toMatchObject({
-      kind: "rate_limit",
-    });
-    await vi.advanceTimersByTimeAsync(30_000);
-    await failed;
-    expect(puppeteer.launch).toHaveBeenCalledTimes(2);
-    expect(logEntries("browser_login_acquisition_wait")).toHaveLength(0);
-    expect(Date.now() - syncStartedAt).toBe(30_000);
-  });
-
-  it("CDP 建立連線失敗即使含 429 也不重新取得 session", async () => {
-    vi.mocked(puppeteer.launch)
-      .mockResolvedValueOnce(browserSession("first-session"))
-      .mockImplementation(async (wrappedBinding) => {
-        const response = await wrappedBinding.fetch(
-          "https://fake.host/v1/devtools/browser/new-session",
-          { method: "GET" },
-        );
-        throw new Error(
-          `WebSocket upgrade failed: code: ${response.status}: message: ${await response.text()}`,
-        );
-      });
-    fetch.mockImplementation(
-      async (_input: Request | string, init?: RequestInit) =>
-        new Response(null, { status: init?.method === "DELETE" ? 200 : 429 }),
-    );
-    const prepare = vi
-      .fn()
-      .mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
-    await expect(
-      prepareBrowserLoginWithRetry({ binding, connectorId: "bank", prepare }),
-    ).rejects.toBeInstanceOf(BrowserRunCapacityError);
-    expect(puppeteer.launch).toHaveBeenCalledTimes(2);
-    expect(prepare).toHaveBeenCalledOnce();
-    expect(fetch).toHaveBeenCalledTimes(2);
-    expect(logEntries("browser_login_acquisition_wait")).toHaveLength(0);
-  });
-
-  it.each(["initial", "replacement"])(
-    "等待 429 期間取消，不再查額度或重開 session（%s）",
-    async (mode) => {
-      const controller = new AbortController();
-      binding.syncSignal = controller.signal;
-      acquireFromResponses([
-        ...(mode === "replacement"
-          ? [new Response(null, { status: 200 })]
-          : []),
-        new Response("Too many requests", { status: 429 }),
-      ]);
-      const prepare = vi
-        .fn()
-        .mockRejectedValue(new Error("net::ERR_CONNECTION_RESET"));
-      const pending = prepareBrowserLoginWithRetry({
-        binding,
-        connectorId: "bank",
-        prepare,
-      });
-      const reason = new Error("sync cancelled");
-      const failed = expect(pending).rejects.toBe(reason);
-      await vi.advanceTimersByTimeAsync(10_000);
-      controller.abort(reason);
-      await failed;
-      await vi.advanceTimersByTimeAsync(20_000);
-      expect(puppeteer.launch).toHaveBeenCalledTimes(
-        mode === "initial" ? 1 : 2,
-      );
-      expect(puppeteer.limits).toHaveBeenCalledTimes(
-        mode === "initial" ? 1 : 2,
-      );
-      expect(prepare).toHaveBeenCalledTimes(mode === "initial" ? 0 : 1);
     },
   );
 

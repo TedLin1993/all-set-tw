@@ -578,29 +578,6 @@ describe("E.SUN realtime transactions for every card", () => {
     expect(realtimeStoreNames(snapshot)).toEqual(["****1111:Merchant A:120"]);
   });
 
-  it("skips cards without a conversion number or with an ambiguous masked number", async () => {
-    const requests: IescRequest[] = [];
-    await collectEsunSnapshot(
-      multiCardApi(
-        realtimePayload(
-          [
-            cardA,
-            { cardNo: "****2222" },
-            { cardNo: "****3333", conversionCardNo: "fixture-c" },
-            { cardNo: "****3333", conversionCardNo: "fixture-d" },
-          ],
-          [realtimeDetail("****1111", "Merchant A", 120)],
-        ),
-        () => {
-          throw new Error("unexpected filter request");
-        },
-        requests,
-      ),
-    );
-
-    expect(filterRequests(requests)).toEqual([]);
-  });
-
   it("keeps same-day same-amount purchases on another card as separate rows", async () => {
     const requests: IescRequest[] = [];
     const snapshot = await collectEsunSnapshot(

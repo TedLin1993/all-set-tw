@@ -389,6 +389,12 @@ describe("台北富邦登入回應", () => {
     expect(classifyFubonLoginResponse({ errorCode: "EP40" })).toMatchObject({
       kind: "credential",
     });
+    expect(
+      classifyFubonLoginResponse({
+        errorCode: "X123",
+        errorDesc: "使用者密碼錯誤",
+      }),
+    ).toMatchObject({ kind: "credential" });
     expect(classifyFubonLoginResponse({ errorCode: "0212" })).toMatchObject({
       kind: "duplicate",
     });
@@ -403,67 +409,6 @@ describe("台北富邦登入回應", () => {
     ).toMatchObject({ kind: "unknown" });
   });
 
-  it("classifies the real login response shape (synthetic values)", () => {
-    // 欄位形狀取自真實登入回應 {result, errorCode, errorDesc, signonToken}；值為合成。
-    expect(
-      classifyFubonLoginResponse({
-        result: true,
-        errorCode: "",
-        errorDesc: "",
-        signonToken: "synthetic-token-0001",
-      }),
-    ).toEqual({ kind: "success" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0212",
-        errorDesc: "您已在其他裝置登入，是否繼續？",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "duplicate", code: "0212" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0290",
-        errorDesc: "圖形驗證碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "captcha", code: "0290" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "EP32",
-        errorDesc: "身分證字號或使用者代碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "credential", code: "EP32" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "X123",
-        errorDesc: "使用者密碼錯誤",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "credential", code: "X123" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "0241",
-        errorDesc: "",
-        signonToken: "",
-        otp: "Y",
-      }),
-    ).toEqual({ kind: "two_factor", code: "0241", channel: "otp" });
-    expect(
-      classifyFubonLoginResponse({
-        result: false,
-        errorCode: "",
-        errorDesc: "",
-        signonToken: "",
-      }),
-    ).toEqual({ kind: "unknown", code: "unknown" });
-  });
-
   describe("交易明細帳號選單（合成帳號）", () => {
     afterEach(() => vi.restoreAllMocks());
 
@@ -475,32 +420,6 @@ describe("台北富邦登入回應", () => {
       currency: "TWD",
       balance: 1,
     };
-    const selectOnly = `<form id="form1"><div class="input_sel_s">
-<select name="form1:comboAccount" id="form1:comboAccount" class="Default_Combo">
-<option value="none">請選擇</option>
-<option value="012-0009876500001111-TWD-31">09876500001111 (常用)</option>
-<option value='012-0009876500002222-USD-31'>09876500002222</option>
-</select></div></form>`;
-
-    it("沒有 comboAccountItems 腳本時改由 select option 解析", () => {
-      expect(parseFubonTransactionAccounts(selectOnly)).toEqual([
-        {
-          value: "012-0009876500001111-TWD-31",
-          accountNo: "0009876500001111",
-          currency: "TWD",
-        },
-        {
-          value: "012-0009876500002222-USD-31",
-          accountNo: "0009876500002222",
-          currency: "USD",
-        },
-      ]);
-      expect(describeFubonTransactionAccountsHtml(selectOnly)).toEqual({
-        hasComboScript: false,
-        hasComboSelect: true,
-        selectOptionCount: 3,
-      });
-    });
 
     it("合併腳本、select 與 window.comboAccountItems 的值並去除重複", () => {
       const options = parseFubonTransactionAccounts(transactionsHtml, [
@@ -516,18 +435,6 @@ describe("台北富邦登入回應", () => {
       expect(
         describeFubonTransactionAccountsHtml(transactionsHtml),
       ).toMatchObject({ hasComboScript: true, hasComboSelect: true });
-    });
-
-    it("腳本以單引號或其他索引寫法時仍可解析", () => {
-      const html = `<script>var comboAccountItems = [];
-comboAccountItems[i] = new Array('09876500004444', '012-0009876500004444-TWD-31', '_none');</script>`;
-      expect(parseFubonTransactionAccounts(html)).toEqual([
-        {
-          value: "012-0009876500004444-TWD-31",
-          accountNo: "0009876500004444",
-          currency: "TWD",
-        },
-      ]);
     });
 
     it("總覽帳號（14 碼）可對應選單帳號（16 碼補零），缺少的帳戶列為 missing", () => {

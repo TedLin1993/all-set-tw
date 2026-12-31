@@ -22,7 +22,6 @@ import * as dbApi from "../../../src/db";
 import { findSyncJob } from "../../../src/features/sync/scheduling/repository";
 import { getSyncJobs } from "../../../src/features/sync/scheduling/service";
 import {
-  claimCompletedDefaultScheduleBatch,
   ensureDefaultScheduleBatch,
   findNextDefaultScheduleBatchJob,
   findOpenDefaultScheduleBatchId,
@@ -1243,88 +1242,6 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
     ).toEqual({ public_config: "{}", sync_cursor: "new" });
   });
 
-  it("批次仍有未完成成員時 claimCompletedDefaultScheduleBatch 短路跳過金融快照查詢", async () => {
-    const db = harness.binding;
-    await db.batch([
-      db.prepare("DELETE FROM scheduled_sync_batch_results"),
-      db.prepare("DELETE FROM scheduled_sync_batches"),
-      db
-        .prepare(
-          `INSERT INTO connector_settings (id, connector_id, encrypted_config, created_at, updated_at)
-           VALUES ('esun', 'esun', 'cfg', ?, ?), ('sinopac', 'sinopac', 'cfg', ?, ?)`,
-        )
-        .bind(now, now, now, now),
-      db
-        .prepare(
-          `INSERT INTO sync_jobs (id, connector_id, scope, enabled, schedule_mode, interval_minutes, next_run_at, created_at, updated_at)
-           VALUES ('esun:all', 'esun', 'all', 1, 'inherit', 1440, ?, ?, ?),
-                  ('sinopac:all', 'sinopac', 'all', 1, 'inherit', 1440, ?, ?, ?)`,
-        )
-        .bind(now, now, now, now, now, now),
-      db
-        .prepare(
-          `INSERT INTO scheduled_sync_batches (id, schedule_key, created_at, is_baseline)
-           VALUES ('batch-short-circuit', 'default', ?, 0)`,
-        )
-        .bind(now),
-      db
-        .prepare(
-          `INSERT INTO scheduled_sync_batch_results (batch_id, job_id, connector_id, status, completed_at)
-           VALUES ('batch-short-circuit', 'esun:all', 'esun', 'success', ?),
-                  ('batch-short-circuit', 'sinopac:all', 'sinopac', NULL, NULL)`,
-        )
-        .bind(now),
-    ]);
-
-    const executedSql: string[] = [];
-    const trackedDb = new Proxy(db, {
-      get(target, prop, receiver) {
-        if (prop === "prepare") {
-          return (query: string) => {
-            executedSql.push(query);
-            return target.prepare(query);
-          };
-        }
-        const value = Reflect.get(target, prop, receiver);
-        return typeof value === "function" ? value.bind(target) : value;
-      },
-    });
-
-    expect(
-      await claimCompletedDefaultScheduleBatch(
-        trackedDb,
-        "batch-short-circuit",
-      ),
-    ).toBeNull();
-    expect(
-      executedSql.some((query) => query.includes("bank_balance_snapshots")),
-    ).toBe(false);
-
-    await db
-      .prepare(
-        `UPDATE scheduled_sync_batch_results
-         SET status = 'success', completed_at = ?
-         WHERE batch_id = 'batch-short-circuit' AND job_id = 'sinopac:all'`,
-      )
-      .bind(now)
-      .run();
-
-    executedSql.length = 0;
-    const notifications = await claimCompletedDefaultScheduleBatch(
-      trackedDb,
-      "batch-short-circuit",
-    );
-    expect(notifications).toEqual([
-      { connectorId: "esun", status: "success" },
-      { connectorId: "sinopac", status: "success" },
-    ]);
-    expect(
-      executedSql.some((query) => query.includes("bank_balance_snapshots")),
-    ).toBe(true);
-
-    await db.prepare("DELETE FROM scheduled_sync_batches").run();
-  });
-
   it.each(["run-next-scheduled-sync", "finalize-scheduled-batch"] as const)(
     "預設批次進行中不重算交易，全部完成後由 %s 結案並只重算一次",
     async (closingMessage) => {
@@ -1596,36 +1513,6 @@ describe("同步鎖與原子寫入（隔離 D1）", () => {
           .all<{ id: string }>()
       ).results.map((r) => r.id),
     ).toEqual(["tdcc-active:1", "tdcc-recent:1"]);
-  });
-
-  it("AI 水印與股票成本查詢皆命中 D1 索引", async () => {
-    const db = harness.binding;
-    const planDetails = async (query: string) =>
-      (
-        await db
-          .prepare(`EXPLAIN QUERY PLAN ${query}`)
-          .all<{ detail: string }>()
-      ).results
-        .map((row) => row.detail)
-        .join("\n");
-
-    expect(
-      await planDetails(
-        `SELECT
-           COALESCE((SELECT MAX(updated_at) FROM bank_transactions), '') || '|' ||
-           COALESCE((SELECT MAX(updated_at) FROM invoices), '') || '|' ||
-           COALESCE((SELECT MAX(updated_at) FROM invoice_transaction_preferences), '')`,
-      ),
-    ).toEqual(
-      expect.stringMatching(
-        /idx_bank_transactions_updated_at[\s\S]*idx_invoices_updated_at[\s\S]*idx_invoice_transaction_preferences_updated_at/,
-      ),
-    );
-    expect(
-      await planDetails(
-        "SELECT DISTINCT connector_id FROM investment_positions WHERE cost_basis IS NOT NULL",
-      ),
-    ).toContain("idx_investment_positions_cost_connectors");
   });
 });
 

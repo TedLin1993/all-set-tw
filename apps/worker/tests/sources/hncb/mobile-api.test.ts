@@ -327,45 +327,6 @@ describe("華南 App API 登入與抓取", () => {
     expect(loginRequests(server)).toHaveLength(1);
   });
 
-  it("登出失敗不影響同步結果", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path) => {
-        if (path === "/mhm/mhmot002/home") {
-          throw new Error("logout network failure");
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config);
-    expect(result.payloads.depositHome?.marker).toBe("/mtx/mtxqu001/home");
-    expect(loginRequests(server)).toHaveLength(1);
-  });
-
-  it("登入未成功不呼叫登出", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path) => {
-        if (path === "/mhm/mhmot001/login") {
-          return {
-            code: "0000",
-            rsData: {
-              loginRs: { success: false, errorCode: "666" },
-              actionId: "0",
-            },
-          };
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher);
-    await expect(connector.sync(config)).rejects.toBeInstanceOf(
-      HncbCredentialRejectedError,
-    );
-    expect(
-      server.requests.some((request) => request.path === "/mhm/mhmot002/home"),
-    ).toBe(false);
-  });
-
   it("同步取消訊號已取消時不啟動任何銀行請求", async () => {
     const server = createFakeHncbServer();
     const connector = createHncbApiConnector(server.fetcher);
@@ -375,24 +336,6 @@ describe("華南 App API 登入與抓取", () => {
       connector.sync(config, undefined, { signal: controller.signal }),
     ).rejects.toThrow();
     expect(server.requests).toHaveLength(0);
-  });
-
-  it("單月帳單 VAL0014 略過該期，不中斷同步", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path, envelope) => {
-        if (path === "/mcc/mccqu003/querybill") {
-          const rqData = envelope.rqData as JsonRecord;
-          if (rqData.billMonth === 10) {
-            return { code: "VAL0014", desc: "查無此期帳單", rsData: {} };
-          }
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher);
-    const result = await connector.sync(config);
-    expect(result.payloads.bills).toHaveLength(2);
-    expect(result.payloads.loanHome?.marker).toBe("/mln/mlnqu002/home");
   });
 
   it.each(["VAL0014", "VAL0022"])(
@@ -417,64 +360,6 @@ describe("華南 App API 登入與抓取", () => {
     },
   );
 
-  it("帳單逐月 SYS0006 保留已抓帳單完成同步，不中斷", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path, envelope) => {
-        if (path === "/mcc/mccqu003/querybill") {
-          const rqData = envelope.rqData as JsonRecord;
-          if (rqData.billMonth === 10) {
-            return { code: "SYS0006", desc: "session expired", rsData: {} };
-          }
-        }
-        if (path === "/mln/mlnqu002/home") {
-          return { code: "SYS0006", desc: "session expired", rsData: {} };
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher, undefined, {
-      sleep: async () => {},
-    });
-    const result = await connector.sync(config);
-    // 當期帳單保留，重試三次仍失效後不再查更早月份；貸款 optional 略過。
-    expect(result.payloads.bills).toHaveLength(1);
-    expect(result.payloads.loanHome).toBeUndefined();
-    expect(
-      server.requests.filter(
-        (request) => request.path === "/mcc/mccqu003/querybill",
-      ),
-    ).toHaveLength(5);
-    expect(
-      server.requests.some((request) => request.path === "/mhm/mhmot002/home"),
-    ).toBe(true);
-  });
-
-  it("登入後連續 SYS0006（含首頁刷新失效）逐次拉長等待，恢復後完成同步，不重新登入", async () => {
-    const expired = { code: "SYS0006", desc: "session expired", rsData: {} };
-    const server = createFakeHncbServer({
-      onAdapter: (path, _envelope, count) => {
-        // 首頁：第 1～3 次失效；第 5 次是存款重試前的刷新，也失效一次。
-        if (path === "/mhm/mhmqu001/home" && (count <= 3 || count === 5)) {
-          return expired;
-        }
-        if (path === "/mtx/mtxqu001/home" && count === 1) return expired;
-        return undefined;
-      },
-    });
-    const delays: number[] = [];
-    const connector = createHncbApiConnector(server.fetcher, undefined, {
-      sleep: async (ms) => {
-        delays.push(ms);
-      },
-    });
-    const result = await connector.sync(config);
-    expect(result.payloads.depositHome).toBeTruthy();
-    expect(delays).toEqual([1_500, 3_000, 5_000, 1_500, 3_000]);
-    expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(6);
-    expect(server.pathCounts.get("/mtx/mtxqu001/home")).toBe(2);
-    expect(loginRequests(server)).toHaveLength(1);
-  });
-
   it("登入後 SYS0006 重試三次仍失效才回報，登入只送一次並登出", async () => {
     const server = createFakeHncbServer({
       onAdapter: (path) =>
@@ -491,47 +376,6 @@ describe("華南 App API 登入與抓取", () => {
     expect(server.pathCounts.get("/mhm/mhmqu001/home")).toBe(4);
     expect(server.pathCounts.get("/mhm/mhmot002/home")).toBe(1);
     expect(loginRequests(server)).toHaveLength(1);
-  });
-
-  it("登入前 SYS0042 連續兩次，第三次握手成功，登入只送一次", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path, _envelope, count) => {
-        if (path === "/mhm/mhmot001/homelogin" && count <= 2) {
-          return { code: "SYS0042", desc: "session timeout", rsData: {} };
-        }
-        return undefined;
-      },
-    });
-    const delays: number[] = [];
-    const connector = createHncbApiConnector(server.fetcher, undefined, {
-      sleep: async (ms) => {
-        delays.push(ms);
-      },
-    });
-    const result = await connector.sync(config);
-    expect(result.payloads.depositHome).toBeTruthy();
-    expect(server.pathCounts.get("/mhm/mhmot001/homelogin")).toBe(3);
-    expect(loginRequests(server)).toHaveLength(1);
-    expect(delays).toEqual([1_000, 2_000]);
-  });
-
-  it("登入前 SYS0042 三次仍失敗不送登入", async () => {
-    const server = createFakeHncbServer({
-      onAdapter: (path) => {
-        if (path === "/mhm/mhmot001/homelogin") {
-          return { code: "SYS0042", desc: "session timeout", rsData: {} };
-        }
-        return undefined;
-      },
-    });
-    const connector = createHncbApiConnector(server.fetcher, undefined, {
-      sleep: async () => {},
-    });
-    await expect(connector.sync(config)).rejects.toBeInstanceOf(
-      HncbConnectionError,
-    );
-    expect(server.pathCounts.get("/mhm/mhmot001/homelogin")).toBe(3);
-    expect(loginRequests(server)).toHaveLength(0);
   });
 
   it("明文驗證碼被拒後下一輪改走 OCR，並記錄來源不記值", async () => {

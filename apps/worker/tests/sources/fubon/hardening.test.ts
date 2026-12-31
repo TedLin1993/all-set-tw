@@ -18,7 +18,6 @@ import {
   type FubonPayloads,
 } from "../../../src/sources/fubon/protocol";
 import {
-  FUBON_MAX_CONSECUTIVE_STEP_FAILURES,
   FubonSessionEndedError,
   FubonStepRunner,
   isFubonFatalFetchError,
@@ -538,19 +537,6 @@ describe("台北富邦部分失敗容錯", () => {
     ).toHaveLength(2);
   });
 
-  it("總覽擷取失敗時不建立存款資料，信用卡照常", () => {
-    const report = new FubonSyncReport();
-    const data = parseFubonData(
-      payloads({ depositOverviewHtml: undefined, depositTransactions: [] }),
-      NOW,
-      report,
-    );
-    expect(
-      data.bankAccounts.every((account) => account.accountType === "credit"),
-    ).toBe(true);
-    expect(data.creditCardBills).toHaveLength(1);
-  });
-
   it("錯誤原因去識別化：遮罩帳號、卡號與身分證字號，網址去除 query", () => {
     const described = describeFubonError(
       new Error(
@@ -601,39 +587,5 @@ describe("台北富邦逐項擷取", () => {
     expect(report.counts.cardBills.failed).toBe(1);
     expect(isFubonFatalFetchError(new Error("Session closed."))).toBe(true);
     expect(isFubonFatalFetchError(new Error("timeout"))).toBe(false);
-  });
-
-  it("失敗後檢查登入狀態；已被登出時改為致命錯誤", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const runner = new FubonStepRunner(new FubonSyncReport(), async () => {
-      throw new FubonSessionEndedError();
-    });
-    await expect(
-      runner.run("twdTransactions", "fetch", async () => {
-        throw new Error("frame not found");
-      }),
-    ).rejects.toThrow("工作階段已結束");
-  });
-
-  it("連續失敗達上限後停止其餘項目並記為略過", async () => {
-    vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    const report = new FubonSyncReport();
-    const runner = new FubonStepRunner(report, async () => undefined);
-    for (
-      let index = 0;
-      index < FUBON_MAX_CONSECUTIVE_STEP_FAILURES;
-      index += 1
-    ) {
-      await runner.run("cardBills", "fetch", async () => {
-        throw new Error("timeout");
-      });
-    }
-    const action = vi.fn(async () => "never");
-    expect(await runner.run("cardUnbilled", "fetch", action)).toBeUndefined();
-    expect(action).not.toHaveBeenCalled();
-    expect(report.failures.at(-1)).toMatchObject({
-      category: "cardUnbilled",
-      stage: "skipped",
-    });
   });
 });

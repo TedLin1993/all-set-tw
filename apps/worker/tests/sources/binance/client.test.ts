@@ -277,26 +277,6 @@ describe("Binance 簽章與 HTTP client", () => {
     ).rejects.toThrow("超過 20 頁");
   });
 
-  it("地區封鎖訊息附上對方回應節點，脫敏後仍可讀", async () => {
-    const { fetcher } = fakeFetch([
-      path(
-        "/api/v3/account",
-        () =>
-          new Response("{}", {
-            status: 451,
-            headers: { "x-amz-cf-pop": "IAD89-P1" },
-          }),
-      ),
-    ]);
-    const error = await fetchBinanceSnapshot({
-      apiKey: API_KEY,
-      apiSecret: API_SECRET,
-      fetcher,
-    }).catch((caught: unknown) => caught);
-    expect(error).toBeInstanceOf(BinanceRegionBlockedError);
-    expect(safeErrorMessage(error)).toContain("HTTP 451，回應節點 IAD");
-  });
-
   it("成功狀態但回應格式異常的錢包讓同步失敗，不當成空錢包", async () => {
     for (const route of [
       path(

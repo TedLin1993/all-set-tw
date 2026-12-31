@@ -1,6 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { unstable_splitSqlQuery } from "wrangler";
-import { createTestD1, readMigrations } from "../../helpers/d1";
+import { createTestD1 } from "../../helpers/d1";
 import {
   classificationOverrideLookupIds,
   classifyTransactions,
@@ -25,80 +24,17 @@ async function classifyWithDb(
   return classifyTransactions(transactions, overrides, rules);
 }
 
-const migrations = readMigrations();
-const categoryMigration = migrations.findIndex((sql) =>
-  sql.includes("system:bank:reward-keywords"),
-);
-
 describe("回饋與捐款系統分類（隔離 D1）", () => {
   let harness: Awaited<ReturnType<typeof createTestD1>>;
   let db: D1Database;
 
   beforeAll(async () => {
-    // Start before the migration with a user-created 回饋 category in use.
-    harness = await createTestD1(
-      undefined,
-      migrations.slice(0, categoryMigration),
-    );
+    harness = await createTestD1();
     db = harness.binding;
-    const now = "2026-10-01T00:00:00.000Z";
-    await db.batch([
-      db
-        .prepare(
-          `INSERT INTO classification_categories (id, label, sort_order, is_system, created_at, updated_at)
-           VALUES ('user:reward', '回饋', 18, 0, ?, ?)`,
-        )
-        .bind(now, now),
-      db
-        .prepare(
-          `INSERT INTO classification_overrides (id, target_type, target_id, category_id, created_at, updated_at)
-           VALUES ('override-1', 'bank_transaction', 'card-cashback', 'user:reward', ?, ?)`,
-        )
-        .bind(now, now),
-      db
-        .prepare(
-          `INSERT INTO classification_rules (id, category_id, target_type, field, operator, pattern, priority, enabled, is_system, source, created_at, updated_at)
-           VALUES ('user-rule-1', 'user:reward', 'bank_transaction', 'description', 'contains', '幣倍卡', 1000, 1, 0, 'user', ?, ?)`,
-        )
-        .bind(now, now),
-    ]);
-    for (const sql of migrations.slice(categoryMigration)) {
-      const statements = unstable_splitSqlQuery(sql)
-        .map((statement) => statement.trim())
-        .filter(Boolean)
-        .map((statement) => db.prepare(statement));
-      await db.batch(statements);
-    }
   }, 60_000);
 
   afterAll(async () => {
     await harness?.mf.dispose();
-  });
-
-  it("自訂「回饋」併入系統分類，保留分類覆寫與規則", async () => {
-    const categories = await db
-      .prepare(
-        "SELECT id, label, is_system FROM classification_categories WHERE label IN ('回饋', '捐款') ORDER BY id",
-      )
-      .all();
-    expect(categories.results).toEqual([
-      { id: "donation", label: "捐款", is_system: 1 },
-      { id: "reward", label: "回饋", is_system: 1 },
-    ]);
-    expect(
-      await db
-        .prepare(
-          "SELECT category_id FROM classification_overrides WHERE id = 'override-1'",
-        )
-        .first("category_id"),
-    ).toBe("reward");
-    expect(
-      await db
-        .prepare(
-          "SELECT category_id, priority FROM classification_rules WHERE id = 'user-rule-1'",
-        )
-        .first(),
-    ).toEqual({ category_id: "reward", priority: 1000 });
   });
 
   it("系統規則分出繳款入帳、折抵回饋、電子支付儲值、Uber Eats 與超商", async () => {

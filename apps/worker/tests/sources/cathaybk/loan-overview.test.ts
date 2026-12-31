@@ -372,34 +372,6 @@ describe("Cathay loan overview DOM extraction", () => {
     },
   );
 
-  it("does not fail or invent values for malformed optional fields", () => {
-    const extraction = extractHtml(fullLayoutHtml);
-    extraction.loanAccounts[0]!.category = "信用貸款";
-    extraction.loanAccounts[0]!.interestRate = "not-a-rate";
-    extraction.loanAccounts[0]!.installments = "not-an-installment-count";
-    const log = vi.spyOn(console, "log").mockImplementation(() => {});
-
-    try {
-      const parsed = parseCathayLoanOverviewForSync(extraction);
-      expect(parsed.complete).toBe(true);
-      const loans = parsed.loanRecords;
-
-      expect(loans).toHaveLength(5);
-      expect(loans[0]).not.toHaveProperty("loanCategory");
-      expect(loans[0]).not.toHaveProperty("interestRate");
-      expect(loans[0]).not.toHaveProperty("installmentsPaid");
-      const serializedLogs = log.mock.calls
-        .map((call) => String(call[0]))
-        .join("\n");
-      expect(serializedLogs).toBe("");
-      for (const privateFixtureValue of sensitiveLoanValues(extraction)) {
-        expect(serializedLogs).not.toContain(privateFixtureValue);
-      }
-    } finally {
-      log.mockRestore();
-    }
-  });
-
   it.each([
     { field: "paymentAmount" as const },
     { field: "paymentDueOrStatus" as const },

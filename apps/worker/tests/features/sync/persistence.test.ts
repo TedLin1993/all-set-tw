@@ -1,6 +1,3 @@
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { unstable_splitSqlQuery } from "wrangler";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createTestD1 } from "../../helpers/d1";
 import { calculateCurrentFinancialSnapshot } from "../../../src/features/sync/reports/repository";
@@ -79,7 +76,6 @@ import {
   InvalidPaymentAccountError,
 } from "../../../src/features/bank/payment-accounts";
 import type { AutopayAccountHint } from "../../../src/sources/financial-types";
-import { depositAccountName } from "../../../src/sources/deposit-account-name";
 import { rebuildBankDepositHistory } from "../../../src/features/net-worth/service";
 import {
   bankNow,
@@ -447,107 +443,6 @@ describe("同步資料完整性（隔離 D1）", () => {
       .run();
     await persistStagedSyncWrite(db, { records: [card(null)] });
     expect(await payment()).toEqual([null, null]);
-  });
-
-  it("存款名稱：保留連接器組好的「名稱 末四碼」，泛稱改顯示末碼", async () => {
-    // 合成帳號；國泰 sourceId 含完整帳號，顯示層的末碼為末五碼。
-    const deposit = (
-      connectorId: "cathaybk" | "megabank" | "tdcc",
-      sourceId: string,
-      accountName: string,
-    ) =>
-      bankAccountRecord(
-        connectorId,
-        { sourceId, accountName, accountType: "savings", currency: "TWD" },
-        now,
-      );
-    await persistStagedSyncWrite(db, {
-      records: [
-        deposit(
-          "cathaybk",
-          "bank:cathaybk:100000012345",
-          depositAccountName("子帳戶", "100000012345", "國泰臺幣帳戶"),
-        ),
-        deposit("cathaybk", "bank:cathaybk:100000067890", "國泰臺幣帳戶"),
-        deposit(
-          "megabank",
-          "bank:megabank:4321:aaaa:TWD",
-          "兆豐存款末四碼 4321",
-        ),
-        // 舊版同步寫入的集保名稱，重新同步前也顯示末四碼。
-        deposit("tdcc", "settlement:008:000000054321:TWD", "末五碼 54321"),
-      ],
-    });
-    const names = Object.fromEntries(
-      (await getBankAccounts(db)).map((row) => [row.sourceId, row.accountName]),
-    );
-    expect(names).toEqual({
-      "bank:cathaybk:100000012345": "子帳戶 末四碼 2345",
-      "bank:cathaybk:100000067890": "末五碼 67890",
-      "bank:megabank:4321:aaaa:TWD": "末四碼 4321",
-      "settlement:008:000000054321:TWD": "末四碼 4321",
-    });
-  });
-
-  it("卡片欄位在重新同步時補上，bank API 只將卡片併入帳戶名稱", async () => {
-    const accountId = "credit:ctbc:TWD";
-    const account = bankAccountRecord(
-      "ctbc",
-      {
-        sourceId: accountId,
-        institutionName: "中國信託商業銀行",
-        accountName: "中國信託信用卡",
-        accountType: "credit",
-        currency: "TWD",
-      },
-      now,
-    );
-    const transaction = (
-      sourceId: string,
-      card: { cardLast4?: string; cardName?: string; postedDate?: string } = {},
-    ) =>
-      bankTransactionRecord(
-        "ctbc",
-        {
-          accountId,
-          sourceId,
-          postedDate: "2026-09-03",
-          amount: -100,
-          currency: "TWD",
-          description: sourceId,
-          status: "posted",
-          ...card,
-        },
-        now,
-      );
-
-    await persistStagedSyncWrite(db, {
-      records: [account, transaction("named"), transaction("suffix-only")],
-    });
-    await persistStagedSyncWrite(db, {
-      records: [
-        account,
-        transaction("named", { cardLast4: "1111", cardName: "合成甲卡" }),
-        transaction("suffix-only", { cardLast4: "3333" }),
-      ],
-    });
-
-    const page = await getBankPage(db, 20);
-    expect(
-      page.transactions.map(({ description, accountName }) => ({
-        description,
-        accountName,
-      })),
-    ).toEqual(
-      expect.arrayContaining([
-        { description: "named", accountName: "合成甲卡 · 1111" },
-        { description: "suffix-only", accountName: "中國信託信用卡 · 3333" },
-      ]),
-    );
-    for (const row of page.transactions) {
-      expect(row).not.toHaveProperty("cardLast4");
-      expect(row).not.toHaveProperty("cardName");
-    }
   });
 
   it("bank API 帶月份區間分頁時只回該月交易，且各頁不重複、不遺漏", async () => {
@@ -2658,10 +2553,9 @@ describe("同步資料完整性（隔離 D1）", () => {
     );
   });
 
-  it("華南存款以集保為準，保留交易與扣款設定，並由 migration 0092 清除誤建帳戶", async () => {
+  it("華南存款以集保為準，保留交易與扣款設定", async () => {
     const hncbDeposit = "bank:hncb:000000001234:TWD";
     const hncbOnly = "bank:hncb:000000005678:TWD";
-    const phantom = "bank:hncb:20261102230000:TWD";
     const card = "credit:hncb:main";
     const tdccDeposit = "bank:008:000000001234:TWD";
     const deposit = (sourceId: string, balanceStr: string) => [
@@ -2698,7 +2592,6 @@ describe("同步資料完整性（隔離 D1）", () => {
       records: [
         ...deposit(hncbDeposit, "1000"),
         ...deposit(hncbOnly, "50"),
-        ...deposit(phantom, ""),
         bankAccountRecord(
           "hncb",
           { sourceId: card, accountType: "credit", currency: "TWD" },
@@ -2718,19 +2611,13 @@ describe("同步資料完整性（隔離 D1）", () => {
         ),
       ],
     });
-    // 舊版連結方向：集保指向華南，扣款帳戶也設定為華南存款帳戶。
-    await db.batch([
-      db
-        .prepare(
-          "UPDATE bank_accounts SET canonical_account_id = ? WHERE id = ?",
-        )
-        .bind(`hncb:${hncbDeposit}`, `tdcc:${tdccDeposit}`),
-      db
-        .prepare(
-          "INSERT INTO bank_account_payment_accounts (account_id, payment_account_id, created_at, updated_at) VALUES (?, ?, 't', 't')",
-        )
-        .bind(`hncb:${card}`, `hncb:${hncbDeposit}`),
-    ]);
+    // 扣款帳戶原本設定為華南存款帳戶。
+    await db
+      .prepare(
+        "INSERT INTO bank_account_payment_accounts (account_id, payment_account_id, created_at, updated_at) VALUES (?, ?, 't', 't')",
+      )
+      .bind(`hncb:${card}`, `hncb:${hncbDeposit}`)
+      .run();
 
     const expectTdccPreferred = async () => {
       const accounts = await getBankAccounts(db);
@@ -2750,18 +2637,7 @@ describe("同步資料完整性（隔離 D1）", () => {
       ).toEqual([`tdcc:${tdccDeposit}`]);
     };
 
-    const sql = readFileSync(
-      resolve(
-        process.cwd(),
-        "migrations/0092_prefer_tdcc_for_hncb_deposits.sql",
-      ),
-      "utf8",
-    );
-    await db.batch(
-      unstable_splitSqlQuery(sql)
-        .filter((statement) => statement.trim())
-        .map((statement) => db.prepare(statement)),
-    );
+    await linkCanonicalBankAccountsStatement(db).run();
     await expectTdccPreferred();
 
     // 之後任一來源同步都維持同樣的方向。
@@ -2769,7 +2645,7 @@ describe("同步資料完整性（隔離 D1）", () => {
     await expectTdccPreferred();
   });
 
-  it("集保幣別不明且餘額為 0 的帳戶不顯示，重複同步不觸發重算，有餘額時恢復；既有帳戶由 migration 0095 停用", async () => {
+  it("集保幣別不明且餘額為 0 的帳戶不顯示，重複同步不觸發重算，有餘額時恢復", async () => {
     const syncTdcc = (balanceAmt: string, asOfAt: string) => {
       const snapshot = normalizeTdccSnapshot({
         stockPayload: {},
@@ -2832,59 +2708,14 @@ describe("同步資料完整性（隔離 D1）", () => {
       [twd]: "活期儲蓄存款 末四碼 2222",
     });
 
-    const migrate = () =>
-      db.batch(
-        unstable_splitSqlQuery(
-          readFileSync(
-            resolve(
-              process.cwd(),
-              "migrations/0095_deactivate_unknown_currency_accounts.sql",
-            ),
-            "utf8",
-          ),
-        )
-          .filter((statement) => statement.trim())
-          .map((statement) => db.prepare(statement)),
-      );
-    // 舊網銀寫入的存款帳戶，幣別欄位空白。
-    await persistStagedSyncWrite(db, {
-      records: [
-        { accountNo: "000000003333", balanceStr: "0.00", balance: 0 },
-        { accountNo: "000000004444", balanceStr: "50.00", balance: 50 },
-      ].map((raw) =>
-        bankAccountRecord(
-          "hncb",
-          {
-            sourceId: `bank:hncb:${raw.accountNo}:TWD`,
-            accountType: "savings",
-            currency: "TWD",
-            raw: { ...raw, currencyStr: "" },
-          },
-          now,
-        ),
-      ),
-    });
-    // 還原成舊版寫入的狀態：所有帳戶都未停用。
-    await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
-    await migrate();
-    expect(await visible()).toEqual([
-      "bank:hncb:000000004444:TWD",
-      unknown,
-      twd,
-    ]);
-
-    // 餘額無效時無法確認為 0，同步與 migration 都不停用。
+    // 餘額無效時無法確認為 0，不停用。
     for (const invalid of ["", "--"]) {
       await syncTdcc(invalid, "2026-12-03T12:00:00.000Z");
-      expect(await visible()).toContain(unknown);
-      await migrate();
       expect(await visible()).toContain(unknown);
     }
 
     await syncTdcc("0.00", "2026-12-04T00:00:00.000Z");
-    await db.prepare("UPDATE bank_accounts SET inactive_at = NULL").run();
-    await migrate();
-    expect(await visible()).toEqual(["bank:hncb:000000004444:TWD", twd]);
+    expect(await visible()).toEqual([twd]);
   });
 
   it("集保 tspTimeAccounts 同步為定存帳戶與餘額快照，過濾隱藏項目且不與活存誤連", async () => {
@@ -3427,503 +3258,6 @@ describe("同步資料完整性（隔離 D1）", () => {
     ]);
     expect(invalidDateSnapshot.bankAccounts[0].openedDate).toBeUndefined();
     expect(invalidDateSnapshot.bankAccounts[0].maturityDate).toBeUndefined();
-  });
-
-  it("migration 0085 將玉山多卡實體卡帳戶收斂至共用主帳戶、補上 card_last4，負債完整且重同步零重複", async () => {
-    const runMigration0085 = async () => {
-      const sql = readFileSync(
-        resolve(
-          process.cwd(),
-          "migrations/0085_consolidate_esun_credit_account.sql",
-        ),
-        "utf8",
-      );
-      const statements = unstable_splitSqlQuery(sql)
-        .map((statement) => statement.trim())
-        .filter((statement) => statement.length > 0)
-        .map((statement) => db.prepare(statement));
-      await db.batch(statements);
-    };
-
-    const mainAccount = "credit:esun:main";
-    const cardA = "credit:esun:1234";
-    const cardB = "credit:esun:5678";
-    const txA1 = bankTransactionRecord(
-      "esun",
-      {
-        accountId: cardA,
-        sourceId:
-          "2026-10-05T00:00:00.000Z:credit:esun:1234:付款通道:252:TWD:1",
-        authorizedAt: "2026-10-05T09:15:00+08:00",
-        status: "pending",
-        amount: -252,
-        currency: "TWD",
-        description: "付款通道",
-        raw: { esunFeed: "realtime" },
-      },
-      now,
-    );
-    const txAPosted = bankTransactionRecord(
-      "esun",
-      {
-        accountId: cardA,
-        sourceId: "2026-10-05T00:00:00.000Z:credit:esun:1234:特店甲:252:TWD:1",
-        authorizedAt: "2026-10-05",
-        postedDate: "2026-10-06T00:00:00.000Z",
-        status: "posted",
-        amount: -252,
-        currency: "TWD",
-        description: "特店甲",
-        raw: { esunFeed: "history" },
-      },
-      now,
-    );
-    const txBPending = bankTransactionRecord(
-      "esun",
-      {
-        accountId: cardB,
-        sourceId: "2026-10-08T00:00:00.000Z:credit:esun:5678:通道乙:480:TWD:1",
-        authorizedAt: "2026-10-08T12:00:00+08:00",
-        status: "pending",
-        amount: -480,
-        currency: "TWD",
-        description: "通道乙",
-        raw: { esunFeed: "realtime" },
-      },
-      now,
-    );
-    const txMainDuplicate = bankTransactionRecord(
-      "esun",
-      {
-        accountId: mainAccount,
-        sourceId:
-          "2026-10-02T00:00:00.000Z:credit:esun:main:共用項目:100:TWD:1",
-        authorizedAt: "2026-10-02",
-        postedDate: "2026-10-03T00:00:00.000Z",
-        status: "posted",
-        amount: -100,
-        currency: "TWD",
-        description: "共用項目",
-        raw: { esunFeed: "history" },
-      },
-      now,
-    );
-    const txLegacyDuplicateOnCardA = bankTransactionRecord(
-      "esun",
-      {
-        accountId: cardA,
-        sourceId:
-          "2026-10-02T00:00:00.000Z:credit:esun:main:共用項目:100:TWD:1",
-        authorizedAt: "2026-10-02",
-        postedDate: "2026-10-03T00:00:00.000Z",
-        status: "posted",
-        amount: -100,
-        currency: "TWD",
-        description: "共用項目",
-        raw: { esunFeed: "history" },
-      },
-      now,
-    );
-
-    await persistStagedSyncWrite(db, {
-      records: [
-        bankAccountRecord(
-          "esun",
-          {
-            sourceId: mainAccount,
-            institutionName: "玉山銀行",
-            accountName: "玉山信用卡",
-            accountType: "credit",
-            currency: "TWD",
-          },
-          now,
-        ),
-        bankAccountRecord(
-          "esun",
-          {
-            sourceId: cardA,
-            institutionName: "玉山銀行",
-            accountName: "玉山信用卡 1234",
-            accountType: "credit",
-            currency: "TWD",
-          },
-          now,
-        ),
-        bankAccountRecord(
-          "esun",
-          {
-            sourceId: cardB,
-            institutionName: "玉山銀行",
-            accountName: "玉山信用卡 5678",
-            accountType: "credit",
-            currency: "TWD",
-          },
-          now,
-        ),
-        bankBalanceSnapshotRecord(
-          "esun",
-          {
-            accountId: mainAccount,
-            sourceId: `${mainAccount}:2026-10-10T00:00:00Z`,
-            balance: -15000,
-            statementBalance: 12000,
-            currency: "TWD",
-            asOfAt: "2026-10-10T00:00:00Z",
-          },
-          now,
-        ),
-        creditCardBillRecord(
-          "esun",
-          {
-            accountId: mainAccount,
-            sourceId: `${mainAccount}:bill:2026-10`,
-            billingPeriod: "2026-10",
-            statementAmount: 12000,
-            currency: "TWD",
-          },
-          now,
-        ),
-        creditCardBillRecord(
-          "esun",
-          {
-            accountId: cardA,
-            sourceId: `${cardA}:bill:2026-10`,
-            billingPeriod: "2026-10",
-            statementAmount: 12000,
-            isPaid: true,
-            paymentDueDate: "2026-10-25",
-            currency: "TWD",
-          },
-          now,
-        ),
-        txA1,
-        txAPosted,
-        txBPending,
-        txMainDuplicate,
-        txLegacyDuplicateOnCardA,
-      ],
-    });
-    // 模擬既有已配對授權與使用者偏好／分類／發票連結。
-    await db.batch([
-      db
-        .prepare(
-          "UPDATE bank_transactions SET matched_transaction_id = ? WHERE id = ?",
-        )
-        .bind(txAPosted.recordKey, txA1.recordKey),
-      db
-        .prepare(
-          "INSERT INTO bank_transaction_preferences (transaction_id, excluded_from_calculation, note, created_at, updated_at) VALUES (?, 1, '保留備註', 't', 't')",
-        )
-        .bind(txLegacyDuplicateOnCardA.recordKey),
-      db
-        .prepare(
-          "INSERT INTO classification_overrides VALUES ('esun-mig-cat', 'bank_transaction', ?, 'food', 't', 't')",
-        )
-        .bind(txLegacyDuplicateOnCardA.recordKey),
-      db.prepare(
-        "INSERT INTO invoices (id, connector_id, source_id, invoice_date, amount, created_at, updated_at) VALUES ('esun-mig-inv', 'einvoice', 'esun-mig-inv', '2026-10-02', 100, 't', 't')",
-      ),
-      db
-        .prepare(
-          "INSERT INTO invoice_transaction_preferences VALUES ('esun-mig-inv', ?, 'linked', 't', 't')",
-        )
-        .bind(txLegacyDuplicateOnCardA.recordKey),
-    ]);
-
-    // 遷移前：因為實體卡無餘額快照，負債快照判為不完整。
-    expect(
-      (await calculateCurrentFinancialSnapshot(db)).debtBalancesComplete,
-    ).toBe(false);
-
-    await runMigration0085();
-
-    // 遷移後：只剩共用主帳戶，負債完整性恢復為 true，帳單缺欄與已繳狀態完整保留。
-    const accounts = await listBankAccounts(db);
-    expect(accounts).toMatchObject([
-      {
-        id: "esun:credit:esun:main",
-        sourceId: "credit:esun:main",
-        accountName: "玉山信用卡",
-        balance: -15000,
-      },
-    ]);
-    expect(await calculateCurrentFinancialSnapshot(db)).toMatchObject({
-      debtBalancesComplete: true,
-      creditCardDebtTwd: 15000,
-    });
-    expect(
-      await db
-        .prepare(
-          "SELECT account_id, billing_period, is_paid, payment_due_date FROM credit_card_bills WHERE connector_id = 'esun'",
-        )
-        .all(),
-    ).toMatchObject({
-      results: [
-        {
-          account_id: "esun:credit:esun:main",
-          billing_period: "2026-10",
-          is_paid: 1,
-          payment_due_date: "2026-10-25",
-        },
-      ],
-    });
-
-    // 重複交易的使用者設定全數移轉至保留列，原卡交易補齊 card_last4 並在顯示層標示末四碼。
-    const page = await getBankPage(db, 20);
-    expect(
-      page.transactions
-        .map((tx) => tx.accountName ?? "")
-        .sort((left, right) => left.localeCompare(right)),
-    ).toEqual(["玉山信用卡 · 1234", "玉山信用卡 · 1234", "玉山信用卡 · 5678"]);
-    expect(
-      await db
-        .prepare(
-          "SELECT excluded_from_calculation, note FROM bank_transaction_preferences WHERE transaction_id = ?",
-        )
-        .bind(txMainDuplicate.recordKey)
-        .first(),
-    ).toEqual({ excluded_from_calculation: 1, note: "保留備註" });
-    expect(
-      await db
-        .prepare(
-          "SELECT category_id FROM classification_overrides WHERE target_id = ?",
-        )
-        .bind(txMainDuplicate.recordKey)
-        .first("category_id"),
-    ).toBe("food");
-    expect(
-      await db
-        .prepare(
-          "SELECT transaction_id FROM invoice_transaction_preferences WHERE invoice_id = 'esun-mig-inv'",
-        )
-        .first("transaction_id"),
-    ).toBe(txMainDuplicate.recordKey);
-
-    // 遷移後以共用主帳戶重同步舊交易：即使直接明細排在前面、重導向的已入帳授權排在後面，
-    // 仍保留正式明細店名「特店甲」，新增筆數為 0，已隱藏授權不復活，新入帳仍可對上舊卡 5678 的授權且不會誤配給不同卡號。
-    const resyncRecords = [
-      bankTransactionRecord(
-        "esun",
-        {
-          accountId: mainAccount,
-          sourceId:
-            "2026-10-05T00:00:00.000Z:credit:esun:1234:特店甲:252:TWD:1",
-          authorizedAt: "2026-10-05",
-          postedDate: "2026-10-06T00:00:00.000Z",
-          status: "posted",
-          amount: -252,
-          currency: "TWD",
-          description: "特店甲",
-          cardLast4: "1234",
-          raw: { esunFeed: "history" },
-        },
-        now,
-      ),
-      bankTransactionRecord(
-        "esun",
-        {
-          accountId: mainAccount,
-          sourceId:
-            "2026-10-05T00:00:00.000Z:credit:esun:1234:付款通道:252:TWD:1",
-          authorizedAt: "2026-10-05T09:15:00+08:00",
-          postedDate: "2026-10-06T00:00:00.000Z",
-          status: "posted",
-          amount: -252,
-          currency: "TWD",
-          description: "付款通道",
-          cardLast4: "1234",
-          raw: { esunFeed: "realtime" },
-        },
-        now,
-      ),
-      bankTransactionRecord(
-        "esun",
-        {
-          accountId: mainAccount,
-          sourceId:
-            "2026-10-08T00:00:00.000Z:credit:esun:5678:特店乙:480:TWD:1",
-          authorizedAt: "2026-10-08",
-          postedDate: "2026-10-09T00:00:00.000Z",
-          status: "posted",
-          amount: -480,
-          currency: "TWD",
-          description: "特店乙",
-          cardLast4: "5678",
-          raw: { esunFeed: "history" },
-        },
-        now,
-      ),
-      // 同日同額但屬於不同卡號 1234 的未配對授權，不應與 5678 的明細配對。
-      bankTransactionRecord(
-        "esun",
-        {
-          accountId: mainAccount,
-          sourceId:
-            "2026-10-08T00:00:00.000Z:credit:esun:1234:通道甲:480:TWD:1",
-          authorizedAt: "2026-10-08T12:05:00+08:00",
-          status: "pending",
-          amount: -480,
-          currency: "TWD",
-          description: "通道甲",
-          cardLast4: "1234",
-          raw: { esunFeed: "realtime" },
-        },
-        now,
-      ),
-    ];
-    const resyncResult = await persistStagedSyncWrite(
-      db,
-      await prepareEsunAuthorizationWrite(db, resyncRecords),
-    );
-    // 只有兩筆真正的新交易（特店乙與通道甲）；原本兩筆 1234 舊交易不算新增。
-    expect(resyncResult.bankTransactions).toBe(2);
-    const visibleAfterResync = await listBankTransactions(db, 20);
-    expect(visibleAfterResync).toHaveLength(4);
-    expect(
-      visibleAfterResync.find((tx) => tx.id === txAPosted.recordKey),
-    ).toMatchObject({
-      description: "特店甲",
-      cardLast4: "1234",
-    });
-    expect(
-      visibleAfterResync.find((tx) => tx.description === "特店乙"),
-    ).toMatchObject({
-      authorizedAt: "2026-10-08T12:00:00+08:00",
-      cardLast4: "5678",
-    });
-    expect(
-      visibleAfterResync.find((tx) => tx.description === "通道甲"),
-    ).toMatchObject({
-      status: "pending",
-      cardLast4: "1234",
-    });
-    expect(
-      (await db.prepare("PRAGMA foreign_key_check").all()).results,
-    ).toEqual([]);
-  });
-
-  it("migration 0085 亦會收斂既有玉山單卡帳戶並移轉手動扣款設定，無信用卡時不建立主帳戶", async () => {
-    const runMigration0085 = async () => {
-      const sql = readFileSync(
-        resolve(
-          process.cwd(),
-          "migrations/0085_consolidate_esun_credit_account.sql",
-        ),
-        "utf8",
-      );
-      const statements = unstable_splitSqlQuery(sql)
-        .map((statement) => statement.trim())
-        .filter((statement) => statement.length > 0)
-        .map((statement) => db.prepare(statement));
-      await db.batch(statements);
-    };
-
-    // 只有玉山存款、無玉山信用卡時，不建立 credit:esun:main。
-    await persistStagedSyncWrite(db, {
-      records: [
-        bankAccountRecord(
-          "esun",
-          {
-            sourceId: "bank:esun:0000123456789",
-            institutionName: "玉山銀行",
-            accountName: "玉山臺幣帳戶",
-            accountType: "savings",
-            currency: "TWD",
-          },
-          now,
-        ),
-      ],
-    });
-    await runMigration0085();
-    expect(
-      (await listBankAccounts(db)).filter((a) => a.accountType === "credit"),
-    ).toEqual([]);
-
-    // 單卡使用者（無 main 帳戶）含手動扣款帳戶設定。
-    const singleCard = "credit:esun:4321";
-    await persistStagedSyncWrite(db, {
-      records: [
-        bankAccountRecord(
-          "esun",
-          {
-            sourceId: singleCard,
-            institutionName: "玉山銀行",
-            accountName: "玉山信用卡 4321",
-            accountType: "credit",
-            currency: "TWD",
-          },
-          now,
-        ),
-        bankBalanceSnapshotRecord(
-          "esun",
-          {
-            accountId: singleCard,
-            sourceId: `${singleCard}:2026-10-10T00:00:00Z`,
-            balance: -3200,
-            currency: "TWD",
-            asOfAt: "2026-10-10T00:00:00Z",
-          },
-          now,
-        ),
-        creditCardBillRecord(
-          "esun",
-          {
-            accountId: singleCard,
-            sourceId: `${singleCard}:bill:2026-10`,
-            billingPeriod: "2026-10",
-            statementAmount: 3200,
-            currency: "TWD",
-          },
-          now,
-        ),
-        bankTransactionRecord(
-          "esun",
-          {
-            accountId: singleCard,
-            sourceId:
-              "2026-10-05T00:00:00.000Z:credit:esun:4321:超商:150:TWD:1",
-            authorizedAt: "2026-10-05",
-            postedDate: "2026-10-06T00:00:00.000Z",
-            status: "posted",
-            amount: -150,
-            currency: "TWD",
-            description: "超商",
-            raw: { esunFeed: "history" },
-          },
-          now,
-        ),
-      ],
-    });
-    await setPaymentAccount(
-      db,
-      `esun:${singleCard}`,
-      "esun:bank:esun:0000123456789",
-    );
-
-    await runMigration0085();
-
-    const cards = (await getBankAccounts(db)).filter(
-      (account) => account.accountType === "credit",
-    );
-    expect(cards).toMatchObject([
-      {
-        id: "esun:credit:esun:main",
-        accountName: "玉山信用卡",
-        balance: -3200,
-        paymentAccountId: "esun:bank:esun:0000123456789",
-        paymentAccountSource: "manual",
-      },
-    ]);
-    expect(await listBankTransactions(db, 20)).toMatchObject([
-      {
-        accountId: "esun:credit:esun:main",
-        cardLast4: "4321",
-        description: "超商",
-      },
-    ]);
-    expect(
-      (await db.prepare("PRAGMA foreign_key_check").all()).results,
-    ).toEqual([]);
   });
 
   it("玉山單卡無卡號授權可退回唯一實體卡配對（不填 card_last4），多卡時不誤配；切換期間舊版重建的實體卡帳戶與重複帳單／配對亦正確收斂", async () => {

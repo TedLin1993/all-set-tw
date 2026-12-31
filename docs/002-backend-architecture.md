@@ -203,7 +203,7 @@ Feature 專用的查詢放在 feature 的 `repository.ts`，不要持續擴大 `
 | 排程批次、通知 claim、報告寫入與財務 CTE         | 固定成員快照、通知發送權、報告修復與跨資產最新值計算                  |
 | 資料來源解除連結與資料刪除                       | 同步中 guard、引用清理與刪除同一個 batch，筆數預覽共用範圍子查詢      |
 
-- 修改上表範圍時，以 `persistence.test.ts`、`preference-fk-reconciliation.test.ts` 與 `drizzle-runtime.test.ts` 的隔離 D1 測試確認去重、使用者決定與回滾。
+- 修改上表範圍時，以 `persistence.test.ts` 與 `drizzle-runtime.test.ts` 的隔離 D1 測試確認去重、使用者決定與回滾。
 - Lease 的取得與續租使用單次條件 UPDATE，以影響列數判斷成功。不要拆成 SELECT 後 UPDATE，也不要以循序 await 或 `Promise.all` 取代原子 batch。
 - 同一個 batch 不混用不相容的 Drizzle query object 與 `D1PreparedStatement`。
 - 以日期 expression 篩選區間時，同時保留可走索引的原始欄位範圍條件，並以 `EXPLAIN QUERY PLAN` 確認。
@@ -315,7 +315,7 @@ Request (/mcp)
 - **結構化輸出**：各工具使用 `features/mcp/output.ts` 的 Zod 輸出契約，成功時將資料放入 `structuredContent`（陣列包為 `{ results }`），並同時在 `content` 回傳序列化後的 JSON 文字以向下相容僅讀取文字的 MCP 用戶端。工具失敗時保留文字錯誤訊息。
 - **寫入一律經過 `/api`**：`features/mcp/api.ts` 以同一個 Worker 內的 `api.fetch` 呼叫，只轉送 Access 身分（`Cf-Access-Jwt-Assertion`、`Cookie`），由 `/api` 的 Access、Demo 唯讀與 Zod 驗證再把關一次。不得在 MCP 另寫繞過 `/api` 的寫入工具。
 - **讀寫分成不同工具**：`query_api` 只送 GET，標示 `readOnlyHint`；`call_api` 只接受 POST、PUT、PATCH、DELETE，標示 `destructiveHint`，讓 AI 助理只在寫入時要求確認。`record_manual_transactions` 呼叫 `POST /manual-transactions` 並以 Zod safeExtend 將每筆交易的 externalId 設為必填，只新增或更新記錄，因此標示 `destructiveHint: false`。`sync_sources` 逐一呼叫各來源不帶 body 的 `/connectors/<id>/sync`，交由 Queue 背景執行。
-- **端點說明**：`list_api_endpoints` 由 `api.routes` 產生清單，支援以 resource、method 和路徑或說明關鍵字 query 篩選，說明文字維護在 `features/mcp/api.ts` 的 `ENDPOINT_NOTES`。新增或修改 API 時同步更新，缺少說明時 `tests/features/mcp/api-tool.test.ts` 會失敗。
+- **端點說明**：`list_api_endpoints` 由 `api.routes` 產生清單，支援以 resource、method 和路徑或說明關鍵字 query 篩選，說明文字維護在 `features/mcp/api.ts` 的 `ENDPOINT_NOTES`。新增或修改 API 時同步更新；沒有自動測試檢查是否缺少說明，須在 review 時確認。
 - **回應大小**：`query_api` 的回應超過 `API_RESPONSE_MAX_CHARS` 時只回 `RESPONSE_TOO_LARGE` 與分頁 headers；寫入的回應一律完整回傳。
 
 查詢工具在 `features/mcp/service.ts` 沿用既有 service 與 `shared/` 計算，不另寫查詢或金額邏輯：

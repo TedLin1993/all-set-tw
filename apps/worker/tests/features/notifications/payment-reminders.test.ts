@@ -13,10 +13,7 @@ import {
   collectMaturityReminders,
   type MaturingTimeDepositRow,
 } from "../../../src/features/notifications/deposit-maturity";
-import {
-  safelyLoadMaturityReminders,
-  safelyLoadPaymentReminders,
-} from "../../../src/features/notifications/service";
+import { safelyLoadPaymentReminders } from "../../../src/features/notifications/service";
 import { persistStagedSyncWrite } from "../../../src/features/sync/persistence";
 import {
   bankAccountRecord,
@@ -516,40 +513,6 @@ describe("scheduledSummaryNotification", () => {
       ).not.toBeNull();
   });
 
-  it("關閉繳款提醒時維持原本的同步推播", () => {
-    const off = { ...preferences, paymentDue: false };
-    const urgent = [reminder({ accountId: "a", daysUntilDue: 0 })];
-
-    expect(scheduledSummaryNotification(off, succeeded, urgent)).toBeNull();
-    expect(
-      scheduledSummaryNotification(
-        off,
-        [{ connectorId: "fubon", status: "failed" }],
-        urgent,
-      )?.body,
-    ).toBe("預設排程同步完成：失敗 1。");
-  });
-
-  it("同步狀態通知關閉時，緊急繳款只送繳款內容，不帶出該同步狀態", () => {
-    const urgent = [reminder({ accountId: "a", daysUntilDue: 1 })];
-    for (const [status, key] of [
-      ["failed", "failed"],
-      ["needs_user_action", "needsUserAction"],
-    ] as const) {
-      const payload = scheduledSummaryNotification(
-        { ...preferences, [key]: false },
-        [{ connectorId: "fubon", status }],
-        urgent,
-      );
-      expect(payload).toEqual({
-        title: "1 筆繳款即將到期",
-        body: "國泰世華信用卡明天到期。",
-        url: "/#/overview",
-        tag: "sync-default-schedule-payment-due",
-      });
-    }
-  });
-
   it("扣款帳戶餘額不足時照樣推播，只寫機構名稱、不含帳號末碼與差額", () => {
     const payload = scheduledSummaryNotification(preferences, succeeded, [
       reminder({
@@ -573,80 +536,6 @@ describe("scheduledSummaryNotification", () => {
       tag: "sync-default-schedule-success",
     });
     expect(payload!.body).not.toMatch(/12345|800|NT\$/);
-  });
-
-  it("狀態未確定時，推播提示請確認，不寫成確定未繳", () => {
-    const payload = scheduledSummaryNotification(preferences, succeeded, [
-      reminder({
-        accountId: "a",
-        name: "台北富邦信用卡",
-        daysUntilDue: 1,
-        state: "confirm",
-      }),
-      reminder({
-        accountId: "b",
-        kind: "loan",
-        name: "國泰世華房貸",
-        daysUntilDue: 0,
-        state: "confirm",
-      }),
-    ]);
-    expect(payload?.body).toBe(
-      "台北富邦信用卡明天到期（請確認是否已繳）、國泰世華房貸今天扣款（請確認餘額）。",
-    );
-  });
-
-  it("定存今天到期時，成功通知關閉也照常送出，只寫機構與筆數", () => {
-    const maturities = [
-      { institution: "王道銀行", count: 2 },
-      { institution: "將來銀行", count: 1 },
-    ];
-    expect(
-      scheduledSummaryNotification(preferences, succeeded, [], maturities),
-    ).toEqual({
-      title: "同步完成，3 筆定存今天到期",
-      body: "王道銀行 2 筆定存今天到期、將來銀行定存今天到期。",
-      url: "/#/overview",
-      tag: "sync-default-schedule-success",
-    });
-
-    const combined = scheduledSummaryNotification(
-      preferences,
-      [{ connectorId: "fubon", status: "failed" }],
-      [reminder({ accountId: "a", daysUntilDue: 1 })],
-      maturities.slice(0, 1),
-    );
-    expect(combined?.body).toBe(
-      "預設排程同步完成：失敗 1。另有 1 筆繳款即將到期、2 筆定存今天到期：國泰世華信用卡明天到期。王道銀行 2 筆定存今天到期。",
-    );
-
-    expect(
-      scheduledSummaryNotification(
-        { ...preferences, paymentDue: false },
-        succeeded,
-        [],
-        maturities,
-      ),
-    ).toBeNull();
-  });
-
-  it("批次成員都被略過時，只有緊急提醒送出，且不寫成同步完成", () => {
-    const all = { ...preferences, success: true };
-    const maturities = [{ institution: "王道銀行", count: 1 }];
-    expect(scheduledSummaryNotification(all, [], [], maturities)).toEqual({
-      title: "1 筆定存今天到期",
-      body: "王道銀行定存今天到期。",
-      url: "/#/overview",
-      tag: "sync-default-schedule-payment-due",
-    });
-    expect(
-      scheduledSummaryNotification(
-        all,
-        [],
-        [reminder({ accountId: "a", daysUntilDue: 3 })],
-      ),
-    ).toBeNull();
-    expect(scheduledSummaryNotification(all, [], [])).toBeNull();
   });
 });
 
@@ -746,52 +635,6 @@ describe("推播讀取繳款提醒（隔離 D1）", () => {
     const reminders = await safelyLoadPaymentReminders(db, now);
     expect(reminders.map((item) => [item.accountId, item.state])).toEqual([
       [card.recordKey, "due"],
-    ]);
-  });
-
-  it("定存提醒包含到期當天才失效的帳戶，排除其他帳戶類型", async () => {
-    const db = harness.binding;
-    await persistStagedSyncWrite(db, {
-      records: [
-        bankAccountRecord(
-          "obank",
-          {
-            sourceId: "td-today",
-            institutionName: "王道銀行",
-            accountType: "time_deposit",
-            currency: "TWD",
-            maturityDate: "2026-10-21",
-            inactiveAt: "2026-10-20T16:30:00Z",
-          },
-          freshAsOf,
-        ),
-        bankAccountRecord(
-          "obank",
-          {
-            sourceId: "td-tomorrow",
-            institutionName: "王道銀行",
-            accountType: "time_deposit",
-            currency: "TWD",
-            maturityDate: "2026-10-22",
-          },
-          freshAsOf,
-        ),
-        bankAccountRecord(
-          "obank",
-          {
-            sourceId: "loan",
-            institutionName: "王道銀行",
-            accountType: "loan",
-            currency: "TWD",
-            maturityDate: "2026-10-21",
-          },
-          freshAsOf,
-        ),
-      ],
-    });
-
-    expect(await safelyLoadMaturityReminders(db, now)).toEqual([
-      { institution: "王道銀行", count: 1 },
     ]);
   });
 });

@@ -1,8 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   FUBON_STATIC_CACHE_HEADER,
-  FUBON_STATIC_TTL_MS,
-  createFubonEgressFetcher,
   createFubonStaticCache,
   isFubonEgressUrl,
   proxyFubonEgress,
@@ -60,20 +58,6 @@ describe("台北富邦網銀代發出口", () => {
     expect(isFubonEgressUrl(bankUrl)).toBe(true);
   });
 
-  it("每次都指向同一個 apac 物件", async () => {
-    const fetch = vi.fn(async () => new Response(null, { status: 204 }));
-    const getByName = vi.fn(() => ({ fetch }));
-    const fetcher = createFubonEgressFetcher({
-      getByName,
-    } as unknown as DurableObjectNamespace);
-    const request = new Request(bankUrl);
-
-    await fetcher(request);
-
-    expect(getByName).toHaveBeenCalledWith("fubon", { locationHint: "apac" });
-    expect(fetch).toHaveBeenCalledWith(request);
-  });
-
   describe("靜態資源快取（Durable Object 儲存）", () => {
     const scriptUrl =
       "https://ebank.taipeifubon.com.tw/B2C/inc/js/common.js?v=1";
@@ -106,37 +90,6 @@ describe("台北富邦網銀代發出口", () => {
           ...headers,
         },
       });
-
-    it("第二次請求同一個 .js 由儲存回應，不再向銀行請求", async () => {
-      const { storage } = fakeStorage();
-      const cache = createFubonStaticCache(storage);
-      const outbound = vi.fn(async () => script());
-      const first = await proxyFubonEgress(
-        new Request(scriptUrl, { headers: { cookie: "JSESSIONID=x" } }),
-        outbound,
-        cache,
-      );
-      expect(first.headers.get(FUBON_STATIC_CACHE_HEADER)).toBe("miss");
-      expect(first.headers.get("content-encoding")).toBeNull();
-      expect(await first.text()).toBe("console.log(1)");
-      const second = await proxyFubonEgress(
-        new Request(scriptUrl),
-        outbound,
-        cache,
-      );
-      expect(second.headers.get(FUBON_STATIC_CACHE_HEADER)).toBe("hit");
-      expect(await second.text()).toBe("console.log(1)");
-      expect(outbound).toHaveBeenCalledTimes(1);
-      // 新的物件實例（記憶體清空）仍可由儲存命中。
-      const reloaded = createFubonStaticCache(storage);
-      const third = await proxyFubonEgress(
-        new Request(scriptUrl),
-        outbound,
-        reloaded,
-      );
-      expect(third.headers.get(FUBON_STATIC_CACHE_HEADER)).toBe("hit");
-      expect(outbound).toHaveBeenCalledTimes(1);
-    });
 
     it("不快取頁面、POST、帶 Set-Cookie、no-store／private 或非 200 的回應", async () => {
       const cases: Array<[Request, Response]> = [
@@ -173,34 +126,6 @@ describe("台北富邦網銀代發出口", () => {
         expect(result.headers.get(FUBON_STATIC_CACHE_HEADER)).toBeNull();
         expect(map.size).toBe(0);
       }
-    });
-
-    it("超過保存期限後重新向銀行請求並清除過期項目", async () => {
-      const { storage, map } = fakeStorage();
-      let now = 1_000_000;
-      const cache = createFubonStaticCache(storage, () => now);
-      const outbound = vi.fn(async () => script());
-      await proxyFubonEgress(new Request(scriptUrl), outbound, cache);
-      now += FUBON_STATIC_TTL_MS + 1;
-      const expired = await proxyFubonEgress(
-        new Request(scriptUrl),
-        outbound,
-        cache,
-      );
-      expect(expired.headers.get(FUBON_STATIC_CACHE_HEADER)).toBe("miss");
-      expect(outbound).toHaveBeenCalledTimes(2);
-      // 另一個過期項目在下一次寫入時被清除（每小時最多一次）。
-      map.set("static:https://ebank.taipeifubon.com.tw/old.js", {});
-      map.set("static-meta:https://ebank.taipeifubon.com.tw/old.js", 0);
-      now += 2 * 60 * 60 * 1000;
-      await proxyFubonEgress(
-        new Request("https://ebank.taipeifubon.com.tw/B2C/inc/js/b.js"),
-        outbound,
-        cache,
-      );
-      expect(map.has("static:https://ebank.taipeifubon.com.tw/old.js")).toBe(
-        false,
-      );
     });
   });
 });

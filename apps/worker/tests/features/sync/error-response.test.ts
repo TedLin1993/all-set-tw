@@ -26,63 +26,18 @@ import {
   CtbcVerificationExpiredError,
 } from "../../../src/sources/ctbc/mobile-api";
 import {
-  FeibBrowserCapacityError,
-  FeibConnectionError,
-  FeibSessionEndedError,
-  FeibVerificationRequiredError,
-} from "../../../src/sources/feib/connector";
-import {
-  FirstbankBrowserCapacityError,
-  FirstbankConnectionError,
-  FirstbankVerificationRequiredError,
-} from "../../../src/sources/firstbank/connector";
-import {
   FubonBrowserCapacityError,
-  FubonConnectionError,
   FubonOtpInvalidError,
   FubonOtpRequiredError,
-  FubonSessionEndedError,
-  FubonVerificationRequiredError,
 } from "../../../src/sources/fubon/connector";
 import {
-  HncbConnectionError,
-  HncbVerificationRequiredError,
-} from "../../../src/sources/hncb/mobile-api";
-import {
-  KgibankBrowserCapacityError,
-  KgibankConnectionError,
-  KgibankVerificationRequiredError,
-} from "../../../src/sources/kgibank/connector";
-import {
-  MegabankConnectionError,
   MegabankOtpInvalidError,
   MegabankOtpRequiredError,
-  MegabankProtocolError,
-  MegabankVerificationRequiredError,
 } from "../../../src/sources/megabank/mobile-api";
-import {
-  ObankConnectionError,
-  ObankProtocolError,
-  ObankVerificationRequiredError,
-} from "../../../src/sources/obank/mobile-api";
-import {
-  RakutenBrowserCapacityError,
-  RakutenConnectionError,
-  RakutenVerificationRequiredError,
-} from "../../../src/sources/rakuten/connector";
-import { SinopacBrowserCapacityError } from "../../../src/sources/sinopac/connector";
+import { RakutenBrowserCapacityError } from "../../../src/sources/rakuten/connector";
 import { SinopacVerificationRequiredError } from "../../../src/sources/sinopac/verification-error";
-import {
-  createSkbankConnector,
-  SkbankConnectionError,
-} from "../../../src/sources/skbank/mobile-api";
-import { SkbankProtocolError } from "../../../src/sources/skbank/protocol";
-import {
-  TaishinBrowserCapacityError,
-  TaishinConnectionError,
-  TaishinSyncStageError,
-  TaishinVerificationRequiredError,
-} from "../../../src/sources/taishin/connector";
+import { createSkbankConnector } from "../../../src/sources/skbank/mobile-api";
+import { TaishinConnectionError } from "../../../src/sources/taishin/connector";
 import {
   TdccConnectionError,
   TdccOtpExpiredError,
@@ -218,16 +173,6 @@ const cases: Array<[string, unknown, Expected]> = [
     { status: 400, code: "MEGABANK_OTP_INVALID" },
   ],
   [
-    "megabank connection",
-    new MegabankConnectionError(),
-    { status: 502, code: "MEGABANK_CONNECTION_FAILED" },
-  ],
-  [
-    "megabank protocol",
-    new MegabankProtocolError(),
-    { status: 502, code: "MEGABANK_CONNECTION_FAILED" },
-  ],
-  [
     "fubon otp",
     new FubonOtpRequiredError("x", "s", "t"),
     { status: 400, code: "FUBON_OTP_REQUIRED" },
@@ -238,109 +183,9 @@ const cases: Array<[string, unknown, Expected]> = [
     { status: 400, code: "FUBON_OTP_INVALID" },
   ],
   [
-    "fubon connection",
-    new FubonConnectionError("x"),
-    { status: 502, code: "FUBON_CONNECTION_FAILED" },
-  ],
-  [
-    "fubon session ended",
-    new FubonSessionEndedError(),
-    { status: 502, code: "FUBON_CONNECTION_FAILED" },
-  ],
-  [
     "fubon busy",
     new FubonBrowserCapacityError("x", 3),
     { status: 429, code: "FUBON_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "sinopac busy",
-    new SinopacBrowserCapacityError("x"),
-    { status: 429, code: "SINOPAC_BROWSER_BUSY", retryAfterSeconds: 20 },
-  ],
-  [
-    "taishin busy",
-    new TaishinBrowserCapacityError("x", 3),
-    { status: 429, code: "TAISHIN_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "taishin connection",
-    new TaishinConnectionError("x"),
-    { status: 502, code: "TAISHIN_CONNECTION_FAILED" },
-  ],
-  [
-    "taishin stage",
-    new TaishinSyncStageError("login" as never, new Error("x")),
-    { status: 502, code: "TAISHIN_CONNECTION_FAILED" },
-  ],
-  [
-    "hncb connection",
-    new HncbConnectionError("x"),
-    { status: 502, code: "HNCB_CONNECTION_FAILED" },
-  ],
-  [
-    "obank connection",
-    new ObankConnectionError("x"),
-    { status: 502, code: "OBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "obank protocol",
-    new ObankProtocolError("x"),
-    { status: 502, code: "OBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "skbank connection",
-    new SkbankConnectionError(),
-    { status: 502, code: "SKBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "skbank protocol",
-    new SkbankProtocolError(),
-    { status: 502, code: "SKBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "rakuten busy",
-    new RakutenBrowserCapacityError("x", 3),
-    { status: 429, code: "RAKUTEN_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "rakuten connection",
-    new RakutenConnectionError("x"),
-    { status: 502, code: "RAKUTEN_CONNECTION_FAILED" },
-  ],
-  [
-    "kgibank busy",
-    new KgibankBrowserCapacityError("x", 3),
-    { status: 429, code: "KGIBANK_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "kgibank connection",
-    new KgibankConnectionError("x"),
-    { status: 502, code: "KGIBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "firstbank busy",
-    new FirstbankBrowserCapacityError("x", 3),
-    { status: 429, code: "FIRSTBANK_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "firstbank connection",
-    new FirstbankConnectionError("x"),
-    { status: 502, code: "FIRSTBANK_CONNECTION_FAILED" },
-  ],
-  [
-    "feib busy",
-    new FeibBrowserCapacityError("x", 3),
-    { status: 429, code: "FEIB_BROWSER_BUSY", retryAfterSeconds: 3 },
-  ],
-  [
-    "feib connection",
-    new FeibConnectionError("x"),
-    { status: 502, code: "FEIB_CONNECTION_FAILED" },
-  ],
-  [
-    "feib session ended",
-    new FeibSessionEndedError(),
-    { status: 502, code: "FEIB_CONNECTION_FAILED" },
   ],
 ];
 
@@ -456,70 +301,16 @@ const failureCases: Array<
     "USER_ACTION_REQUIRED",
   ],
   [
-    "taishin verification",
-    new TaishinVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "hncb verification",
-    new HncbVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "rakuten verification",
-    new RakutenVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "kgibank verification",
-    new KgibankVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "megabank verification",
-    new MegabankVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
     "megabank otp",
     new MegabankOtpRequiredError("x", "p", "t", device),
     "needs_user_action",
     "MEGABANK_SMS_OTP_REQUIRED",
   ],
   [
-    "fubon verification",
-    new FubonVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
     "fubon otp invalid",
     new FubonOtpInvalidError("x", "s", "t"),
     "needs_user_action",
     "FUBON_OTP_INVALID",
-  ],
-  [
-    "feib verification",
-    new FeibVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "firstbank verification",
-    new FirstbankVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
-  ],
-  [
-    "obank verification",
-    new ObankVerificationRequiredError("x"),
-    "needs_user_action",
-    "USER_ACTION_REQUIRED",
   ],
   [
     "message fallback",

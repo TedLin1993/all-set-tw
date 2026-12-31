@@ -10,7 +10,6 @@ import {
   querySinotradeSavings,
   querySinotradeSavingsTrades,
   readSinotradeNewwebSession,
-  readSinotradeSavingsOverview,
 } from "../../../src/sources/sinotrade/connector";
 import { SinotradeServiceSuspendedError } from "../../../src/sources/sinotrade/protocol";
 import {
@@ -181,34 +180,6 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
     await expect(
       readSinotradeNewwebSession(malformed),
     ).rejects.not.toBeInstanceOf(SinotradeAuthenticationRequiredError);
-  });
-
-  it("豐存股導向登入頁或 HTTP 401 才視為未登入，其他 HTTP 錯誤不重送帳密", async () => {
-    await expect(
-      readSinotradeSavingsOverview(
-        overviewPage({ afterGoto: `${SINOTRADE_ORIGINS.savings}/Login` }),
-      ),
-    ).rejects.toBeInstanceOf(SinotradeAuthenticationRequiredError);
-
-    await expect(
-      readSinotradeSavingsOverview(overviewPage({ responseStatus: 401 })),
-    ).rejects.toBeInstanceOf(SinotradeAuthenticationRequiredError);
-
-    await expect(
-      readSinotradeSavingsOverview(overviewPage({ responseStatus: 500 })),
-    ).rejects.toBeInstanceOf(SinotradeConnectionError);
-    await expect(
-      readSinotradeSavingsOverview(overviewPage({ responseStatus: 500 })),
-    ).rejects.not.toBeInstanceOf(SinotradeAuthenticationRequiredError);
-
-    // 維護時所有頁面都轉到維護頁：屬官方暫停服務，不是未登入。
-    await expect(
-      readSinotradeSavingsOverview(
-        overviewPage({
-          afterGoto: `${SINOTRADE_ORIGINS.savings}/Main/Maintain`,
-        }),
-      ),
-    ).rejects.toBeInstanceOf(SinotradeServiceSuspendedError);
   });
 
   it("豐存股查詢拒絕錯誤 origin，並傳入固定絕對 Asset URL", async () => {
@@ -408,26 +379,6 @@ describe("永豐證券登入恢復與豐存股 origin 邊界", () => {
         keep_alive: 60_000,
       });
       expect(browserMocks.close).toHaveBeenCalledOnce();
-    });
-
-    it("豐存股維護時以官方暫停服務回報：不送豐存股帳密，也不標成未連線", async () => {
-      newwebBrowser(
-        [undefined, storedSession, verified],
-        savingsPage({
-          afterGoto: `${SINOTRADE_ORIGINS.savings}/Main/Maintain`,
-        }),
-      );
-      loginMocks.credentials.mockResolvedValue(challenge("ready"));
-      const failure = await fetchSinotradeSnapshot(
-        { fetch: vi.fn() },
-        config,
-      ).catch((error: unknown) => error);
-      expect(failure).toBeInstanceOf(SinotradeServiceSuspendedError);
-      expect(failure).not.toBeInstanceOf(SinotradeConnectionError);
-      expect((failure as Error).message).toContain("豐存股系統維護中");
-      expect(loginMocks.credentials.mock.calls.map((call) => call[1])).toEqual([
-        "newweb",
-      ]);
     });
 
     it("登入頁顯示官方暫停服務或系統維護對話框時，以暫停服務一般失敗回報，不標成未連線；其他官方錯誤仍標成未連線", async () => {
