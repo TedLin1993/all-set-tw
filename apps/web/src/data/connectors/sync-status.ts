@@ -1,11 +1,12 @@
+import { retiredConnectors } from "@taiwan-fin-hub/shared";
 import type { SyncJobRow } from "./types";
 
 export type SyncSourceStatus =
-  "unconfigured" | "needs_action" | "healthy" | "not_synced";
+  "unconfigured" | "needs_action" | "healthy" | "not_synced" | "retired";
 
 type SyncJobStatusInput = Pick<
   SyncJobRow,
-  "configured" | "lastStatus" | "lastSuccessAt"
+  "connectorId" | "configured" | "lastStatus" | "lastSuccessAt"
 >;
 
 export function getSyncSourceStatus(
@@ -13,6 +14,7 @@ export function getSyncSourceStatus(
   configured = job?.configured ?? false,
 ): SyncSourceStatus {
   if (!configured) return "unconfigured";
+  if (job && retiredConnectors[job.connectorId]) return "retired";
   if (job?.lastStatus === "failed" || job?.lastStatus === "needs_user_action")
     return "needs_action";
   return job?.lastSuccessAt ? "healthy" : "not_synced";
@@ -28,6 +30,8 @@ export function getSyncSourceStatusLabel(status: SyncSourceStatus) {
       return "需要處理";
     case "healthy":
       return "正常";
+    case "retired":
+      return "已停止服務";
   }
 }
 
@@ -37,8 +41,14 @@ export function isActionableSyncJob(
   return getSyncSourceStatus(job) === "needs_action";
 }
 
+/** 已設定且仍在服務的來源；已停止服務的來源不列入正常、需要處理與過期的統計。 */
 export function getConfiguredSyncJobs(jobs: SyncJobRow[]) {
-  return jobs.filter((job) => job.configured && job.scope === "all");
+  return jobs.filter(
+    (job) =>
+      job.configured &&
+      job.scope === "all" &&
+      !retiredConnectors[job.connectorId],
+  );
 }
 
 export function getActionableSyncJobs(jobs: SyncJobRow[]) {

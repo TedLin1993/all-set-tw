@@ -697,6 +697,14 @@ export const connectorCatalog = {
 
 export type ConnectorId = keyof typeof connectorCatalog;
 
+/**
+ * 已停止服務的來源與承接它的來源：不再同步，也不提供新增。
+ * catalog 項目須保留，既有資料才能繼續顯示名稱與分組。
+ */
+export const retiredConnectors: Partial<Record<ConnectorId, ConnectorId>> = {
+  skbank: "taishin",
+};
+
 /** 依 catalog 宣告順序排列的資料來源清單，供前端直接列出。 */
 export const connectorList = Object.values(connectorCatalog);
 

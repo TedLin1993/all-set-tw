@@ -1,6 +1,7 @@
 import type { Env } from "../../platform/env";
 import {
   connectorCatalog,
+  retiredConnectors,
   type ConnectorId,
   type SyncNotificationStatus,
 } from "@taiwan-fin-hub/shared";
@@ -19,6 +20,7 @@ import {
   releaseSyncJobLock,
 } from "../../db";
 import {
+  NeedsUserActionError,
   SyncAlreadyRunningError,
   isUserActionError,
   safeErrorMessage,
@@ -148,6 +150,13 @@ export async function startQueuedManualSync(
   if (!supportsQueuedManualSync(connectorId)) {
     throw new Error(
       `${connectorId} sync must be started through its durable Queue flow.`,
+    );
+  }
+  const successorId = retiredConnectors[connectorId];
+  if (successorId) {
+    const successorTitle = connectorCatalog[successorId].title;
+    throw new NeedsUserActionError(
+      `${connectorCatalog[connectorId].title}已併入${successorTitle}，不再同步，請改為連接${successorTitle}。`,
     );
   }
   const supportedScopes: readonly string[] =
