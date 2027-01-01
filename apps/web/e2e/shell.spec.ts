@@ -248,6 +248,28 @@ test("資產走勢可切換資產並選擇日期，沒有紀錄時使用之前�
 
   await chart.getByRole("button", { name: "回到最新" }).click();
   await expect(chart).toContainText("已選資產合計 目前 NT$3,500");
+
+  // 滑鼠預覽直接更新上方數字且不推動圖表，移開後恢復；已選日期不受影響。
+  await assets.click();
+  await toggle("存款");
+  await page.keyboard.press("Escape");
+  const plot = chart.locator('[data-slot="chart"]');
+  await plot.scrollIntoViewIfNeeded();
+  const before = (await plot.boundingBox())!;
+  await expect(async () => {
+    await page.mouse.move(before.x + 60, before.y + before.height / 2);
+    await page.mouse.move(before.x + 62, before.y + before.height / 2);
+    await expect(chart).toContainText("2025/03/07 的資產合計", {
+      timeout: 500,
+    });
+  }).toPass();
+  await expect(chart).toContainText("2025/03/07 的資產合計 NT$1,000");
+  await expect(chart).toContainText("投入成本 NT$900");
+  await expect(chart).toContainText("未實現損益 +NT$100");
+  await expect(date).toHaveValue("2026-07-15");
+  expect((await plot.boundingBox())!.y).toBe(before.y);
+  await assets.hover();
+  await expect(chart).toContainText("已選資產合計 目前 NT$3,000");
 });
 
 test("歷史月份按需載入，明細與分析共用月份，跨年後可回到本月", async ({

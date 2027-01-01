@@ -15,11 +15,7 @@
   import { moneyState } from "@/shared/state/money-visibility.svelte";
   import TabsList from "@/shared/ui/TabsList.svelte";
   import TabsTrigger from "@/shared/ui/TabsTrigger.svelte";
-  import {
-    ChartContainer,
-    ChartTooltip,
-    type ChartConfig,
-  } from "@/shared/ui/chart";
+  import { ChartContainer, type ChartConfig } from "@/shared/ui/chart";
   import { formatCompactTwd, formatCurrency } from "@/shared/format/financial";
   import {
     buildNetWorthChartData,
@@ -113,16 +109,24 @@
   const dateIndices = $derived(
     new Map(chartData.map((point, index) => [point.date, index])),
   );
-  /** 上方摘要與日期按鈕只跟著已選日期，不隨滑鼠預覽變動。 */
-  const shownIndex = $derived(
+  /** 已選日期；上下筆按鈕與日期欄位以此為準，不受滑鼠預覽影響。 */
+  const pinnedIndex = $derived(
     (pinnedDate ? dateIndices.get(pinnedDate) : undefined) ??
       chartData.length - 1,
   );
-  const shown = $derived(chartData[shownIndex]);
-  const showingLatest = $derived(shownIndex === chartData.length - 1);
-  /** 圖上的標記與分類圖例：預覽中的日期優先，否則為已選日期。 */
-  const selected = $derived(
-    chartData[(hoverPoint && dateIndices.get(hoverPoint.date)) ?? shownIndex],
+  const pinned = $derived(chartData[pinnedIndex]);
+  const pinnedLatest = $derived(pinnedIndex === chartData.length - 1);
+  const previewIndex = $derived(
+    hoverPoint ? dateIndices.get(hoverPoint.date) : undefined,
+  );
+  /** 上方摘要、圖上標記與分類圖例顯示的日期：預覽中的日期優先，否則為已選日期。 */
+  const shown = $derived(chartData[previewIndex ?? pinnedIndex]);
+  const showingLatest = $derived(shown?.date === latestDate);
+  /** 依最長的金額保留寬度，預覽時位數改變也不會讓版面換行。 */
+  const widestTotal = $derived(
+    chartData
+      .map((point) => formatCurrency(point.selectedTotal))
+      .reduce((a, b) => (b.length > a.length ? b : a), ""),
   );
   function selectDate(date: string | null) {
     dateNotice = "";
@@ -243,6 +247,20 @@
     };
   });
 
+  // 捲動或觸控被中斷時結束預覽；capture 可一併收到內層捲動容器的事件。
+  onMount(() => {
+    const endPreview = () => chart?.tooltip.hide();
+    window.addEventListener("scroll", endPreview, {
+      capture: true,
+      passive: true,
+    });
+    window.addEventListener("pointercancel", endPreview, { capture: true });
+    return () => {
+      window.removeEventListener("scroll", endPreview, true);
+      window.removeEventListener("pointercancel", endPreview, true);
+    };
+  });
+
   function toggleAsset(asset: NetWorthAssetType) {
     setIncludedAssets(
       includedAssets.includes(asset)
@@ -279,20 +297,6 @@
     return latestIsCurrent && date === latestDate ? "目前" : formatDate(date);
   }
 
-  /** 提示框的未實現損益：該日市值減投入成本；美股市值還沒進入走勢時不含美股。 */
-  function pnlFooter(data: unknown) {
-    const result = getStockUnrealizedPnl(data as NetWorthChartPoint);
-    if (!result) return null;
-    const { pnl, percent, excludesUnvalued } = result;
-    return {
-      label: excludesUnvalued ? "未實現損益（不含美股）" : "未實現損益",
-      value: moneyState.hidden
-        ? formatCurrency(pnl)
-        : `${pnl > 0 ? "+" : ""}${formatCurrency(pnl)}${percent === null ? "" : `（${pnl > 0 ? "+" : pnl < 0 ? "−" : ""}${Math.abs(percent).toFixed(1)}%）`}`,
-      class: pnl > 0 ? "text-moss" : pnl < 0 ? "text-coral" : "",
-    };
-  }
-
   function xValue(point: NetWorthChartPoint) {
     return new Date(`${point.date}T00:00:00`);
   }
@@ -311,16 +315,6 @@
     }).format(date);
   }
 </script>
-
-{#snippet chartTooltip()}
-  <ChartTooltip
-    focusedKey={activeFocus}
-    indicator={breakdown ? "line" : "dot"}
-    titleFormatter={(point) => pointLabel((point as NetWorthChartPoint).date)}
-    valueFormatter={(value) => formatCurrency(Number(value))}
-    footer={showCost ? pnlFooter : undefined}
-  />
-{/snippet}
 
 <section class="min-w-0 max-w-full" aria-label="資產走勢">
   <div class="grid gap-3 pb-3">
@@ -440,7 +434,7 @@
         <div
           class="flex max-w-md flex-wrap items-center justify-between gap-x-2 gap-y-1"
         >
-          <div class="min-w-0">
+          <div class="min-w-36">
             <p
               class="mb-1 flex items-baseline gap-1.5 text-caption text-subtle"
             >
@@ -453,7 +447,8 @@
               {#if !showingLatest}的資產合計{/if}
             </p>
             <p
-              class="text-2xl font-semibold tracking-tight tabular-nums sm:text-3xl"
+              class="text-2xl font-semibold tracking-tight tabular-nums after:invisible after:block after:h-0 after:overflow-hidden after:content-[attr(data-widest)] sm:text-3xl"
+              data-widest={widestTotal}
             >
               {formatCurrency(shown.selectedTotal)}
             </p>
@@ -464,13 +459,13 @@
                 type="button"
                 aria-label="上一筆資產紀錄"
                 class="grid size-11 place-items-center rounded-full enabled:hover:bg-ink/5 disabled:opacity-30"
-                disabled={shownIndex === 0}
-                onclick={() => selectDate(chartData[shownIndex - 1].date)}
+                disabled={pinnedIndex === 0}
+                onclick={() => selectDate(chartData[pinnedIndex - 1].date)}
                 ><ChevronLeft class="size-5" /></button
               >
               <!-- 透明的原生日期欄位蓋住整個按鈕，點任何位置都由瀏覽器開啟日期選擇器。 -->
               <div
-                class={`relative flex h-10 min-w-34 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-3 text-sm font-semibold tabular-nums focus-within:ring-2 focus-within:ring-ring ${showingLatest ? "border-border hover:bg-ink/5" : "border-steel bg-steel/10"}`}
+                class={`relative flex h-10 min-w-34 items-center justify-center gap-1.5 overflow-hidden rounded-lg border px-3 text-sm font-semibold tabular-nums focus-within:ring-2 focus-within:ring-ring ${pinnedLatest ? "border-border hover:bg-ink/5" : "border-steel bg-steel/10"}`}
               >
                 <CalendarDays class="size-4" aria-hidden="true" />
                 <span aria-hidden="true">{formatDate(shown.date)}</span>
@@ -480,17 +475,17 @@
                   class="absolute inset-0 size-full cursor-pointer text-base opacity-0 [&::-webkit-calendar-picker-indicator]:absolute [&::-webkit-calendar-picker-indicator]:inset-0 [&::-webkit-calendar-picker-indicator]:size-full [&::-webkit-calendar-picker-indicator]:cursor-pointer"
                   min={allChartData[0].date}
                   max={latest.date}
-                  value={shown.date}
+                  value={pinned.date}
                   onchange={({ currentTarget: input }) => {
                     // 鍵盤輸入年份途中會先出現超出範圍的日期，離開欄位時才處理。
                     if (!input.value || !input.validity.valid) return;
                     pickDate(input.value);
-                    input.value = shown.date;
+                    input.value = pinned.date;
                   }}
                   onblur={({ currentTarget: input }) => {
                     if (input.value && !input.validity.valid)
                       pickDate(input.value);
-                    input.value = shown.date;
+                    input.value = pinned.date;
                   }}
                 />
               </div>
@@ -498,8 +493,8 @@
                 type="button"
                 aria-label="下一筆資產紀錄"
                 class="grid size-11 place-items-center rounded-full enabled:hover:bg-ink/5 disabled:opacity-30"
-                disabled={showingLatest}
-                onclick={() => selectDate(chartData[shownIndex + 1].date)}
+                disabled={pinnedLatest}
+                onclick={() => selectDate(chartData[pinnedIndex + 1].date)}
                 ><ChevronRight class="size-5" /></button
               >
             </div>
@@ -507,7 +502,7 @@
         </div>
         {#if comparison}
           <div
-            class="mt-1 flex min-h-9 flex-wrap items-center gap-x-2 text-sm text-subtle"
+            class="mt-1 flex min-h-14 flex-wrap content-start items-center gap-x-2 text-sm text-subtle sm:min-h-9"
             title={`${pointLabel(comparison.previousDate)} → ${pointLabel(comparison.currentDate)}`}
           >
             <span>
@@ -534,7 +529,7 @@
             >
               {changeLabel(comparison.changeValue, comparison.changePercent)}
             </span>
-            {#if !showingLatest}
+            {#if !pinnedLatest}
               <button
                 type="button"
                 class="min-h-9 cursor-pointer px-1 font-semibold text-steel underline underline-offset-4"
@@ -543,11 +538,21 @@
             {/if}
           </div>
         {/if}
-        <p role="status" class="text-caption text-subtle">{dateNotice}</p>
+        <p
+          role="status"
+          class={`text-caption text-subtle ${previewIndex === undefined ? "" : "opacity-0"}`}
+        >
+          {dateNotice}
+        </p>
         {#if showCost}
           <dl class="mt-3 flex max-w-md flex-wrap gap-x-3 gap-y-2 tabular-nums">
             <div class="flex-1">
               <dt class="flex items-center text-caption text-subtle">
+                <span
+                  class="mr-1.5 w-4 border-t-2 border-dashed"
+                  style={`border-color:${chartConfig.stockCost.color}`}
+                  aria-hidden="true"
+                ></span>
                 投入成本
                 {#if costIncludesUnvalued}
                   <Popover.Root>
@@ -581,7 +586,7 @@
               </dd>
             </div>
             <div class="flex-1">
-              <dt class="text-caption text-subtle">
+              <dt class="whitespace-nowrap text-caption text-subtle">
                 未實現損益{shownPnl?.excludesUnvalued ? "（不含美股）" : ""}
               </dt>
               {#if shownPnl}
@@ -625,12 +630,11 @@
           data={chartData}
           x={xValue}
           series={chartSeries}
-          padding={{ top: 16, right: 18, bottom: 28, left: 48 }}
+          padding={{ top: 20, right: 18, bottom: 28, left: 48 }}
           yBaseline={null}
           yNice={true}
           axis={true}
           grid={false}
-          tooltip={chartTooltip}
           props={{
             xAxis: {
               format: formatAxisDate,
@@ -647,19 +651,32 @@
             highlight: { points: true, lines: true },
           }}
         >
+          <!-- 預覽數字直接顯示在上方摘要；空的 snippet 用來取代函式庫預設的提示框。 -->
+          {#snippet tooltip()}{/snippet}
           {#snippet marks({ context })}
-            {#if !hoverPoint && selected.date !== latestDate}
-              {@const x = context.xScale(xValue(selected))}
-              <line
-                x1={x}
-                x2={x}
-                y1={0}
-                y2={context.height}
-                stroke="var(--color-steel)"
-                stroke-dasharray="4 3"
-                opacity="0.5"
-                pointer-events="none"
-              />
+            {#if previewIndex !== undefined || !pinnedLatest}
+              {@const x = context.xScale(xValue(shown))}
+              {#if previewIndex === undefined}
+                <line
+                  x1={x}
+                  x2={x}
+                  y1={0}
+                  y2={context.height}
+                  stroke="var(--color-steel)"
+                  stroke-dasharray="4 3"
+                  opacity="0.5"
+                  pointer-events="none"
+                />
+              {/if}
+              <!-- 靠近左右邊緣時往內移，避免日期超出圖表。 -->
+              <text
+                x={Math.min(Math.max(x, 0), context.width - 18)}
+                y={-7}
+                text-anchor="middle"
+                class="fill-steel text-xs font-semibold tabular-nums"
+                aria-hidden="true"
+                pointer-events="none">{pointLabel(shown.date)}</text
+              >
             {/if}
             {#if !breakdown}
               <defs>
@@ -686,8 +703,8 @@
                 }}
               />
               <circle
-                cx={context.xScale(xValue(selected))}
-                cy={context.yScale(selected.selectedTotal)}
+                cx={context.xScale(xValue(shown))}
+                cy={context.yScale(shown.selectedTotal)}
                 r="4"
                 fill="var(--color-selectedTotal)"
                 stroke="var(--color-paper)"
@@ -706,7 +723,7 @@
             {/if}
             {#if breakdown}
               {#each selectedSeries as series (series.key)}
-                {@const value = selected[series.key]}
+                {@const value = shown[series.key]}
                 <g
                   opacity={activeFocus && activeFocus !== series.key ? 0.2 : 1}
                 >
@@ -718,7 +735,7 @@
                   />
                   {#if value !== undefined}
                     <circle
-                      cx={context.xScale(xValue(selected))}
+                      cx={context.xScale(xValue(shown))}
                       cy={context.yScale(value)}
                       r="4"
                       fill={`var(--color-${series.key})`}
@@ -739,7 +756,7 @@
           aria-label="分類資產圖例"
         >
           {#each selectedSeries as item (item.key)}
-            {@const value = selected[item.key]}
+            {@const value = shown[item.key]}
             <button
               type="button"
               aria-pressed={activeFocus === item.key}
