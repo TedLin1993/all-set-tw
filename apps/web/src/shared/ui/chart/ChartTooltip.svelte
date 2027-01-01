@@ -10,21 +10,12 @@
     titleFormatter,
     valueFormatter = (value: unknown) => String(value ?? ""),
     hideItemLabel = false,
-    focusedKey = null,
-    indicator = "dot",
-    footer,
   }: {
-    /** 由該點資料算出的附加列（例如市值減成本的損益）；回傳 null 時不顯示。 */
-    footer?: (
-      data: unknown,
-    ) => { label: string; value: string; class?: string } | null;
     class?: string;
     labelFormatter?: (value: unknown) => string;
     titleFormatter?: (data: unknown, header: unknown) => string;
     valueFormatter?: (value: unknown, key: string) => string;
     hideItemLabel?: boolean;
-    focusedKey?: string | null;
-    indicator?: "dot" | "line";
   } = $props();
 
   const chart = useChart();
@@ -47,9 +38,6 @@
   });
   const visibleSeries = $derived(
     context.tooltip.series.filter((series) => series.visible),
-  );
-  const footerItem = $derived(
-    footer && context.tooltip.data ? footer(context.tooltip.data) : null,
   );
   const header = $derived(
     context.tooltip.data ? context.x(context.tooltip.data) : undefined,
@@ -75,17 +63,13 @@
         <div
           class={cn(
             "grid items-center gap-2",
-            focusedKey && focusedKey !== series.key ? "opacity-35" : "",
             hideItemLabel
               ? "grid-cols-[auto_auto] justify-between"
               : "grid-cols-[auto_minmax(0,1fr)_auto]",
           )}
         >
           <span
-            class={cn(
-              "shrink-0 rounded-sm",
-              indicator === "line" ? "h-0.5 w-3" : "size-2.5",
-            )}
+            class="size-2.5 shrink-0 rounded-sm"
             style={`background-color: ${color}`}
           ></span>
           {#if !hideItemLabel}<span class="text-ink/55"
@@ -97,15 +81,5 @@
         </div>
       {/each}
     </div>
-    {#if footerItem}
-      <div
-        class="flex items-center justify-between gap-2 border-t border-ink/10 pt-1.5"
-      >
-        <span class="text-ink/55">{footerItem.label}</span>
-        <span class={cn("font-semibold tabular-nums", footerItem.class)}
-          >{footerItem.value}</span
-        >
-      </div>
-    {/if}
   </div>
 </TooltipPrimitive.Root>
