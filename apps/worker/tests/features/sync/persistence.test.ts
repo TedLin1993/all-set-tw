@@ -2143,6 +2143,22 @@ describe("同步資料完整性（隔離 D1）", () => {
               },
             ],
           },
+          {
+            // 沒有定存的銀行會回傳一筆全空的佔位資料。
+            bankId: "999",
+            tspTimeAccounts: [
+              {
+                accountNo: "",
+                receiptNo: "",
+                accountType: "",
+                currency: "",
+                amount: "",
+                valueDate: "",
+                maturityDate: "",
+                isShow: true,
+              },
+            ],
+          },
         ],
       },
     });
