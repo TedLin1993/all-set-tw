@@ -7,7 +7,7 @@
   import type { MobileSettingsView, View } from "@/app/types";
   import { exchangeRatesQuery } from "@/data/assets/queries";
   import { classificationRulesQuery } from "@/data/classification/queries";
-  import { connectorList } from "@taiwan-fin-hub/shared";
+  import { connectorList, retiredConnectors } from "@taiwan-fin-hub/shared";
   import { syncJobsQuery } from "@/data/connectors/queries";
   import {
     getActionableSyncJobs,
@@ -27,6 +27,7 @@
   import MobileMore from "./components/MobileMore.svelte";
   import AddSourceDialog from "./components/AddSourceDialog.svelte";
   import SourceRow from "./components/SourceRow.svelte";
+  import RetiredConnector from "./connectors/RetiredConnector.svelte";
   import { formatSyncSchedule } from "./model/schedule";
   import {
     groupSourcesByStatus,
@@ -449,21 +450,31 @@
               <div
                 class="min-w-0 rounded-xl border border-border bg-card p-4 shadow-xs md:rounded-none md:border-0 md:bg-transparent md:p-0 md:shadow-none"
               >
-                {#await loadPanel("connector")}
-                  {@render panelLoading()}
-                {:then module}
-                  {@const ConnectorPanel = module.default}
-                  {#key activeConnector}<ConnectorPanel
-                      {api}
-                      connectorId={activeConnector}
-                      {demoMode}
-                      title={selectedSource?.title ?? "連接器"}
-                      embedded
-                      onUnlinked={() => navigate("data-sources")}
-                    />{/key}
-                {:catch}
-                  {@render panelError()}
-                {/await}
+                {#if retiredConnectors[activeConnector]}
+                  <RetiredConnector
+                    {api}
+                    connectorId={activeConnector}
+                    successorId={retiredConnectors[activeConnector]!}
+                    job={sourceGroups.jobById.get(activeConnector)}
+                    {demoMode}
+                    {openConnector}
+                    onUnlinked={() => navigate("data-sources")}
+                  />
+                {:else}{#await loadPanel("connector")}
+                    {@render panelLoading()}
+                  {:then module}
+                    {@const ConnectorPanel = module.default}
+                    {#key activeConnector}<ConnectorPanel
+                        {api}
+                        connectorId={activeConnector}
+                        {demoMode}
+                        title={selectedSource?.title ?? "連接器"}
+                        embedded
+                        onUnlinked={() => navigate("data-sources")}
+                      />{/key}
+                  {:catch}
+                    {@render panelError()}
+                  {/await}{/if}
               </div>
             {:else}
               <div class="grid min-h-[480px] place-items-center text-center">
@@ -917,7 +928,9 @@
 
 <AddSourceDialog
   bind:open={addSourceOpen}
-  sources={sourceGroups.available}
+  sources={sourceGroups.available.filter(
+    (source) => !retiredConnectors[source.id],
+  )}
   connectedCount={linkedSources.length}
   onSelect={pickNewSource}
   onSelectedClose={focusConnectorDetail}

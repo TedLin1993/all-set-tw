@@ -125,7 +125,7 @@ npm run verify:web
 
 ### 最近一次排程同步
 
-`LatestSyncReportCard` 顯示「最近一次排程同步」。成功時預設收合為一行摘要，異常時自動展開並列出未更新的來源及狀態。同一批次重新讀取時保留展開狀態，換批次或手動修復後重新判斷。點選「查看各資料來源」才載入並列出各來源本次活動。
+`LatestSyncReportCard` 顯示「最近一次排程同步」。成功時預設收合為一行摘要，異常時自動展開並列出未更新的來源及狀態，點選來源可直接開啟該連接器的詳情。同一批次重新讀取時保留展開狀態，換批次或手動修復後重新判斷。點選「查看各資料來源」才載入並列出各來源本次活動。
 來源依 `compareConnectorOrder` 按 catalog 順序排列，與資料來源頁一致。
 `SyncActivityDetails` 展示該次同步的活動名稱、標記與原幣金額；來源區塊展開時以一次
 `GET /api/sync-reports/:batchId/activities` 載入全部來源明細並支援重試。
@@ -295,6 +295,7 @@ NT$10（`INVESTMENT_DUST_THRESHOLD_TWD`，與後端加密貨幣同步共用）�
 各組維持 catalog 順序；分組規則集中在 `features/settings/model/sources.ts`。
 來源的副標題是由 catalog `capabilities` 產生的支援範圍標籤（例如「存款・信用卡・貸款」），不另維護手寫說明；
 交易明細、餘額快照與淨值歷史為共有資料，不列標籤。
+已停止服務的來源（`retiredConnectors`）若已設定，仍列在「已連接」並標示「已停止服務」，詳情改用 `RetiredConnector`，不列入同步狀態統計；未設定時不出現在選擇器。
 尚未設定的來源只出現在「新增資料來源」選擇器（`AddSourceDialog`），依發票與證券、銀行、加密貨幣分組並可搜尋；
 選擇後沿用 `ConnectorPanel` 的設定流程，首次儲存設定後才移入已連接清單。
 桌面版為左側清單、右側詳情；手機版點選來源後以詳情取代清單，並提供返回清單的按鈕。選取來源時網址更新為 `#/data-sources/<connectorId>`，重新整理會保留目前來源。

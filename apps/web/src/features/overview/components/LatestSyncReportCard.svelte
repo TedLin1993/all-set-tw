@@ -4,6 +4,7 @@
   import SyncActivityDetails from "./SyncActivityDetails.svelte";
   import {
     ChevronDown,
+    ChevronRight,
     CircleCheckBig,
     RefreshCw,
     TriangleAlert,
@@ -11,6 +12,7 @@
   import {
     connectorCatalog,
     compareConnectorOrder,
+    type ConnectorId,
     type ScheduledSyncReport,
   } from "@taiwan-fin-hub/shared";
   import { syncReportActivitiesQuery } from "@/data/sync-reports/queries";
@@ -26,10 +28,12 @@
   let {
     report,
     api,
+    openConnector,
     loading = false,
   }: {
     report: ScheduledSyncReport | null | undefined;
     api: ApiClient;
+    openConnector: (id: ConnectorId) => void;
     loading?: boolean;
   } = $props();
 
@@ -246,14 +250,43 @@
           {#if issues.length}
             <ul
               aria-label="未更新的資料來源"
-              class="divide-y divide-amber-200 rounded-lg bg-amber-50 px-3 text-amber-900"
+              class="mt-2 grid gap-2 md:mt-0 md:grid-cols-2"
             >
               {#each issues as source (source.connectorId)}
-                <li class="flex items-center justify-between gap-3 py-2">
-                  <span>{connectorCatalog[source.connectorId].title}</span>
-                  <span class="shrink-0 font-semibold"
-                    >{sourceStatusLabel(source.status)}</span
+                <li class="min-w-0">
+                  <button
+                    type="button"
+                    class="group flex min-h-14 w-full items-center gap-3 rounded-xl border border-border bg-card px-3 py-2.5 text-left transition hover:border-ink/20 hover:bg-muted/50"
+                    onclick={() => openConnector(source.connectorId)}
                   >
+                    <span
+                      class="flex size-8 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-700"
+                    >
+                      <TriangleAlert class="size-4" aria-hidden="true" />
+                    </span>
+                    <span class="min-w-0 flex-1">
+                      <span
+                        class="block truncate text-caption font-semibold text-ink"
+                        >{connectorCatalog[source.connectorId].title}</span
+                      >
+                      <span class="mt-0.5 block text-xs text-subtle"
+                        >{source.status === "needs_user_action"
+                          ? "需要處理後才能繼續同步"
+                          : "同步失敗，沿用上次資料"}</span
+                      >
+                    </span>
+                    <span
+                      class="flex shrink-0 items-center gap-1 text-xs font-semibold text-steel"
+                    >
+                      {source.status === "needs_user_action"
+                        ? "前往處理"
+                        : "查看原因"}
+                      <ChevronRight
+                        class="size-3.5 transition group-hover:translate-x-0.5"
+                        aria-hidden="true"
+                      />
+                    </span>
+                  </button>
                 </li>
               {/each}
             </ul>

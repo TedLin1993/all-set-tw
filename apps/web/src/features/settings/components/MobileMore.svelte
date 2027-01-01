@@ -22,6 +22,7 @@
   import { connectorList } from "@taiwan-fin-hub/shared";
   import {
     getActionableSyncJobs,
+    getConfiguredSyncJobs,
     getHealthySyncJobs,
     getPendingSyncJobs,
   } from "@/data/connectors/sync-status";
@@ -51,9 +52,7 @@
     openConnector: (id: ConnectorId) => void;
   } = $props();
   const sources = connectorList;
-  const configuredSources = $derived(
-    jobs.filter((job) => job.configured && job.scope === "all"),
-  );
+  const configuredSources = $derived(getConfiguredSyncJobs(jobs));
   const customRuleCount = $derived(
     rules.filter((rule) => !rule.isSystem).length,
   );

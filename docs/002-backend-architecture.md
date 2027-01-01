@@ -670,6 +670,7 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 ### 背景手動同步
 
 一般銀行的手動同步以 `manual_sync_runs` 保存狀態，不依附發起的 HTTP request。電子發票與集保使用各自的分段流程，不建立這種 run。
+`retiredConnectors` 列出的來源已停止服務，不建立 run，直接回 `USER_ACTION_REQUIRED` 並提示改連承接的來源。
 
 - 不帶使用者輸入的 `POST /api/connectors/<id>/sync` 由 `startQueuedManualSync` 建立或取得該來源唯一的 queued／running run，enqueue `run-manual-sync` 後回傳 202 與 run ID。訊息只帶 run ID，不含憑證、OTP、驗證碼或 session。Enqueue 失敗時以 `cancelQueuedManualSync` 結案並回報錯誤。
 - 帶驗證碼、OTP、中信驗證動作或國泰 `otpChannel` 的接續同步，仍在 request 內以 `withManualSyncLock` 執行，因為這些輸入必須接回同一次登入，且不能放進 Queue 訊息。

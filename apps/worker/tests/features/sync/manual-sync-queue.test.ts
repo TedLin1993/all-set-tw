@@ -97,6 +97,24 @@ describe("背景手動同步（隔離 D1）", () => {
       .run();
   }
 
+  it("已停止服務的來源拒絕手動同步並提示承接的銀行，不排入 Queue", async () => {
+    await insertSyncJob("skbank", 0);
+    const send = vi.fn();
+    const response = await syncRoutes.request(
+      "/connectors/skbank/sync",
+      { method: "POST" },
+      { ...env, SYNC_QUEUE: { send } } as unknown as Env,
+    );
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({
+      error: {
+        code: "USER_ACTION_REQUIRED",
+        message: expect.stringContaining("台新銀行"),
+      },
+    });
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("沒有輸入的手動同步回 202 並只排入一次；帶驗證碼的接續在 request 內完成", async () => {
     const send = vi.fn().mockResolvedValue(undefined);
     const queueEnv = { ...env, SYNC_QUEUE: { send } } as unknown as Env;
