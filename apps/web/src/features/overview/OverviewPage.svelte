@@ -876,6 +876,7 @@
       {api}
       report={latestSyncReport.data}
       loading={latestSyncReport.isPending}
+      openConnector={(id) => navigate("data-sources", id)}
     />
   </div>
 {/if}
