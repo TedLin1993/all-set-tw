@@ -772,8 +772,13 @@ export function normalizeTdccSnapshot(input: {
     if (info.execStatue !== undefined && info.execStatue !== "0000") {
       failedBankBalanceBankIdSet.add(info.bankId);
     }
+    // 沒有定存的銀行可能回傳一筆帳號、存單號碼與金額皆為空的佔位資料，不可建立帳戶。
     const visibleTimeAccounts = (info.tspTimeAccounts ?? []).filter(
-      (account) => account.isShow !== false,
+      (account) =>
+        account.isShow !== false &&
+        [account.accountNo, account.receiptNo, account.amount].some((value) =>
+          stringField(value),
+        ),
     );
     // 無 receiptNo 時一律將起息日與到期日放進 sourceId（不含金額與序號）；
     // 同一組起息日與到期日仍有多筆可見定存時，以十進位整數加總為單一帳戶並保留原始明細，
