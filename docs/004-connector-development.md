@@ -103,7 +103,7 @@ Schema 需要涵蓋同步期間會持久化的 secret state，否則 Zod parse �
 - `sourceId` 必須在重複同步間穩定。一般交易不得使用本次同步時間產生 ID。
 - `BankBalanceSnapshot.accountId`、`BankTransaction.accountId` 與 `CreditCardBill.accountId` 必須等於對應 `BankAccount.sourceId`。
 - 日期使用 ISO 8601；帳單期間使用 `YYYY-MM`；幣別使用大寫代碼。
-- 存款帳戶名稱：銀行提供帳戶種類、別名或暱稱時，以 `sources/deposit-account-name.ts` 的 `depositAccountName` 組成「名稱 末四碼 xxxx」，方便分辨同銀行的多個帳戶；沒有名稱時沿用各來源的預設名稱。API 顯示層（`features/bank/display.ts`）只保留名稱與末碼以空格分隔、且末碼與 sourceId 帳號結尾一致的名稱（定存也不再重複附加末碼），其他名稱改顯示 sourceId 推得的「末四碼／末五碼 xxxx」。目前使用的欄位：台新 `accountTypeName`／`ACCT_TYPE_NAME`、永豐 `AcctText`、國泰 `accountTypeName`、玉山 `alias`、中信 `accountNickName`、兆豐 `NAME`、華南帳戶類別、第一銀行暱稱、新光暱稱或產品名、凱基暱稱或帳戶類別、王道 `aliasName`／`accountName`／`productName`（名稱可能帶完整帳號，先移除 6 碼以上數字再組合）；富邦、遠東商銀沿用既有「類別 末四碼」名稱；彰化銀行為固定的「新臺幣活存／外幣活存 幣別 末四碼」；集保使用 `accountType`，沒有帳戶種類時只顯示「末四碼 xxxx」，不使用末五碼。
+- 存款帳戶名稱：銀行提供帳戶種類、別名或暱稱時，以 `sources/deposit-account-name.ts` 的 `depositAccountName` 組成「名稱 末四碼 xxxx」，方便分辨同銀行的多個帳戶；沒有名稱時沿用各來源的預設名稱。API 顯示層（`features/bank/display.ts`）只保留名稱與末碼以空格分隔、且末碼與 sourceId 帳號結尾一致的名稱（定存也不再重複附加末碼），其他名稱改顯示 sourceId 推得的「末四碼／末五碼 xxxx」。目前使用的欄位：台新 `accountTypeName`／`ACCT_TYPE_NAME`、永豐 `AcctText`、國泰 `accountTypeName`、玉山 `alias`、中信 `accountNickName`、兆豐 `NAME`、華南帳戶類別、第一銀行暱稱、凱基暱稱或帳戶類別、王道 `aliasName`／`accountName`／`productName`（名稱可能帶完整帳號，先移除 6 碼以上數字再組合）；富邦、遠東商銀沿用既有「類別 末四碼」名稱；彰化銀行為固定的「新臺幣活存／外幣活存 幣別 末四碼」；集保使用 `accountType`，沒有帳戶種類時只顯示「末四碼 xxxx」，不使用末五碼。
 - 貸款帳戶名稱：各來源一律以 `sources/loan-account-name.ts` 的 `loanAccountName` 依 `loanCategory` 組成「信用貸款／房屋貸款／其他貸款 末四碼 xxxx」（分類未知為「貸款」，缺末四碼時只顯示分類），不使用銀行自帶的產品名稱；銀行產品名稱如需保留，寫入 `raw.productName`。
 - `BankTransaction.authorizedAt` 與 `Invoice.invoiceDate`：來源只有日期時使用 `YYYY-MM-DD`；來源確實提供時間時使用含明確時區的 ISO timestamp。不得以補上的午夜或同步時間假造交易時間；台灣來源未標時區的交易時間以 `+08:00` 解讀。
 - 補充交易時間時須保留既有 `sourceId` 算法；`postedDate` 維持入帳日期用途。未入帳轉已入帳或重新同步只提供日期時，須保留同筆交易原有的可靠時間。
@@ -111,7 +111,7 @@ Schema 需要涵蓋同步期間會持久化的 secret state，否則 Zod parse �
   - 共用帳戶名稱不得使用其中一張卡的卡名或末四碼。
   - 目前中信、台新、永豐填卡名與末四碼：中信對照 `cardDataList`；台新取 `cardname`／`order` 去除遮蔽卡號後的文字，同一末四碼出現不同名稱時不填，已入帳沿用同卡名稱；永豐取每筆交易自帶的 `CardName`／`CARDNAME`，但帳單繳款（`自扣`／`繳款`）可能掛在任一張卡下，兩個欄位都不填。
   - 玉山、兆豐、華南、第一銀行、富邦、遠東商銀、彰化銀行只填末四碼；繳款等不帶卡號的列留空。
-  - 國泰、新光的交易資料沒有卡號，未填。
+  - 國泰的交易資料沒有卡號，未填。
 - 支出與負債為負，退款與入帳為正。
 - `raw` 只能保留遮罩或白名單資料，主要功能不得依賴 raw shape。
 - 存款帳戶因銀行明確回覆無查詢權限而只同步餘額時，設定 `BankAccount.transactionsUnavailableReason = "no_permission"`；查詢失敗或回應不完整時不得以此代替錯誤。每次同步都會覆寫，查得到明細時保持 `undefined`，讓權限恢復後自動清除。
@@ -135,7 +135,7 @@ Schema 需要涵蓋同步期間會持久化的 secret state，否則 Zod parse �
 - 帳單剩餘應繳是當期帳單扣除已繳後仍待繳的金額；溢繳可為負數。繳款狀態與 `noPaymentNeeded` 仍只依當期帳單判斷。
 - 未出帳總額是已入帳但尚未結帳的消費淨額，退款與回饋保留正負號；不含繳款，避免與帳單已繳金額重複扣除；也不含即時授權（待入帳）。
 - 優先採用銀行的官方未出帳總額；銀行沒有總額時，只能加總本次回應的完整未出帳明細，不得累加本機歷史交易。任一部分無法確認時不建立快照，不把未知部分當成 0。
-- 各來源只負責解析這兩個金額；國泰、新光沒有未出帳資料，遠東商銀改用額度頁「已使用額度」，見各來源說明。
+- 各來源只負責解析這兩個金額；國泰沒有未出帳資料，遠東商銀改用額度頁「已使用額度」，見各來源說明。
 
 ## 信用卡交易階段與共用配對
 
@@ -169,7 +169,7 @@ Migration `0091` 一次性合併已共存的中信舊帳單副本、永豐與華
 並在帳單 `raw.unbilledSourceIds` 記住已合併的原未出帳識別，避免結帳重送復活或誤吞同日仍在未出帳的新消費；
 台北富邦未出帳與帳單天生共用 `sourceId`，改設 `mergeAcrossIds: false` 僅做同 ID 更新與防降級保護，不跨 ID 合併。
 既有 D1 中這四家殘留的舊版 `pending` 未出帳列由 migration `0081_unify_unbilled_card_posted.sql` 升級為 `posted`；兩端皆已連結發票時保留不合併。
-國泰、遠東商銀、彰化銀行目前只有帳單消費明細，新光只有信用卡摘要／帳單，沒有即時授權或未出帳消費 feed，因此不新增配對入口。
+國泰、遠東商銀、彰化銀行目前只有帳單消費明細，沒有即時授權或未出帳消費 feed，因此不新增配對入口。
 
 `card-authorization-write.ts` 共用配對、補可靠時刻與分類／計算偏好／發票移轉，與金融資料
 promotion 放在同一 D1 batch，沿用來源的 lock 與設定版本 guard。正式交易的既有決定優先，
@@ -470,7 +470,7 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 
 ### 新光銀行
 
-新光銀行已於 2027-01-01 併入台新銀行，網銀與 App 停止服務。來源列於 catalog 的 `retiredConnectors`，排程由 migration 0097 關閉，手動同步一律拒絕；catalog 項目、銀行代碼 `103` 與既有資料保留，歷史紀錄才能正常顯示。
+新光銀行已於 2027-01-01 併入台新銀行，網銀與 App 停止服務。來源列於 catalog 的 `retiredConnectors`，排程由 migration 0097 關閉，同步程式已移除，手動與排程同步一律回覆改連台新；catalog 項目、設定格式、銀行代碼 `103` 與既有資料保留，歷史紀錄才能正常顯示，也能解除連結。
 
 轉入台新的帳戶會換新帳號，無法逐一對應，台新也不回傳合併前的交易。台新同步寫入時由 `sources/taishin/skbank-transfer.ts` 停用舊的新光帳戶：
 
@@ -478,14 +478,6 @@ Email 驗證與部署環境的同步尚未驗證。網銀的「信任此瀏覽�
 - 有餘額的帳戶從台新帳戶首次出現時寫入零餘額快照，並從當天重算存款走勢；交易、帳單與較早的餘額不變。
 - 有餘額的定存與有欠款的信用卡保留不動，因為無法確認台新是否已接手。
 - 台新把轉入的餘額記成「新光轉籍」交易，預設不計入收支。
-
-以下是停止服務前的行為。
-
-行動銀行請求失敗時顯示操作步驟與可確認的原因，例如連線逾時、HTTP 狀態或銀行明確回報維護。查詢遭拒只附符合格式的 MB 代碼，不向使用者轉送原始回應。
-
-資產總覽 `HasValidCreditCard: false` 時不查詢信用卡 API，仍同步臺外幣存款與交易；未知的旗標型別視為協定錯誤。
-
-信用卡 `RemainingDue` 回傳 `NA` 時視為欠款金額未提供，仍同步帳戶與歷史帳單，但不建立本次信用卡餘額快照，也不推算已繳金額或繳清狀態；既有快照保留原時間。其他無法辨識的欠款文字仍使同步失敗。
 
 ### 王道銀行
 

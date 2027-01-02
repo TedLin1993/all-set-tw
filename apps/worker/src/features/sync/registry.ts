@@ -68,7 +68,6 @@ import {
 } from "../../sources/cathaybk/sync";
 import { syncCtbc } from "../../sources/ctbc/sync";
 import type { CtbcSyncOverrides } from "../../sources/ctbc/mobile-api";
-import { syncSkbank } from "../../sources/skbank/sync";
 import { syncUbot } from "../../sources/ubot/sync";
 import { syncBinance } from "../../sources/binance/sync";
 import { syncMax } from "../../sources/max/sync";
@@ -78,6 +77,7 @@ import {
   syncNextbank,
   prepareNextbankCaptchaSession,
 } from "../../sources/nextbank/sync";
+import { retiredConnectorError } from "./errors";
 import { SYNC_SCOPE_ALL, type SyncOutcome, type SyncScope } from "./types";
 import type { SyncEnv } from "./execution";
 import { withManualChallengeLock } from "./manual-challenge";
@@ -267,7 +267,7 @@ export const connectorRuntimeRegistry: Record<
     },
   },
   skbank: {
-    run: (env, trigger) => syncSkbank(env, trigger),
+    run: () => Promise.reject(retiredConnectorError("skbank", "taishin")),
   },
   sinopac: {
     run: (env, trigger, _scope, overrides) =>
