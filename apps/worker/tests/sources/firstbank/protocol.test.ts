@@ -349,4 +349,13 @@ describe("第一銀行信用卡帳單繳款", () => {
       ["7890", -50],
     ]);
   });
+
+  it("繳款格式變更時不列出含驗證字樣或長數字的欄位名稱", () => {
+    expect(() =>
+      parseCardData(
+        [],
+        [{ PayDate: "invalid", Amount: 1, OTP: "N", [CARD_NUMBER]: {} }],
+      ),
+    ).toThrow("（第 1 筆；keys=Amount,PayDate; date=missing; amount=ok）");
+  });
 });

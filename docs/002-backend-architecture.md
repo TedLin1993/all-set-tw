@@ -703,6 +703,8 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 
 - 連線層錯誤以 `bank-error.ts` 的 `safeTransportDetail` 附上去識別的底層訊息。
 - 應為 JSON 卻無法解析時，以 `nonJsonReason` 說明收到的是空白內容、維護頁、拒絕連線頁或其他網頁（只附網頁標題，不含內文）。
+- 欄位缺少或格式不符時，以 `format-error.ts` 的 `fieldFailure`（逐欄解析）、`schemaFailure`（Zod）或 `missingColumns`（網頁表格）指出欄位名稱與實際型別；字串只附去識別的字元形狀（例如 `"9999/99/99"`），不輸出任何實際值。缺少欄位時列出同層的欄位名稱，方便判斷是否改名。
+- 未預期的程式錯誤以 `unexpectedErrorDetail` 附上錯誤類型；只有執行環境產生的 `TypeError`、`RangeError` 與 `ReferenceError` 附上訊息，其他錯誤訊息可能夾帶回應內容。
 
 連不上銀行主機時（瀏覽器連線遭重設或登入頁從未回應、Worker 收到 Cloudflare 產生的 HTTP 521–523），暫停服務與限制境外連線的現象相同，無法分辨，因此以 `sources/bank-error.ts` 的 `BANK_UNREACHABLE_HINT` 並列兩種可能，並保留連線錯誤代碼或 HTTP 狀態供查證。銀行有回應時不加這段提示；回應本身就是未說明原因的拒絕連線頁，或不斷重新導向（永豐）時除外。
 

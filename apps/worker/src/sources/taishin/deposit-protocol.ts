@@ -1,3 +1,4 @@
+import { schemaFailure, valueShape } from "../format-error";
 import { depositAccountName } from "../deposit-account-name";
 import forge from "node-forge";
 import { z } from "zod";
@@ -228,7 +229,9 @@ function checked<T>(
       : `台新存款${label}格式已改變。`;
     const detail = first
       ? `（${first.path}：${first.code}，預期 ${first.expected}，收到 ${first.received}${first.shape ? `，形狀 ${first.shape}` : ""}。）`
-      : "";
+      : diagnostics
+        ? ""
+        : schemaFailure(parsed.error, value);
     throw new TaishinDepositProtocolError(message + detail, false, diagnostics);
   }
   return parsed.data;
@@ -422,7 +425,9 @@ function amount(value: string | number) {
       ? String(value)
       : plainText(value).replaceAll(",", "");
   if (!/^[+-]?\d+(?:\.\d+)?$/.test(text) || !Number.isFinite(Number(text)))
-    throw new TaishinDepositProtocolError("台新存款金額格式已改變。");
+    throw new TaishinDepositProtocolError(
+      `台新存款金額格式已改變。（${valueShape(value)}）`,
+    );
   return Number(text);
 }
 
@@ -437,7 +442,9 @@ function isZeroOrBlankAmount(value: string | number) {
 function accountIdentity(value: string) {
   const digits = value.replace(/[ -]/g, "");
   if (!/^\d{8,14}$/.test(digits))
-    throw new TaishinDepositProtocolError("台新存款帳戶識別格式已改變。");
+    throw new TaishinDepositProtocolError(
+      `台新存款帳戶識別格式已改變。（${valueShape(value)}）`,
+    );
   // The official formatAccount pads a 13-digit account to 14 digits.
   return digits.length === 13 ? digits.padStart(14, "0") : digits;
 }
@@ -453,7 +460,9 @@ function dateTime(value: string) {
     /^(\d{4})(?:[/-](\d{1,2})[/-](\d{1,2})|(\d{2})(\d{2}))(?:[ T](\d{1,2}):(\d{2})(?::(\d{2}))?| (\d{1,8})|(\d{6})(?:\d{2})?)?$/,
   );
   if (!match)
-    throw new TaishinDepositProtocolError("台新存款交易日期格式已改變。");
+    throw new TaishinDepositProtocolError(
+      `台新存款交易日期格式已改變。（${valueShape(text)}）`,
+    );
   const day = `${match[1]}-${(match[2] ?? match[4])!.padStart(2, "0")}-${(match[3] ?? match[5])!.padStart(2, "0")}`;
   if (
     !Number.isFinite(Date.parse(day)) ||

@@ -1,3 +1,4 @@
+import { schemaFailure } from "../format-error";
 import type { ConnectorSessionState } from "@taiwan-fin-hub/shared";
 import { z } from "zod";
 import type { BankAccount, BankBalanceSnapshot } from "../financial-types";
@@ -108,7 +109,9 @@ export function parseCathayCardStatus(value: unknown) {
           : typeof returnCode,
     }),
   );
-  throw new Error("國泰世華信用卡狀態回應無法辨識，未更新資料。");
+  throw new Error(
+    `國泰世華信用卡狀態回應無法辨識，未更新資料。${schemaFailure(parsed.error, value)}`,
+  );
 }
 
 const foreignDepositResponseSchema = z.object({
@@ -146,7 +149,9 @@ export function parseCathayForeignDeposits(
 ) {
   const parsed = foreignDepositResponseSchema.safeParse(value);
   if (!parsed.success) {
-    throw new Error("國泰世華外幣活存回應格式無法辨識，未更新資料。");
+    throw new Error(
+      `國泰世華外幣活存回應格式無法辨識，未更新資料。${schemaFailure(parsed.error, value)}`,
+    );
   }
   const { isGetDemandAccountSuccess, demandAccounts } = parsed.data.content;
   if (!isGetDemandAccountSuccess) {
@@ -244,7 +249,9 @@ export function assertCathayDepositQuery(
 ) {
   const parsed = depositQuerySchema.safeParse(value);
   if (!parsed.success) {
-    throw new Error("國泰世華存款交易查詢格式無法辨識，未更新資料。");
+    throw new Error(
+      `國泰世華存款交易查詢格式無法辨識，未更新資料。${schemaFailure(parsed.error, value)}`,
+    );
   }
   const filter = parsed.data.content.queryFilters[0]!;
   const start = Date.parse(filter.startDate);
@@ -266,7 +273,9 @@ export function parseCathayDepositTransactions(
 ): CathayDepositTransaction[] {
   const parsed = depositResponseSchema.safeParse(value);
   if (!parsed.success) {
-    throw new Error("國泰世華存款交易回應格式無法辨識，未更新資料。");
+    throw new Error(
+      `國泰世華存款交易回應格式無法辨識，未更新資料。${schemaFailure(parsed.error, value)}`,
+    );
   }
   const datas = parsed.data.content.datas;
   if (

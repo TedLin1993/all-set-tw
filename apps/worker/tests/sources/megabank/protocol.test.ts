@@ -99,4 +99,18 @@ describe("兆豐存款交易 sourceId", () => {
     ]);
     expect(new Set(ids).size).toBe(4);
   });
+
+  it("信用卡消費改用來源幣別欄位時，格式錯誤指向實際取用的欄位", () => {
+    const data = payloads([]);
+    data.cardTransactions = {
+      rsData: {
+        detailList: [
+          { sourceCurr: 123, sourceAmt: "10", purchaseDate: "2026-09-20" },
+        ],
+      },
+    };
+    expect(() => parseMegabankData(data, NOW)).toThrow(
+      "（sourceCurr：number）",
+    );
+  });
 });

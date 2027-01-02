@@ -1,3 +1,4 @@
+import { fieldFailure, schemaFailure, valueShape } from "../format-error";
 import type {
   BankAccount,
   BankBalanceSnapshot,
@@ -5,7 +6,11 @@ import type {
 } from "../financial-types";
 import forge from "node-forge";
 import { z } from "zod";
-import { NextbankApiError, type NextbankDepositPayloads } from "./api";
+import {
+  NextbankApiError,
+  nextbankFormatError,
+  type NextbankDepositPayloads,
+} from "./api";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 
 export const nextbankConfigSchema = z.object({
@@ -75,18 +80,19 @@ export function normalizeNextbankTime(value: unknown): string | undefined {
   ) {
     return new Date(value).toISOString();
   }
-  if (typeof value !== "string") throw new NextbankApiError("protocol");
+  if (typeof value !== "string")
+    throw nextbankFormatError(`（時間：${valueShape(value)}）`);
   const match = value.match(
     /^(\d{4})[-/](\d{2})[-/](\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?)?$/,
   );
-  if (!match) throw new NextbankApiError("protocol");
+  if (!match) throw nextbankFormatError(`（時間：${valueShape(value)}）`);
   const date = `${match[1]}-${match[2]}-${match[3]}`;
   const parsedDate = new Date(date + "T00:00:00Z");
   if (
     !Number.isFinite(parsedDate.getTime()) ||
     parsedDate.toISOString().slice(0, 10) !== date
   ) {
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(`（時間：${valueShape(value)}）`);
   }
   if (!match[4]) return date;
   if (
@@ -94,11 +100,11 @@ export function normalizeNextbankTime(value: unknown): string | undefined {
     Number(match[5]) > 59 ||
     Number(match[6] ?? 0) > 59
   ) {
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(`（時間：${valueShape(value)}）`);
   }
   const result = `${date}T${match[4]}:${match[5]}:${match[6] ?? "00"}${match[7] ?? ""}${match[8] ?? "+08:00"}`;
   if (!Number.isFinite(Date.parse(result)))
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(`（時間：${valueShape(value)}）`);
   return result;
 }
 
@@ -118,8 +124,14 @@ function parseNextbankTransactions(
   const pages = transactionResponses.map((page) =>
     tradesSchema.safeParse(page),
   );
-  if (pages.some((page) => !page.success) || pages.length === 0) {
-    throw new NextbankApiError("protocol");
+  const invalidPage = pages.findIndex((page) => !page.success);
+  if (invalidPage >= 0 || pages.length === 0) {
+    const error = pages[invalidPage]?.error;
+    throw nextbankFormatError(
+      error
+        ? schemaFailure(error, transactionResponses[invalidPage])
+        : "（沒有交易回應）",
+    );
   }
   if (!accountNumber.trim()) throw new NextbankApiError("protocol");
   const accountId = `bank:nextbank:${hash(accountNumber)}:TWD`;
@@ -141,7 +153,10 @@ function parseNextbankTransactions(
         trade.detail.txnDateTime ?? trade.tradeDateTime,
       );
       const postedAt = normalizeNextbankTime(trade.detail.deductionDate);
-      if (!authorizedAt && !postedAt) throw new NextbankApiError("protocol");
+      if (!authorizedAt && !postedAt)
+        throw nextbankFormatError(
+          "（交易缺少 txnDateTime、tradeDateTime 與 deductionDate）",
+        );
       const status = trade.tradeChannel === "UNBILLED" ? "pending" : "posted";
       const identityAt = authorizedAt ?? postedAt!;
       const date = taiwanDate(identityAt);
@@ -252,8 +267,9 @@ export function parseNextbankMainAccount(
   now = new Date(),
 ): NextbankData {
   const parsed = overviewSchema.safeParse(overview);
-  if (!parsed.success || !Number.isFinite(now.getTime()))
-    throw new NextbankApiError("protocol");
+  if (!parsed.success)
+    throw nextbankFormatError(schemaFailure(parsed.error, overview));
+  if (!Number.isFinite(now.getTime())) throw new NextbankApiError("protocol");
   const main = parsed.data.mainAccount;
   const accountId = `bank:nextbank:${hash(main.accountId)}:TWD`;
   return {
@@ -300,8 +316,9 @@ export function parseNextbankDemandPocket(
       openDate: z.union([z.string(), z.number()]).nullish(),
     })
     .safeParse(pocket);
-  if (!parsed.success || !Number.isFinite(now.getTime()))
-    throw new NextbankApiError("protocol");
+  if (!parsed.success)
+    throw nextbankFormatError(schemaFailure(parsed.error, pocket));
+  if (!Number.isFinite(now.getTime())) throw new NextbankApiError("protocol");
   const value = parsed.data;
   const accountId = `bank:nextbank:${hash(value.accNo)}:TWD`;
   const openedAt = normalizeNextbankTime(value.openDate);
@@ -352,14 +369,17 @@ export function parseNextbankTermPocket(
       endDate: z.union([z.string(), z.number()]).nullish(),
     })
     .safeParse(detail);
-  if (!account.success || !dates.success || !Number.isFinite(now.getTime()))
-    throw new NextbankApiError("protocol");
+  if (!account.success)
+    throw nextbankFormatError(schemaFailure(account.error, pocket));
+  if (!dates.success)
+    throw nextbankFormatError(schemaFailure(dates.error, detail));
+  if (!Number.isFinite(now.getTime())) throw new NextbankApiError("protocol");
   const openedAt = normalizeNextbankTime(dates.data.startDate);
   const maturityAt = normalizeNextbankTime(dates.data.endDate);
   const openedDate = openedAt ? taiwanDate(openedAt) : undefined;
   const maturityDate = maturityAt ? taiwanDate(maturityAt) : undefined;
   if (openedDate && maturityDate && openedDate > maturityDate)
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError("（定存 startDate 晚於 endDate）");
   const accountId = `bank:nextbank:term:${hash(account.data.arrngId)}:TWD`;
   return {
     bankAccounts: [
@@ -401,7 +421,10 @@ export function parseNextbankDeposits(
   const totals = z
     .object({ depositTotalAmount: money, termDepositTotalAmount: money })
     .safeParse(payloads.pocketSummary);
-  if (!totals.success) throw new NextbankApiError("protocol");
+  if (!totals.success)
+    throw nextbankFormatError(
+      schemaFailure(totals.error, payloads.pocketSummary),
+    );
   let demandTotal = 0;
   let termTotal = 0;
   let demandCount = 0;
@@ -413,7 +436,8 @@ export function parseNextbankDeposits(
       const entries = payloads.pocketTransactions.filter(
         (entry) => entry.accNo === pocket.accNo,
       );
-      if (entries.length !== 1) throw new NextbankApiError("protocol");
+      if (entries.length !== 1)
+        throw nextbankFormatError("（口袋與明細無法一一對應）");
       parsed = parseNextbankDemandPocket(pocket, entries[0].pages, now);
       demandTotal += parsed.bankBalanceSnapshots[0].balance;
       demandCount++;
@@ -421,13 +445,15 @@ export function parseNextbankDeposits(
       const entries = payloads.termDeposits.filter(
         (entry) => entry.arrngId === pocket.arrngId,
       );
-      if (entries.length !== 1) throw new NextbankApiError("protocol");
+      if (entries.length !== 1)
+        throw nextbankFormatError("（口袋與明細無法一一對應）");
       parsed = parseNextbankTermPocket(pocket, entries[0].detail, now);
       termTotal += parsed.bankBalanceSnapshots[0].balance;
       termCount++;
-    } else throw new NextbankApiError("protocol");
+    } else
+      throw nextbankFormatError(fieldFailure(pocket, { depositType: false }));
     const id = parsed.bankAccounts[0].sourceId;
-    if (seen.has(id)) throw new NextbankApiError("protocol");
+    if (seen.has(id)) throw nextbankFormatError("（口袋帳號重複）");
     seen.add(id);
     result.bankAccounts.push(...parsed.bankAccounts);
     result.bankBalanceSnapshots.push(...parsed.bankBalanceSnapshots);
@@ -439,6 +465,6 @@ export function parseNextbankDeposits(
     Math.abs(demandTotal - totals.data.depositTotalAmount) > 0.000001 ||
     Math.abs(termTotal - totals.data.termDepositTotalAmount) > 0.000001
   )
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError("（口袋數量或餘額與總額不符）");
   return result;
 }

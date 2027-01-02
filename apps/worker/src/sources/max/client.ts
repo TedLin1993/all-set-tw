@@ -1,3 +1,4 @@
+import { valueShape } from "../format-error";
 import {
   cryptoEndpointLabel,
   hmacSha256Hex,
@@ -104,7 +105,7 @@ function createMaxClient(options: MaxClientOptions) {
     // 成功狀態卻不是 JSON（例如 HTML 維護頁或空回應）時同步失敗，不可當成未開通的錢包。
     if (body === undefined) {
       throw new Error(
-        `MAX ${cryptoEndpointLabel(path)} 回應格式異常，無法同步`,
+        `MAX ${cryptoEndpointLabel(path)} 回應格式異常，無法同步（${text.trim() ? "收到的內容不是 JSON" : "收到空白內容"}）`,
       );
     }
     return body as T;
@@ -148,10 +149,14 @@ export async function fetchMaxSnapshot(
   ]);
   // 格式異常的 200 回應（例如維護頁）不可當成沒有持倉，否則會以零值列覆蓋當天快照。
   if (!Array.isArray(spot)) {
-    throw new Error("MAX 現貨帳戶回應格式異常，無法同步");
+    throw new Error(
+      `MAX 現貨帳戶回應格式異常，無法同步（預期 array，實際 ${valueShape(spot)}）`,
+    );
   }
   if (m !== undefined && !Array.isArray(m)) {
-    throw new Error("MAX M 錢包回應格式異常，無法同步");
+    throw new Error(
+      `MAX M 錢包回應格式異常，無法同步（預期 array，實際 ${valueShape(m)}）`,
+    );
   }
   const accounts = { spot, m };
   const held = maxWalletBalances(accounts)

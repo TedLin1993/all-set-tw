@@ -1,3 +1,4 @@
+import { missingColumns } from "../format-error";
 import type {
   AutopayAccountHint,
   BankAccount,
@@ -554,7 +555,9 @@ export function parseFeibDepositOverview(html: string): {
   const currencyIndex = index("幣別");
   const balanceIndex = index("帳戶餘額");
   if (accountIndex < 0 || currencyIndex < 0 || balanceIndex < 0) {
-    throw new FeibProtocolError("遠東商銀存款總覽欄位已變更。");
+    throw new FeibProtocolError(
+      `遠東商銀存款總覽欄位已變更。${missingColumns({ 帳號: accountIndex, 幣別: currencyIndex, 帳戶餘額: balanceIndex })}`,
+    );
   }
   const accounts: FeibDepositAccount[] = [];
   const rejected: string[] = [];
@@ -752,7 +755,9 @@ export function parseFeibDepositTransactionsPage(
     memo: column("備註"),
   };
   if (Object.values(columns).some((value) => value < 0)) {
-    throw new FeibProtocolError("遠東商銀交易明細欄位已變更。");
+    throw new FeibProtocolError(
+      `遠東商銀交易明細欄位已變更。${missingColumns({ 交易日期: columns.transactionDate, 帳務日期: columns.bookingDate, 摘要: columns.summary, 支出金額: columns.debit, 存入金額: columns.credit, 帳戶餘額: columns.balance, 備註: columns.memo })}`,
+    );
   }
   const parsed: FeibDepositTransactionRow[] = [];
   const rejected: string[] = [];
@@ -1103,7 +1108,9 @@ export function parseFeibStatement(html: string): FeibStatement {
       columns.description < 0 ||
       columns.twdAmount < 0
     ) {
-      throw new FeibProtocolError("遠東商銀帳單明細欄位已變更。");
+      throw new FeibProtocolError(
+        `遠東商銀帳單明細欄位已變更。${missingColumns({ 消費日: columns.transactionDate, 消費明細: columns.description, 臺幣金額: columns.twdAmount })}`,
+      );
     }
     let cardLast4: string | undefined;
     for (const row of rows) {

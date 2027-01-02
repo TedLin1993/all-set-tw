@@ -1,3 +1,4 @@
+import { schemaFailure } from "../format-error";
 import { z } from "zod";
 import type {
   ConnectorSessionState,
@@ -267,7 +268,9 @@ export function parseSavingsAccountIdentities(
     })
     .safeParse(payload);
   if (!parsed.success)
-    throw new SinotradeConnectionError("豐存股帳戶資料無法辨識，請重新連線。");
+    throw new SinotradeConnectionError(
+      `豐存股帳戶資料無法辨識，請重新連線。${schemaFailure(parsed.error, payload)}`,
+    );
   // Same account types as the new site: S is the Taiwan account, H the overseas one.
   return parsed.data.Data.ActsData.flatMap((row) =>
     row.AccType === "S" || row.AccType === "H"
@@ -292,7 +295,7 @@ export function parseSinotradeAccounts(value: unknown): SinotradeAccount[] {
   const parsed = schema.safeParse(value);
   if (!parsed.success)
     throw new SinotradeConnectionError(
-      "新理財網帳戶資料無法辨識，請重新登入。",
+      `新理財網帳戶資料無法辨識，請重新登入。${schemaFailure(parsed.error, value)}`,
     );
   const accounts = parsed.data.filter(
     (a) => a.accttype === "S" || a.accttype === "H",

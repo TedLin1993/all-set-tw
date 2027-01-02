@@ -1,3 +1,4 @@
+import { valueShape } from "../format-error";
 import {
   cryptoEndpointLabel,
   hmacSha256Hex,
@@ -127,7 +128,7 @@ function createBinanceClient(options: BinanceClientOptions) {
     // 成功狀態卻不是 JSON（例如 HTML 維護頁或空回應）時同步失敗，不可當成沒有資產。
     if (body === undefined) {
       throw new Error(
-        `Binance ${cryptoEndpointLabel(endpoint)} 回應格式異常，無法同步`,
+        `Binance ${cryptoEndpointLabel(endpoint)} 回應格式異常，無法同步（${text.trim() ? "收到的內容不是 JSON" : "收到空白內容"}）`,
       );
     }
     return body as T;
@@ -250,7 +251,7 @@ function createBinanceClient(options: BinanceClientOptions) {
 function requireArray<T>(value: unknown, endpoint: string): T[] {
   if (!Array.isArray(value)) {
     throw new Error(
-      `Binance ${cryptoEndpointLabel(endpoint)} 回應格式異常，無法同步`,
+      `Binance ${cryptoEndpointLabel(endpoint)} 回應格式異常，無法同步（預期 array，實際 ${valueShape(value)}）`,
     );
   }
   return value as T[];

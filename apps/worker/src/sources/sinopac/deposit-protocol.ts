@@ -1,3 +1,4 @@
+import { schemaFailure, valueShape } from "../format-error";
 import { depositAccountName } from "../deposit-account-name";
 import forge from "node-forge";
 import { z } from "zod";
@@ -86,7 +87,9 @@ function amount(value: string | number) {
     !/^[+-]?\d+(?:\.\d+)?$/.test(normalized) ||
     !Number.isFinite(Number(normalized))
   ) {
-    throw new SinopacDepositProtocolError("永豐存款金額格式已改變。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款金額格式已改變。（${valueShape(value)}）`,
+    );
   }
   return Number(normalized);
 }
@@ -94,7 +97,9 @@ function amount(value: string | number) {
 function envelope(payload: unknown) {
   const parsed = envelopeSchema.safeParse(payload);
   if (!parsed.success || parsed.data[0].Header !== "SUCCESS") {
-    throw new SinopacDepositProtocolError("永豐存款回應缺少完整清單。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款回應缺少完整清單。${parsed.success ? "（Header 不是 SUCCESS）" : schemaFailure(parsed.error, payload)}`,
+    );
   }
   return parsed.data[0];
 }
@@ -102,7 +107,9 @@ function envelope(payload: unknown) {
 function accounts(payload: unknown) {
   const parsed = z.array(accountSchema).safeParse(envelope(payload).SubInfo);
   if (!parsed.success)
-    throw new SinopacDepositProtocolError("永豐存款帳戶格式已改變。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款帳戶格式已改變。${schemaFailure(parsed.error, envelope(payload).SubInfo)}`,
+    );
   return parsed.data;
 }
 
@@ -119,7 +126,9 @@ export function isSinopacDepositEmptyTransactions(payload: unknown) {
 function accountId(accountNumber: string, currency: string) {
   const digits = accountNumber.replace(/[ -]/g, "");
   if (!/^\d{8,}$/.test(digits))
-    throw new SinopacDepositProtocolError("永豐存款帳戶識別格式已改變。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款帳戶識別格式已改變。（${valueShape(accountNumber)}）`,
+    );
   return `bank:sinopac:${digits.slice(-4)}:${hash(digits)}:${currency}`;
 }
 
@@ -128,7 +137,9 @@ function dateTime(value: string) {
     /^(\d{4})[/-](\d{2})[/-](\d{2})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/,
   );
   if (!match)
-    throw new SinopacDepositProtocolError("永豐存款交易日期格式已改變。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款交易日期格式已改變。（${valueShape(value)}）`,
+    );
   const day = `${match[1]}-${match[2]}-${match[3]}`;
   if (
     !Number.isFinite(Date.parse(day)) ||
@@ -191,7 +202,9 @@ export function parseSinopacDepositTransactions(
   const response = envelope(payload);
   const parsed = z.array(transactionSchema).safeParse(response.SubInfo);
   if (!parsed.success)
-    throw new SinopacDepositProtocolError("永豐存款交易格式已改變。");
+    throw new SinopacDepositProtocolError(
+      `永豐存款交易格式已改變。${schemaFailure(parsed.error, response.SubInfo)}`,
+    );
   // The bank's RecordCount is the last row index, also used by its detail-page navigation.
   const lastIndex = Number(response.RecordCount);
   if (

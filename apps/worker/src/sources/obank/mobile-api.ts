@@ -1,3 +1,4 @@
+import { fieldFailure, unexpectedErrorDetail } from "../format-error";
 import {
   bankHttpFailure,
   bankServiceReason,
@@ -160,7 +161,9 @@ export function classifyObankError(error: unknown) {
   ) {
     return error;
   }
-  return new ObankConnectionError("王道銀行資料同步暫時無法完成。");
+  return new ObankConnectionError(
+    `王道銀行同步失敗，處理資料時發生未預期的錯誤。${unexpectedErrorDetail(error)}`,
+  );
 }
 
 export async function prepareObankCaptcha(
@@ -406,13 +409,17 @@ class ObankMobileFirstSession {
     const params = recordAt(recordAt(bootstrap, "rsData"), "params");
     this.rsaPem = stringValue(params.e2e);
     if (!this.rsaPem) {
-      throw new ObankProtocolError("王道銀行登入公鑰回應格式已變更。");
+      throw new ObankProtocolError(
+        `王道銀行登入公鑰回應格式已變更。${fieldFailure(params, { e2e: false })}`,
+      );
     }
     const challenge = await this.postAdapter("emptyLogin", [
       this.metadata({}, ""),
     ]);
     if (stringValue(challenge.authStatus) !== "required") {
-      throw new ObankProtocolError("王道銀行登入 challenge 回應格式已變更。");
+      throw new ObankProtocolError(
+        `王道銀行登入 challenge 回應格式已變更。${fieldFailure(challenge, { authStatus: false })}`,
+      );
     }
     this.transactionToken = "#";
     this.transactionId = crypto.randomUUID();
@@ -428,7 +435,9 @@ class ObankMobileFirstSession {
     const response = await this.noSecResource(CAPTCHA_RESOURCE, {}, "FCO02001");
     const image = stringValue(recordAt(response, "rsData").img);
     if (!/^data:image\/[A-Za-z0-9.+-]+;base64,/.test(image)) {
-      throw new ObankProtocolError("王道銀行圖形驗證碼回應格式已變更。");
+      throw new ObankProtocolError(
+        `王道銀行圖形驗證碼回應格式已變更。${fieldFailure(recordAt(response, "rsData"), { img: false })}`,
+      );
     }
     return image;
   }
@@ -495,7 +504,9 @@ class ObankMobileFirstSession {
     const response = await this.noSecResource(E2E_TIME_RESOURCE, {});
     const timeFactor = stringValue(recordAt(response, "rsData").timeFactor);
     if (!timeFactor) {
-      throw new ObankProtocolError("王道銀行登入加密時間因子回應格式已變更。");
+      throw new ObankProtocolError(
+        `王道銀行登入加密時間因子回應格式已變更。${fieldFailure(recordAt(response, "rsData"), { timeFactor: false })}`,
+      );
     }
     try {
       const publicKey = forge.pki.publicKeyFromPem(this.rsaPem);
@@ -615,7 +626,9 @@ class ObankMobileFirstSession {
       );
     }
     if (!isRecord(value))
-      throw new ObankProtocolError("王道銀行服務回應格式已變更。");
+      throw new ObankProtocolError(
+        `王道銀行服務回應格式已變更。${fieldFailure(value)}`,
+      );
     return value;
   }
 
@@ -649,7 +662,7 @@ async function fetchTimeDepositDetails(
   const data = recordAt(payload, "rsData");
   if (!Array.isArray(data.repeats))
     throw new ObankProtocolError(
-      "王道銀行定存清單格式無法辨識，未更新定存狀態。",
+      `王道銀行定存清單格式無法辨識，未更新定存狀態。${fieldFailure(data, { repeats: false })}`,
     );
   const details: JsonRecord[] = [];
   const seen = new Set<string>();

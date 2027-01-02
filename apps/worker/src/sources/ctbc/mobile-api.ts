@@ -1,3 +1,4 @@
+import { fieldFailure, unexpectedErrorDetail } from "../format-error";
 import {
   bankHttpFailure,
   bankServiceReason,
@@ -200,7 +201,7 @@ export function classifyCtbcError(
     }),
   );
   return new CtbcConnectionError(
-    "中國信託同步失敗，處理資料時發生未預期的錯誤。",
+    `中國信託同步失敗，處理資料時發生未預期的錯誤。${unexpectedErrorDetail(error)}`,
     { cause: error },
   );
 }
@@ -757,7 +758,9 @@ class CtbcMobileSession {
         );
       }
       if (!isRecord(data)) {
-        throw new CtbcConnectionError("中國信託行動銀行回應格式已變更。");
+        throw new CtbcConnectionError(
+          `中國信託行動銀行回應格式已變更。${fieldFailure(data)}`,
+        );
       }
       const nextAuthToken = response.headers.get("x-auth-token");
       if (nextAuthToken) this.xAuthToken = nextAuthToken;

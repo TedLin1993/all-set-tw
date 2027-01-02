@@ -1,3 +1,4 @@
+import { fieldFailure, isSafeFieldName, valueShape } from "../format-error";
 import { depositAccountName } from "../deposit-account-name";
 import type {
   BankAccount,
@@ -387,7 +388,9 @@ function parseDepositRow(
   if (!identity) return undefined;
   const balance = numberValue(cells[header.balance]);
   if (balance === undefined) {
-    throw new FirstbankProtocolError("第一銀行帳面餘額格式已變更。");
+    throw new FirstbankProtocolError(
+      `第一銀行帳面餘額格式已變更。（${valueShape(stripTags(cells[header.balance] ?? ""))}）`,
+    );
   }
   const availableRaw =
     header.availableBalance === undefined
@@ -400,7 +403,9 @@ function parseDepositRow(
     !isDash(availableRaw) &&
     availableBalance === undefined
   ) {
-    throw new FirstbankProtocolError("第一銀行可用餘額格式已變更。");
+    throw new FirstbankProtocolError(
+      `第一銀行可用餘額格式已變更。（${valueShape(stripTags(availableRaw))}）`,
+    );
   }
   const accountType = accountTypeFor(
     header.accountType === undefined ? "" : (cells[header.accountType] ?? ""),
@@ -930,7 +935,7 @@ function parseCardBills(payload: unknown): CardBill[] {
     );
     if (!billingPeriod) {
       throw new FirstbankProtocolError(
-        `第一銀行信用卡帳單期間格式已變更（第 ${index + 1} 筆）。`,
+        `第一銀行信用卡帳單期間格式已變更（第 ${index + 1} 筆）。${fieldFailure(record, { BillingPeriod: false, BillDate: false })}`,
       );
     }
     const currency =
@@ -1047,7 +1052,7 @@ function parseCardUnbilled(payload: unknown): CardTransaction[] {
     }
     if (date === undefined || rawAmount === undefined) {
       throw new FirstbankProtocolError(
-        `第一銀行未入帳信用卡交易格式已變更（第 ${index + 1} 筆）。`,
+        `第一銀行未入帳信用卡交易格式已變更（第 ${index + 1} 筆；${cardRecordParseDetail(record, date, rawAmount)}）。`,
       );
     }
     if (rawAmount === 0 || isCardSummary(description)) continue;
@@ -1085,7 +1090,7 @@ function parseRecentPayments(payload: unknown): CardPayment[] {
     if (date === undefined && amount === undefined) continue;
     if (date === undefined || amount === undefined) {
       throw new FirstbankProtocolError(
-        `第一銀行信用卡繳款格式已變更（第 ${index + 1} 筆）。`,
+        `第一銀行信用卡繳款格式已變更（第 ${index + 1} 筆；${cardRecordParseDetail(record, date, amount)}）。`,
       );
     }
     if (amount === 0) continue;
@@ -1259,7 +1264,9 @@ function cardEnvelopeRecords(
     }
   }
   if (!isRecord(parsed)) {
-    throw new FirstbankProtocolError(`第一銀行信用卡 ${code} 回應格式已變更。`);
+    throw new FirstbankProtocolError(
+      `第一銀行信用卡 ${code} 回應格式已變更。${fieldFailure(parsed)}`,
+    );
   }
   const head = recordProperty(parsed, "HEAD", "head");
   const content = recordProperty(parsed, "CONTENT", "content");
@@ -1297,13 +1304,13 @@ function cardEnvelopeRecords(
   const records = property(content, key);
   if (!Array.isArray(records)) {
     throw new FirstbankProtocolError(
-      `第一銀行信用卡 ${code} 回應缺少 ${key}。`,
+      `第一銀行信用卡 ${code} 回應缺少 ${key}。${fieldFailure(content, { [key]: false })}`,
     );
   }
   return records.map((value, index) => {
     if (!isRecord(value)) {
       throw new FirstbankProtocolError(
-        `第一銀行信用卡 ${code} 第 ${index + 1} 筆格式已變更。`,
+        `第一銀行信用卡 ${code} 第 ${index + 1} 筆格式已變更。${fieldFailure(value)}`,
       );
     }
     return value;
@@ -1446,8 +1453,8 @@ function cardRecordParseDetail(
   date: string | undefined,
   amount: number | undefined,
 ) {
-  const keys = Object.keys(record).sort().join(",");
-  return `keys=${keys || "none"}; date=${date ?? "missing"}; amount=${amount === undefined ? "missing" : "ok"}`;
+  const keys = Object.keys(record).filter(isSafeFieldName).sort().join(",");
+  return `keys=${keys || "none"}; date=${date === undefined ? "missing" : "ok"}; amount=${amount === undefined ? "missing" : "ok"}`;
 }
 
 function normalizeDate(value: unknown): string | undefined {
