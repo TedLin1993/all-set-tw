@@ -25,10 +25,13 @@ import {
 import { isNoCreditCardMessage } from "../credit-card-status";
 import { reportSyncProgress } from "../sync-progress";
 import { withTimeout } from "../timeout";
+import { BANK_UNREACHABLE_HINT } from "../bank-error";
 import { retryPostLoginStep } from "../post-login-retry";
 
 const ORIGIN = "https://ibank.firstbank.com.tw";
 const FRAME_URL = `${ORIGIN}/NetBank/frame.html`;
+// 信用卡資料在獨立主機，可能只有它連不上，網銀仍正常。
+const CARD_ORIGIN = "https://ccard.firstbank.com.tw";
 const LOGIN_URL = `${ORIGIN}/NetBank/index103.html`;
 const ACCOUNT_OVERVIEW_URL = `${ORIGIN}/NetBank/1/acntReviewAll.html`;
 const HOME_URL = `${ORIGIN}/NetBank/1/01.jsp`;
@@ -113,6 +116,8 @@ type CapturedCardResponses = Partial<Record<CardPayloadKey, unknown>> & {
   noCreditCard?: boolean;
   cardMemberLoggedOut?: boolean;
   noBillDates?: boolean;
+  /** 信用卡網站的連線結果；只送出請求、從未收到回應時表示連不上。 */
+  cardSite?: "requested" | "responded";
   /** 各查詢目前的嘗試輪次；未設定視為第 1 輪。 */
   queryAttempts?: Partial<Record<CardPayloadKey, number>>;
 };
@@ -279,8 +284,12 @@ class FirstbankCaptchaUnavailableError extends FirstbankConnectionError {
 
 /** 已點擊信用卡功能但查詢回應沒有在期限內出現；可在同一工作階段重新開啟功能頁。 */
 class FirstbankCardQueryTimeoutError extends FirstbankConnectionError {
-  constructor() {
-    super("第一銀行信用卡資料讀取失敗。");
+  constructor(cardSiteUnreachable = false) {
+    super(
+      cardSiteUnreachable
+        ? `無法連線到第一銀行信用卡網站，${BANK_UNREACHABLE_HINT}。`
+        : "第一銀行信用卡資料讀取失敗。",
+    );
     this.name = "FirstbankCardQueryTimeoutError";
   }
 }
@@ -1065,6 +1074,7 @@ async function collectFirstbankPayloads(
   const onPageRequest = (request: object) => {
     transactionPageRequestCaptures.set(request, transactionResponse);
     const url = (request as { url?: () => string }).url?.();
+    if (url && isCardSiteUrl(url)) captured.cardSite ??= "requested";
     // 帳單月份查詢屬於 cardBill 輪次：它的「無帳單」結果會讓 cardBill 等待結束。
     const cardKey = !url
       ? undefined
@@ -1225,6 +1235,7 @@ async function collectFirstbankPayloads(
   cdp.on("Network.loadingFailed", onTransactionDocumentFailed);
   if (fetchEnabled) cdp.on("Fetch.requestPaused", onFetchPaused);
   const onResponse = (response: BrowserResponse) => {
+    if (isCardSiteUrl(response.url())) captured.cardSite = "responded";
     if (isDepositOverviewResponse(response.url())) {
       depositResponse.observed = true;
       let task: Promise<void>;
@@ -1543,7 +1554,7 @@ async function collectCardPayload(
       elapsedMs: Date.now() - startedAt,
       detail: key,
     });
-    throw new FirstbankCardQueryTimeoutError();
+    throw new FirstbankCardQueryTimeoutError(captured.cardSite === "requested");
   }
   logFirstbankStage("card-query-complete", {
     path: framePathname(frame),
@@ -3322,6 +3333,10 @@ function framePathname(frame: Frame) {
   } catch {
     return "(unavailable)";
   }
+}
+
+function isCardSiteUrl(url: string) {
+  return url.startsWith(`${CARD_ORIGIN}/`);
 }
 
 function urlPathname(url: string) {

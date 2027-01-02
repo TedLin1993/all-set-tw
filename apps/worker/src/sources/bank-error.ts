@@ -15,8 +15,20 @@ export function bankServiceReason(message: unknown): string | undefined {
   return reason ? `銀行回報${reason}` : undefined;
 }
 
+/** 從境外連線時，銀行暫停服務與限制境外連線的現象相同，無法分辨，因此兩者並列。 */
+export const BANK_UNREACHABLE_HINT = "銀行可能暫停服務或限制境外連線";
+
+/** Cloudflare 連不上銀行主機時產生的狀態碼（拒絕連線、連線逾時、無法到達），不是銀行的回應。 */
+export function bankUnreachableReason(status: number): string | undefined {
+  return status >= 521 && status <= 523
+    ? `無法連線到銀行，${BANK_UNREACHABLE_HINT}（HTTP ${status}）`
+    : undefined;
+}
+
 // 非成功回應可能是閘道 HTML、空內容或不受信任的 JSON。只讀取小型錯誤回應。
 export async function bankHttpFailure(response: Response): Promise<string> {
+  const unreachable = bankUnreachableReason(response.status);
+  if (unreachable) return unreachable;
   const status = `銀行回傳 HTTP ${response.status}`;
   const reader = response.body?.getReader();
   if (!reader) return status;

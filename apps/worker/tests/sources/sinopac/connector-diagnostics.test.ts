@@ -48,6 +48,37 @@ describe("永豐 connector 安全錯誤處理", () => {
     }
   });
 
+  it.each([
+    { kind: "連不上主機", url: "", status: 522, detail: "HTTP 522" },
+    {
+      kind: "轉址到拒絕連線頁",
+      url: "https://m.sinopac.com/MMA8/mobile/html/errors/BAPP000000.html",
+      status: 200,
+      detail: "查詢序號 BAPP000000",
+    },
+  ])("$kind 時說明可能原因，不當成 session 失效", async (rejected) => {
+    const response = new Response("<html><body>永豐銀行</body></html>", {
+      status: rejected.status,
+      headers: { "content-type": "text/html" },
+    });
+    Object.defineProperty(response, "url", { value: rejected.url });
+    const connector = createSinopacConnector(undefined, async () => response);
+    const error = await connector
+      .sync(
+        parseSinopacConfig({
+          userId: "A000000000",
+          sessionCookies: JSON.stringify([
+            { name: "SESSION", value: "x", domain: "m.sinopac.com" },
+          ]),
+          protocol: SINOPAC_SESSION_PROTOCOL,
+        }),
+      )
+      .catch((reason: unknown) => reason);
+    expect(error).not.toBeInstanceOf(SinopacVerificationRequiredError);
+    expect(String(error)).toContain("銀行可能暫停服務或限制境外連線");
+    expect(String(error)).toContain(rejected.detail);
+  });
+
   it("在貸款 fetch 階段重新拋出驗證錯誤，不把已取回資料當成成功同步", async () => {
     const paths: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {

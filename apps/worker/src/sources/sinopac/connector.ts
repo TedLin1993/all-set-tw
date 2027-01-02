@@ -1,3 +1,4 @@
+import { BANK_UNREACHABLE_HINT, bankUnreachableReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -65,6 +66,42 @@ function isHtmlResponse(text: string, contentType: string | null) {
     /^\s*<!doctype\s+html\b/i.test(text) ||
     /^\s*<html\b/i.test(text)
   );
+}
+
+/**
+ * 永豐拒絕連線時，所有頁面與 API 都轉址到 `/errors/<查詢序號>.html`。頁面只請客戶
+ * 洽詢客服，沒有說明原因；不是 session 失效，不得要求重新驗證。
+ */
+function assertSinopacNotRejected(url: string) {
+  const code = /\/errors\/([A-Z0-9]{4,20})\.html(?:[?#]|$)/i.exec(url)?.[1];
+  if (code)
+    throw new Error(
+      `永豐銀行拒絕這次連線，${BANK_UNREACHABLE_HINT}（查詢序號 ${code}）。`,
+    );
+}
+
+function assertSinopacJsonResponse(
+  response: Response,
+  text: string,
+  label: string,
+) {
+  assertSinopacNotRejected(response.url);
+  if (!response.ok) {
+    const unreachable = bankUnreachableReason(response.status);
+    throw new Error(
+      unreachable
+        ? `永豐${label}讀取失敗，${unreachable}。`
+        : `永豐${label} API 回應 HTTP ${response.status}。`,
+    );
+  }
+  if (isLoginPageResponse(text)) {
+    throw new SinopacVerificationRequiredError(
+      "永豐銀行 session 已失效，請重新完成圖形驗證。",
+    );
+  }
+  if (isHtmlResponse(text, response.headers.get("content-type"))) {
+    throw new Error(`永豐${label} API 回應不是有效 JSON。`);
+  }
 }
 
 type JsonRecord = Record<string, unknown>;
@@ -381,23 +418,7 @@ class SinopacAppClient {
     );
     const text = await response.text();
 
-    const loginPage = isLoginPageResponse(text);
-    const htmlResponse = isHtmlResponse(
-      text,
-      response.headers.get("content-type"),
-    );
-
-    if (!response.ok) {
-      throw new Error(`永豐${label} API 回應 HTTP ${response.status}。`);
-    }
-    if (loginPage) {
-      throw new SinopacVerificationRequiredError(
-        "永豐銀行 session 已失效，請重新完成圖形驗證。",
-      );
-    }
-    if (htmlResponse) {
-      throw new Error(`永豐${label} API 回應不是有效 JSON。`);
-    }
+    assertSinopacJsonResponse(response, text, label);
 
     let payload: unknown;
     try {
@@ -459,23 +480,7 @@ class SinopacAppClient {
     storeSetCookies(this.sinoCardCookies, response.headers);
     const text = await response.text();
 
-    const loginPage = isLoginPageResponse(text);
-    const htmlResponse = isHtmlResponse(
-      text,
-      response.headers.get("content-type"),
-    );
-
-    if (!response.ok) {
-      throw new Error(`永豐${label} API 回應 HTTP ${response.status}。`);
-    }
-    if (loginPage) {
-      throw new SinopacVerificationRequiredError(
-        "永豐銀行 session 已失效，請重新完成圖形驗證。",
-      );
-    }
-    if (htmlResponse) {
-      throw new Error(`永豐${label} API 回應不是有效 JSON。`);
-    }
+    assertSinopacJsonResponse(response, text, label);
 
     let payload: unknown;
     try {
@@ -700,6 +705,7 @@ async function openLoginAndFill(
     waitUntil: "domcontentloaded",
     timeout: 20_000,
   });
+  assertSinopacNotRejected(page.url());
   reportStage?.("form");
   const userIdSelector =
     'input[placeholder="ID"], input[placeholder*="身分證"]';
