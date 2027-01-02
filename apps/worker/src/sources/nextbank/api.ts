@@ -1,4 +1,8 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  BANK_UNREACHABLE_HINT,
+  bankHttpFailure,
+  bankServiceReason,
+} from "../bank-error";
 import forge from "node-forge";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 
@@ -28,7 +32,7 @@ const failureReasons: Record<NextbankErrorKind, string> = {
   session_expired: "登入已逾時，請重新登入",
   account_unavailable: "帳戶無法使用，請至官方 App 確認",
   rate_limit: "請求過於頻繁，請稍後再試",
-  transport: "無法連線到銀行，請稍後再試",
+  transport: `無法連線到銀行，${BANK_UNREACHABLE_HINT}`,
   protocol: "銀行回應格式無法辨識",
 };
 

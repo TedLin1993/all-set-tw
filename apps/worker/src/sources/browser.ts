@@ -1,3 +1,4 @@
+import { BANK_UNREACHABLE_HINT } from "./bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "./sync-error";
 import puppeteer, {
   type Browser,
@@ -583,6 +584,10 @@ export async function prepareBrowserLoginWithRetry<T>(
       if (!retryable || attempt === LOGIN_PREPARATION_ATTEMPTS) {
         // 保留來源原有的錯誤型別和重試策略，只補上這次登入能確認的失敗原因。
         if (error instanceof Error) {
+          const connectionError =
+            /net::(ERR_(?:CONNECTION_(?:RESET|CLOSED|REFUSED|TIMED_OUT)|TIMED_OUT|ADDRESS_UNREACHABLE))/.exec(
+              error.message,
+            )?.[1];
           if ("maintenance" in snapshot && snapshot.maintenance)
             error.message = "銀行登入頁顯示系統維護中。";
           else if ("unavailable" in snapshot && snapshot.unavailable)
@@ -591,8 +596,12 @@ export async function prepareBrowserLoginWithRetry<T>(
             error.message = "銀行暫停登入服務，請待銀行恢復後再同步。";
           else if (diagnostics.httpStatus)
             error.message = `銀行登入頁回傳 HTTP ${diagnostics.httpStatus}。`;
+          else if (connectionError)
+            error.message = `無法連線到銀行登入頁，${BANK_UNREACHABLE_HINT}（${connectionError}）。`;
           else if (error.name === "TimeoutError")
-            error.message = "等待銀行登入頁回應逾時。";
+            error.message = diagnostics.neverResponded
+              ? `等待銀行登入頁回應逾時，${BANK_UNREACHABLE_HINT}。`
+              : "等待銀行登入頁回應逾時。";
         }
         throw error;
       }
@@ -676,6 +685,7 @@ function describeBrowserUrl(value: string) {
 function observeLoginPreparation() {
   let page: Page | undefined;
   let httpStatus: number | undefined;
+  let responded = false;
   const failures: { url: string; networkError?: string; status?: number }[] =
     [];
   const onFailed = (request: HTTPRequest) => {
@@ -692,8 +702,10 @@ function observeLoginPreparation() {
     if (
       response.request().isNavigationRequest() &&
       response.frame() === page?.mainFrame()
-    )
+    ) {
+      responded = true;
       httpStatus = response.status() >= 400 ? response.status() : undefined;
+    }
     if (response.status() < 400 || failures.length >= 8) return;
     failures.push({
       url: describeBrowserUrl(response.url()),
@@ -708,8 +720,13 @@ function observeLoginPreparation() {
     get httpStatus() {
       return httpStatus;
     },
+    /** 已開始觀察登入頁，但主頁面從未收到任何 HTTP 回應。 */
+    get neverResponded() {
+      return page !== undefined && !responded;
+    },
     observePage(value: Page) {
       httpStatus = undefined;
+      responded = false;
       dispose();
       page = value;
       page.on("requestfailed", onFailed);

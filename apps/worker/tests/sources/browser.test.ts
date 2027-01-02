@@ -265,6 +265,49 @@ describe("Browser Run 登入前復原與用量限制", () => {
     },
   );
 
+  it.each([
+    {
+      error: new Error("net::ERR_CONNECTION_RESET at https://bank.example"),
+      responded: false,
+      message:
+        "無法連線到銀行登入頁，銀行可能暫停服務或限制境外連線（ERR_CONNECTION_RESET）。",
+    },
+    {
+      error: Object.assign(new Error("navigation"), { name: "TimeoutError" }),
+      responded: false,
+      message: "等待銀行登入頁回應逾時，銀行可能暫停服務或限制境外連線。",
+    },
+    {
+      error: Object.assign(new Error("form"), { name: "TimeoutError" }),
+      responded: true,
+      message: "等待銀行登入頁回應逾時。",
+    },
+  ])(
+    "重試後仍失敗時說明連線結果：$message",
+    async ({ error, responded, message }) => {
+      const { page, listeners } = diagnosticPage();
+      const mainFrame = {};
+      Object.assign(page, { mainFrame: () => mainFrame });
+      await expect(
+        prepareBrowserLoginWithRetry({
+          binding,
+          connectorId: "bank",
+          prepare: async (_browser, observePage) => {
+            observePage(page);
+            if (responded)
+              listeners.get("response")?.({
+                request: () => ({ isNavigationRequest: () => true }),
+                frame: () => mainFrame,
+                url: () => "https://bank.example/login",
+                status: () => 200,
+              });
+            throw error;
+          },
+        }),
+      ).rejects.toMatchObject({ message });
+    },
+  );
+
   it.each(["limits", "http_429"])(
     "首次取得遇到限流，等待後重查額度並繼續登入準備（%s）",
     async (mode) => {
