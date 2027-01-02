@@ -73,11 +73,22 @@ function isHtmlResponse(text: string, contentType: string | null) {
  * 洽詢客服，沒有說明原因；不是 session 失效，不得要求重新驗證。
  */
 function assertSinopacNotRejected(url: string) {
-  const code = /\/errors\/([A-Z0-9]{4,20})\.html(?:[?#]|$)/i.exec(url)?.[1];
+  const code = /\/errors\/([A-Z0-9]{4,20})\.html\b/i.exec(url)?.[1];
   if (code)
     throw new Error(
       `永豐銀行拒絕這次連線，${BANK_UNREACHABLE_HINT}（查詢序號 ${code}）。`,
     );
+}
+
+/**
+ * 拒絕連線頁本身也可能再被轉址，形成迴圈而拿不到回應。Workers 的錯誤訊息會列出
+ * 經過的網址，其中有拒絕連線頁時一併回報查詢序號；其他錯誤原樣拋出。
+ */
+function rethrowSinopacRedirectLoop(error: unknown): never {
+  const message = error instanceof Error ? error.message : String(error);
+  if (!/too[ _]many[ _]redirects/i.test(message)) throw error;
+  assertSinopacNotRejected(message);
+  throw new Error(`永豐銀行不斷重新導向，${BANK_UNREACHABLE_HINT}。`);
 }
 
 function assertSinopacJsonResponse(
@@ -400,10 +411,8 @@ class SinopacAppClient {
   }
 
   private async post(path: string, label: string, body = "") {
-    const response = await this.fetchImpl.call(
-      globalThis,
-      `${MOBILE_HOST}${path}`,
-      {
+    const response = await this.fetchImpl
+      .call(globalThis, `${MOBILE_HOST}${path}`, {
         method: "POST",
         headers: {
           Accept: "application/json, text/plain, */*",
@@ -414,8 +423,8 @@ class SinopacAppClient {
           "X-Requested-With": "XMLHttpRequest",
         },
         body,
-      },
-    );
+      })
+      .catch(rethrowSinopacRedirectLoop);
     const text = await response.text();
 
     assertSinopacJsonResponse(response, text, label);
@@ -454,10 +463,8 @@ class SinopacAppClient {
     content: JsonRecord,
     userId = this.userId,
   ) {
-    const response = await this.fetchImpl.call(
-      globalThis,
-      `${MOBILE_HOST}${path}`,
-      {
+    const response = await this.fetchImpl
+      .call(globalThis, `${MOBILE_HOST}${path}`, {
         method: "POST",
         headers: {
           Accept: "application/json, text/plain, */*",
@@ -475,8 +482,8 @@ class SinopacAppClient {
             ClientTimestamp: new Date().toISOString(),
           },
         }),
-      },
-    );
+      })
+      .catch(rethrowSinopacRedirectLoop);
     storeSetCookies(this.sinoCardCookies, response.headers);
     const text = await response.text();
 
@@ -701,10 +708,12 @@ async function openLoginAndFill(
   reportStage?: ReportBrowserLoginStage,
 ) {
   reportStage?.("navigate");
-  await page.goto(LOGIN_URL, {
-    waitUntil: "domcontentloaded",
-    timeout: 20_000,
-  });
+  await page
+    .goto(LOGIN_URL, {
+      waitUntil: "domcontentloaded",
+      timeout: 20_000,
+    })
+    .catch(rethrowSinopacRedirectLoop);
   assertSinopacNotRejected(page.url());
   reportStage?.("form");
   const userIdSelector =
