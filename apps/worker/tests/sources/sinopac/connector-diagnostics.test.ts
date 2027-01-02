@@ -79,6 +79,39 @@ describe("永豐 connector 安全錯誤處理", () => {
     expect(String(error)).toContain(rejected.detail);
   });
 
+  it.each([
+    {
+      kind: "拒絕連線頁",
+      message:
+        "Too many redirects.; https://m.sinopac.com/MMA8/mobile/html/errors/BAPP000000.html; https://m.sinopac.com/MMA8/mobile/html/errors/BAPP000000.html",
+      detail: "查詢序號 BAPP000000",
+    },
+    {
+      kind: "其他網址",
+      message: "Too many redirects.; https://m.sinopac.com/a",
+      detail: "不斷重新導向",
+    },
+  ])("在$kind 轉址迴圈時說明可能原因", async ({ message, detail }) => {
+    const connector = createSinopacConnector(undefined, async () => {
+      throw new TypeError(message);
+    });
+    const error = await connector
+      .sync(
+        parseSinopacConfig({
+          userId: "A000000000",
+          sessionCookies: JSON.stringify([
+            { name: "SESSION", value: "x", domain: "m.sinopac.com" },
+          ]),
+          protocol: SINOPAC_SESSION_PROTOCOL,
+        }),
+      )
+      .catch((reason: unknown) => reason);
+    expect(error).not.toBeInstanceOf(SinopacVerificationRequiredError);
+    expect(String(error)).toContain("銀行可能暫停服務或限制境外連線");
+    expect(String(error)).toContain(detail);
+    expect(String(error)).not.toMatch(/redirects|https:/);
+  });
+
   it("在貸款 fetch 階段重新拋出驗證錯誤，不把已取回資料當成成功同步", async () => {
     const paths: string[] = [];
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
