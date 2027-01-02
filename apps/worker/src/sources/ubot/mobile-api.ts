@@ -1,3 +1,4 @@
+import { fieldFailure } from "../format-error";
 import {
   bankHttpFailure,
   bankServiceReason,
@@ -263,13 +264,25 @@ export function createUbotConnector(
             !Array.isArray(cardUnbilled.UnbillList) ||
             !Array.isArray(statementHeaders.HeaderInfo)
           ) {
-            throw new UbotProtocolError();
+            throw new UbotProtocolError(
+              undefined,
+              fieldFailure(cardUnbilled, {
+                UnbillList: Array.isArray(cardUnbilled.UnbillList),
+              }) +
+                fieldFailure(statementHeaders, {
+                  HeaderInfo: Array.isArray(statementHeaders.HeaderInfo),
+                }),
+            );
           }
           const periods = statementHeaders.HeaderInfo.map((header) => {
             const period = isRecord(header)
               ? stringValue(header.Date).trim()
               : "";
-            if (!/^\d{5,6}$/.test(period)) throw new UbotProtocolError();
+            if (!/^\d{5,6}$/.test(period))
+              throw new UbotProtocolError(
+                undefined,
+                fieldFailure(header, { Date: false }),
+              );
             return period;
           }).slice(0, BANK_SYNC_MONTHS);
           const statements: UbotStatementPayload[] = [];
@@ -280,7 +293,10 @@ export function createUbotConnector(
               { date: period },
             );
             if (!Array.isArray(stmtPayload.BillList)) {
-              throw new UbotProtocolError();
+              throw new UbotProtocolError(
+                undefined,
+                fieldFailure(stmtPayload, { BillList: false }),
+              );
             }
             statements.push({ period, payload: stmtPayload });
           }
@@ -682,7 +698,7 @@ class UbotMobileSession {
         );
       }
       if (!envelope) {
-        throw new UbotProtocolError();
+        throw new UbotProtocolError(undefined, fieldFailure(payload));
       }
       return { httpStatus: response.status, ...envelope };
     } catch (error) {

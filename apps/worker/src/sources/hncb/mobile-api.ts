@@ -1,3 +1,8 @@
+import {
+  fieldFailure,
+  unexpectedErrorDetail,
+  valueShape,
+} from "../format-error";
 import forge from "node-forge";
 
 import {
@@ -159,7 +164,9 @@ export function classifyHncbApiError(error: unknown) {
   ) {
     return error;
   }
-  return new HncbConnectionError("華南銀行資料同步暫時無法完成。");
+  return new HncbConnectionError(
+    `華南銀行同步失敗，處理資料時發生未預期的錯誤。${unexpectedErrorDetail(error)}`,
+  );
 }
 
 export interface HncbApiPrepareOptions {
@@ -916,7 +923,9 @@ class HncbIxteinSession {
       throw classifyEnvelopeFailure(envelope, path);
     }
     if (!isRecord(envelope.rsData)) {
-      throw new HncbConnectionError("華南銀行服務回應格式已變更。");
+      throw new HncbConnectionError(
+        `華南銀行服務回應格式已變更。${fieldFailure(envelope, { rsData: false })}`,
+      );
     }
     return envelope.rsData;
   }
@@ -1058,7 +1067,9 @@ async function readJsonBody(
     throw new HncbConnectionError(`華南銀行同步失敗，${nonJsonReason(text)}。`);
   }
   if (!isRecord(value)) {
-    throw new HncbConnectionError("華南銀行服務回應格式已變更。");
+    throw new HncbConnectionError(
+      `華南銀行服務回應格式已變更。${fieldFailure(value)}`,
+    );
   }
   return value;
 }
@@ -1070,17 +1081,23 @@ function decryptResponseEnvelope(
 ): JsonRecord {
   const cipherText = payload.rsData;
   if (typeof cipherText !== "string" || !cipherText) {
-    throw new HncbConnectionError("華南銀行服務回應格式已變更。");
+    throw new HncbConnectionError(
+      `華南銀行服務回應格式已變更。${fieldFailure(payload, { rsData: false })}`,
+    );
   }
   let value: unknown;
   try {
     value = JSON.parse(decryptHncbIxteinData(cipherText, fixNumberS));
   } catch (error) {
     if (error instanceof HncbConnectionError) throw error;
-    throw new HncbConnectionError("華南銀行服務回應格式已變更。");
+    throw new HncbConnectionError(
+      "華南銀行服務回應格式已變更。（rsData 解密後不是 JSON）",
+    );
   }
   if (!isRecord(value)) {
-    throw new HncbConnectionError("華南銀行服務回應格式已變更。");
+    throw new HncbConnectionError(
+      `華南銀行服務回應格式已變更。${fieldFailure(value)}`,
+    );
   }
   return value;
 }
@@ -1182,7 +1199,9 @@ function parseCaptchaImage(value: unknown): {
   bytes: ArrayBuffer;
 } {
   if (typeof value !== "string" || !value.trim()) {
-    throw new HncbConnectionError("華南圖形驗證碼回應格式已變更。");
+    throw new HncbConnectionError(
+      `華南圖形驗證碼回應格式已變更。（captchaImgString：${valueShape(value)}）`,
+    );
   }
   const text = value.trim();
   let contentType = "";
@@ -1202,7 +1221,9 @@ function parseCaptchaImage(value: unknown): {
   }
   base64 = base64.replace(/\s+/g, "");
   if (!/^[A-Za-z0-9+/]+={0,2}$/.test(base64) || base64.length % 4 === 1) {
-    throw new HncbConnectionError("華南圖形驗證碼回應格式已變更。");
+    throw new HncbConnectionError(
+      `華南圖形驗證碼回應格式已變更。（captchaImgString：${valueShape(value)}）`,
+    );
   }
   let bytes: Uint8Array;
   try {

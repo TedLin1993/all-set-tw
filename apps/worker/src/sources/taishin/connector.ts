@@ -1,3 +1,4 @@
+import { unexpectedErrorDetail } from "../format-error";
 import { nonJsonReason, sourceOutageCode } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
@@ -1005,7 +1006,11 @@ async function postJson(
     if (error instanceof TaishinVerificationRequiredError) throw error;
     if (error instanceof TaishinConnectionError) throw error;
     if (diagnostic) diagnostic.validJson = false;
-    throw new TaishinConnectionError("台新銀行 API 回應格式無效。");
+    throw new TaishinConnectionError(
+      error instanceof SyntaxError
+        ? `台新銀行 API ${endpoint} 讀取失敗，${nonJsonReason(response.text)}。`
+        : `台新銀行 API ${endpoint} 回應格式無效。${unexpectedErrorDetail(error)}`,
+    );
   }
 }
 
@@ -1227,7 +1232,15 @@ async function openLoginAndFill(
     !selectors.password ||
     !selectors.captcha
   ) {
-    throw new TaishinConnectionError("台新登入頁欄位結構已變更。");
+    const missing = Object.entries({
+      身分證字號: selectors.userId,
+      使用者代號: selectors.account,
+      密碼: selectors.password,
+      驗證碼: selectors.captcha,
+    }).flatMap(([name, selector]) => (selector ? [] : [name]));
+    throw new TaishinConnectionError(
+      `台新登入頁欄位結構已變更。（找不到：${missing.join("、")}）`,
+    );
   }
   if (selectors.identity === "missing") {
     throw new TaishinIdentityTypeRequiredError();

@@ -380,6 +380,8 @@ describe("兆豐信用卡消費查詢", () => {
       createMegabankConnector(bank.fetcher).sync(
         await freshSyncConfig(bank.fetcher),
       ),
-    ).rejects.toThrow("兆豐信用卡消費明細格式已變更，未更新資料。");
+    ).rejects.toThrow(
+      "兆豐信用卡消費明細格式已變更，未更新資料。（detailList：缺少欄位；現有欄位：recordList）",
+    );
   });
 });

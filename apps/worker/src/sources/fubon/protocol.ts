@@ -1,3 +1,4 @@
+import { missingColumns } from "../format-error";
 import type {
   AutopayAccountHint,
   BankAccount,
@@ -582,7 +583,9 @@ export function parseFubonDepositOverview(html: string): {
   const rows = innermostRows(table);
   const header = rows[0] ?? [];
   if (header[0] !== "帳號" || !header.includes("即時餘額")) {
-    throw new FubonProtocolError("台北富邦存款總覽欄位已變更。");
+    throw new FubonProtocolError(
+      `台北富邦存款總覽欄位已變更。${missingColumns({ 帳號: header[0] === "帳號" ? 0 : -1, 即時餘額: header.indexOf("即時餘額") })}`,
+    );
   }
   const column = (name: string) => header.indexOf(name);
   const typeIndex = column("存款類別");
@@ -590,7 +593,9 @@ export function parseFubonDepositOverview(html: string): {
   const balanceIndex = column("即時餘額");
   const availableIndex = column("可用餘額");
   if (typeIndex < 0 || currencyIndex < 0 || availableIndex < 0) {
-    throw new FubonProtocolError("台北富邦存款總覽欄位已變更。");
+    throw new FubonProtocolError(
+      `台北富邦存款總覽欄位已變更。${missingColumns({ 存款類別: typeIndex, 幣別: currencyIndex, 可用餘額: availableIndex })}`,
+    );
   }
   const accounts: FubonDepositAccount[] = [];
   const skippedTypes: string[] = [];
@@ -805,7 +810,9 @@ export function parseFubonDepositTransactionsPage(
   const header = rows[0] ?? [];
   const expected = ["帳務日期", "交易時間", "摘要", "支出金額", "存入金額"];
   if (expected.some((name, index) => header[index] !== name)) {
-    throw new FubonProtocolError("台北富邦交易明細欄位已變更。");
+    throw new FubonProtocolError(
+      `台北富邦交易明細欄位已變更。（預期依序為 ${expected.join("、")}）`,
+    );
   }
   const parsed: FubonDepositTransactionRow[] = [];
   const rejected: string[] = [];

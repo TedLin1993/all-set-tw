@@ -1,3 +1,4 @@
+import { fieldFailure, schemaFailure, valueShape } from "../format-error";
 import type {
   BankAccount,
   BankBalanceSnapshot,
@@ -332,7 +333,7 @@ function cardAmount(value: unknown) {
     .replaceAll(",", "")
     .trim();
   if (!/^(?:[+-]?\d+(?:\.\d+)?|\(\d+(?:\.\d+)?\))$/.test(text))
-    throw new Error("台新信用卡交易金額格式已改變。");
+    throw new Error(`台新信用卡交易金額格式已改變。（${valueShape(text)}）`);
   const number = optionalNumber(text);
   if (number == null) throw new Error("台新信用卡交易金額無效。");
   return number;
@@ -343,7 +344,10 @@ function realtimeTransactions(payload: unknown): TransactionCandidate[] {
   const parsed = z
     .object({ fmtRealTxListMap: z.array(cardGroupSchema) })
     .safeParse(responseValue(payload));
-  if (!parsed.success) throw new Error("台新即時消費回應缺少完整清單。");
+  if (!parsed.success)
+    throw new Error(
+      `台新即時消費回應缺少完整清單。${schemaFailure(parsed.error, responseValue(payload))}`,
+    );
   const candidates: TransactionCandidate[] = [];
   for (const group of parsed.data.fmtRealTxListMap) {
     const cardName = stringValue(group.cardname);
@@ -409,11 +413,16 @@ function unbilledData(payload: unknown): {
     !isRecord(value?.unpostedTx) &&
     !(Array.isArray(value?.unpostedTx) && value.unpostedTx.length === 0)
   )
-    throw new Error("台新未出帳消費回應缺少完整清單。");
+    throw new Error(
+      `台新未出帳消費回應缺少完整清單。${fieldFailure(value, { unpostedTx: false })}`,
+    );
   const candidates: TransactionCandidate[] = [];
   let hasRows = false;
   for (const [key, group] of Object.entries(value.unpostedTx)) {
-    if (!isRecord(group)) throw new Error("台新未出帳消費幣別清單格式已改變。");
+    if (!isRecord(group))
+      throw new Error(
+        `台新未出帳消費幣別清單格式已改變。${fieldFailure(group)}`,
+      );
     if (group.ErrMsg) {
       if (isTaishinNoConsumption(group.ErrMsg)) continue;
       throw new Error("台新未出帳消費幣別查詢失敗。");
@@ -427,7 +436,9 @@ function unbilledData(payload: unknown): {
       )
       .safeParse(group.data);
     if (!currency || !parsed.success)
-      throw new Error("台新未出帳消費格式已改變。");
+      throw new Error(
+        `台新未出帳消費格式已改變。${parsed.success ? "（幣別代碼無法辨識）" : schemaFailure(parsed.error, group.data)}`,
+      );
     for (const card of parsed.data) {
       if (card.txlist.length > 0) hasRows = true;
       const cardLast4 = last4(card.cardname) ?? "unknown";

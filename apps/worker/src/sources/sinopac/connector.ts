@@ -1,3 +1,4 @@
+import { fieldFailure, valueShape } from "../format-error";
 import {
   BANK_UNREACHABLE_HINT,
   bankUnreachableReason,
@@ -997,7 +998,8 @@ function assertSinopacApiSuccess(
 }
 
 function assertSinoCardApiSuccess(payload: unknown, label: string) {
-  if (!isRecord(payload)) throw new Error(`永豐${label} API 回應格式無效。`);
+  if (!isRecord(payload))
+    throw new Error(`永豐${label} API 回應格式無效。${fieldFailure(payload)}`);
   const resultCode = stringValue(payload.ResultCode);
   const message =
     stringValue(payload.ResultMessage) ||
@@ -1301,12 +1303,24 @@ function parseSinoCardAccounting(payload: unknown) {
     !isRecord(payload.Result.BaseData) ||
     !Array.isArray(payload.Result.BillAmounts)
   ) {
-    throw new Error("永豐帳務資訊格式不完整。");
+    const result = isRecord(payload) ? payload.Result : undefined;
+    throw new Error(
+      `永豐帳務資訊格式不完整。${
+        isRecord(result)
+          ? fieldFailure(result, {
+              BaseData: isRecord(result.BaseData),
+              BillAmounts: Array.isArray(result.BillAmounts),
+            })
+          : fieldFailure(payload, { Result: false })
+      }`,
+    );
   }
-  const closingDate = parseDate(stringValue(payload.Result.BaseData.STMTDATE));
-  const dueDate = parseDate(stringValue(payload.Result.BaseData.DUEDATE));
+  const baseData = payload.Result.BaseData;
+  const closingDate = parseDate(stringValue(baseData.STMTDATE));
+  const dueDate = parseDate(stringValue(baseData.DUEDATE));
   return payload.Result.BillAmounts.map((row: unknown) => {
-    if (!isRecord(row)) throw new Error("永豐帳務資訊金額格式不完整。");
+    if (!isRecord(row))
+      throw new Error(`永豐帳務資訊金額格式不完整。${fieldFailure(row)}`);
     const currencyValue =
       stringValue(row.CurrencyCode) || stringValue(row.CurrencyName);
     if (
@@ -1327,7 +1341,9 @@ function parseSinoCardAccounting(payload: unknown) {
       statementAmount == null ||
       (paidAmount != null && paidAmount < 0)
     ) {
-      throw new Error("永豐帳務資訊日期或金額格式不完整。");
+      throw new Error(
+        `永豐帳務資訊日期或金額格式不完整。${fieldFailure(baseData, { STMTDATE: closingDate })}${fieldFailure(row, { CURRBAL: statementAmount, TotalPaymentAmt: paidAmount == null || paidAmount >= 0 })}`,
+      );
     }
     return {
       sourceId: `sinopac:card:statement:${closingDate.slice(0, 7)}:${currency}`,
@@ -1479,7 +1495,9 @@ function parseSinoCardTransactions(
       parseAmount(stringValue(record.AuthAmt)) ??
       parseAmount(stringValue(record.AuthAmtDesc));
     if (!transactionDate || rawAmount == null) {
-      throw new Error("永豐信用卡交易日期或金額格式不完整。");
+      throw new Error(
+        `永豐信用卡交易日期或金額格式不完整。${fieldFailure(record, { AuthDate: transactionDate, AuthAmt: rawAmount, AuthAmtDesc: rawAmount })}`,
+      );
     }
     if (rawAmount === 0) return [];
     const description = stringValue(record.Memo).trim() || "永豐信用卡消費";
@@ -1524,7 +1542,9 @@ function parseSinoCardTransactions(
       parseAmount(stringValue(record.AMT)) ??
       parseAmount(stringValue(record.TXAMT));
     if (!transactionDate || rawAmount == null) {
-      throw new Error("永豐信用卡交易日期或金額格式不完整。");
+      throw new Error(
+        `永豐信用卡交易日期或金額格式不完整。${fieldFailure(record, { TXDATE: transactionDate, AMT: rawAmount, TXAMT: rawAmount })}`,
+      );
     }
     if (rawAmount === 0) return [];
     const description = stringValue(record.MEMO).trim() || "永豐信用卡消費";
@@ -1617,7 +1637,14 @@ function sinoCardResultRecords(payload: unknown, key: "Items" | "Detail") {
     !isRecord(payload.Result) ||
     !Array.isArray(payload.Result[key])
   ) {
-    throw new Error(`永豐信用卡 ${key} 清單格式不完整。`);
+    const result = isRecord(payload) ? payload.Result : undefined;
+    throw new Error(
+      `永豐信用卡 ${key} 清單格式不完整。${
+        isRecord(result)
+          ? fieldFailure(result, { [key]: false })
+          : fieldFailure(payload, { Result: false })
+      }`,
+    );
   }
   if (!payload.Result[key].every(isRecord)) {
     throw new Error(`永豐信用卡 ${key} 交易格式不完整。`);
@@ -1635,13 +1662,19 @@ function sinoCardUnbilledTotals(payload: unknown) {
   const rows = sinoCardResultRecords(payload, "Detail");
   const subtotals = (payload as { Result: Record<string, unknown> }).Result
     .SubTotal;
-  if (!Array.isArray(subtotals)) throw new Error("永豐未出帳小計格式不完整。");
+  if (!Array.isArray(subtotals))
+    throw new Error(
+      `永豐未出帳小計格式不完整。（SubTotal：${valueShape(subtotals)}）`,
+    );
   const sums = new Map<string, { all: number; withoutPayments: number }>();
   for (const record of rows) {
     const amount =
       parseAmount(stringValue(record.AMT)) ??
       parseAmount(stringValue(record.TXAMT));
-    if (amount == null) throw new Error("永豐信用卡交易日期或金額格式不完整。");
+    if (amount == null)
+      throw new Error(
+        `永豐信用卡交易日期或金額格式不完整。${fieldFailure(record, { AMT: amount, TXAMT: amount })}`,
+      );
     const currency = normalizeCurrency(
       stringValue(record.CurrencyCode) || stringValue(record.TXCUR),
     );
@@ -1655,10 +1688,14 @@ function sinoCardUnbilledTotals(payload: unknown) {
     Math.abs(left - right) < 0.005;
   const totals = new Map<string, number | undefined>();
   for (const row of subtotals) {
-    if (!isRecord(row)) throw new Error("永豐未出帳小計格式不完整。");
+    if (!isRecord(row))
+      throw new Error(`永豐未出帳小計格式不完整。${fieldFailure(row)}`);
     const currency = normalizeCurrency(stringValue(row.CurrencyCode));
     const amount = parseAmount(stringValue(row.SubTotalAmt));
-    if (amount == null) throw new Error("永豐未出帳小計金額格式不完整。");
+    if (amount == null)
+      throw new Error(
+        `永豐未出帳小計金額格式不完整。${fieldFailure(row, { SubTotalAmt: amount })}`,
+      );
     const sum = sums.get(currency) ?? { all: 0, withoutPayments: 0 };
     totals.set(
       currency,

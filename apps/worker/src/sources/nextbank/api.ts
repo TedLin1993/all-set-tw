@@ -1,3 +1,4 @@
+import { fieldFailure, valueShape } from "../format-error";
 import {
   BANK_UNREACHABLE_HINT,
   bankHttpFailure,
@@ -54,17 +55,22 @@ export type NextbankCaptcha = {
   expiresAt: number;
 };
 
+/** 回應格式無法辨識；`detail` 只能是去識別的欄位說明。 */
+export function nextbankFormatError(detail: string) {
+  return new NextbankApiError("protocol", failureReasons.protocol + detail);
+}
+
 type JsonRecord = Record<string, unknown>;
-function record(value: unknown): JsonRecord {
+function record(value: unknown, name = "回應"): JsonRecord {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(`（${name}：${valueShape(value)}）`);
   }
   return value as JsonRecord;
 }
 
-function nonempty(value: unknown): string {
+function nonempty(value: unknown, name = "accessToken"): string {
   if (typeof value !== "string" || !value.trim()) {
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(`（${name}：${valueShape(value)}）`);
   }
   return value;
 }
@@ -181,15 +187,18 @@ export class NextbankApiClient {
     }
     const envelope = record(payload);
     if (envelope.success === false) {
-      const failure = record(envelope.error);
+      const failure = record(envelope.error, "error");
       const kind = errorKind(failure.errorCode);
       throw new NextbankApiError(
         kind,
         bankServiceReason(failure.errorMessage ?? failure.message),
       );
     }
-    if (envelope.success !== true) throw new NextbankApiError("protocol");
-    return allowEmptyData && envelope.data == null ? {} : record(envelope.data);
+    if (envelope.success !== true)
+      throw nextbankFormatError(fieldFailure(envelope, { success: false }));
+    return allowEmptyData && envelope.data == null
+      ? {}
+      : record(envelope.data, "data");
   }
 
   async logout(accessToken: string): Promise<void> {
@@ -223,7 +232,7 @@ export class NextbankApiClient {
   ): Promise<JsonRecord> {
     return this.post(
       "/ap1/api/v2.3/termdeposit/GetTermDepositDetail",
-      { arrngId: nonempty(arrngId) },
+      { arrngId: nonempty(arrngId, "arrngId") },
       nonempty(accessToken),
     );
   }
@@ -265,7 +274,7 @@ export class NextbankApiClient {
     }
     return this.post(
       "/ap1/api/v1.0/demandDeposit/GetPocketTxDetail",
-      { accNo: nonempty(accNo), paging },
+      { accNo: nonempty(accNo, "accNo"), paging },
       nonempty(accessToken),
     );
   }
@@ -274,8 +283,8 @@ export class NextbankApiClient {
     this.pending = undefined;
     const data = await this.post(CAPTCHA_PATH, { isAudio: false });
     const challenge = {
-      uuid: nonempty(data.uuid),
-      imageBase64: nonempty(data.captchaImage),
+      uuid: nonempty(data.uuid, "uuid"),
+      imageBase64: nonempty(data.captchaImage, "captchaImage"),
       expiresAt: this.now() + CHALLENGE_TTL_MS,
     };
     this.pending = { ...challenge };
@@ -319,7 +328,7 @@ export class NextbankApiClient {
       idgateId: "",
       isAbnormalLogout: false,
     });
-    return { accessToken: nonempty(data.acstkn) };
+    return { accessToken: nonempty(data.acstkn, "acstkn") };
   }
 }
 
@@ -348,9 +357,15 @@ export async function collectNextbankDepositPayloads(
     !Array.isArray(pocketResponse.pocketDetails) ||
     pocketResponse.pocketDetails.length > 100
   ) {
-    throw new NextbankApiError("protocol");
+    throw nextbankFormatError(
+      Array.isArray(pocketResponse.pocketDetails)
+        ? "（pocketDetails 超過 100 筆）"
+        : fieldFailure(pocketResponse, { pocketDetails: false }),
+    );
   }
-  const pockets = pocketResponse.pocketDetails.map(record);
+  const pockets = pocketResponse.pocketDetails.map((pocket) =>
+    record(pocket, "pocketDetails[]"),
+  );
   const mainTransactions: JsonRecord[] = [];
   const taiwanNow = new Date(now.getTime() + 8 * 3600_000);
   const year = taiwanNow.getUTCFullYear();
@@ -366,14 +381,15 @@ export async function collectNextbankDepositPayloads(
       start,
       end,
     );
-    if (!Array.isArray(page.trades)) throw new NextbankApiError("protocol");
+    if (!Array.isArray(page.trades))
+      throw nextbankFormatError(fieldFailure(page, { trades: false }));
     mainTransactions.push(page);
   }
   const pocketTransactions: NextbankDepositPayloads["pocketTransactions"] = [];
   const termDeposits: NextbankDepositPayloads["termDeposits"] = [];
   for (const pocket of pockets) {
     if (pocket.depositType === "TERMDEPOSIT") {
-      const arrngId = nonempty(pocket.arrngId);
+      const arrngId = nonempty(pocket.arrngId, "arrngId");
       termDeposits.push({
         arrngId,
         detail: await client.getTermDeposit(accessToken, arrngId),
@@ -381,32 +397,35 @@ export async function collectNextbankDepositPayloads(
       continue;
     }
     if (pocket.depositType !== "DEPOSIT")
-      throw new NextbankApiError("protocol");
-    const accNo = nonempty(pocket.accNo);
+      throw nextbankFormatError(fieldFailure(pocket, { depositType: false }));
+    const accNo = nonempty(pocket.accNo, "accNo");
     const pages: JsonRecord[] = [];
     const seen = new Set<string>();
     let paging = { pageToken: "", startTradeID: "", pageSize: 10 };
     for (;;) {
-      if (pages.length >= 1000) throw new NextbankApiError("protocol");
+      if (pages.length >= 1000)
+        throw nextbankFormatError("（口袋交易超過 1000 頁）");
       const page = await client.getPocketTransactions(
         accessToken,
         accNo,
         paging,
       );
-      if (!Array.isArray(page.trades)) throw new NextbankApiError("protocol");
-      const info = record(page.pageInfo);
+      if (!Array.isArray(page.trades))
+        throw nextbankFormatError(fieldFailure(page, { trades: false }));
+      const info = record(page.pageInfo, "pageInfo");
       if (typeof info.hasNext !== "boolean")
-        throw new NextbankApiError("protocol");
+        throw nextbankFormatError(fieldFailure(info, { hasNext: false }));
       pages.push(page);
       if (!info.hasNext) break;
-      if (page.trades.length === 0) throw new NextbankApiError("protocol");
+      if (page.trades.length === 0)
+        throw nextbankFormatError("（口袋交易仍有下一頁但本頁為空）");
       paging = {
-        pageToken: nonempty(info.pageToken),
-        startTradeID: nonempty(info.lastTradeID),
+        pageToken: nonempty(info.pageToken, "pageToken"),
+        startTradeID: nonempty(info.lastTradeID, "lastTradeID"),
         pageSize: 10,
       };
       const key = JSON.stringify([paging.pageToken, paging.startTradeID]);
-      if (seen.has(key)) throw new NextbankApiError("protocol");
+      if (seen.has(key)) throw nextbankFormatError("（口袋交易分頁重複）");
       seen.add(key);
     }
     pocketTransactions.push({ accNo, pages });

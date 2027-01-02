@@ -1,3 +1,4 @@
+import { fieldFailure } from "../format-error";
 import { loanAccountName } from "../loan-account-name";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type {
@@ -30,8 +31,11 @@ export function parseUbotConfig(config: unknown): UbotConfig {
 }
 
 export class UbotProtocolError extends Error implements SourceSyncErrorSource {
-  constructor(message = "聯邦 New New Bank 回應格式已變更，暫時無法同步。") {
-    super(message);
+  constructor(
+    message = "聯邦 New New Bank 回應格式已變更，暫時無法同步。",
+    detail = "",
+  ) {
+    super(message + detail);
     this.name = "UbotProtocolError";
   }
 
@@ -260,7 +264,13 @@ export function parseUbotDepositData(
   ).replace(/\D/g, "");
   const twdBalance = numberValue(twdSummary.AccountBal);
   if (!twdAccountNumber || twdBalance == null) {
-    throw new UbotProtocolError();
+    throw new UbotProtocolError(
+      undefined,
+      fieldFailure(twdSummary, {
+        Account: twdAccountNumber,
+        AccountBal: twdBalance,
+      }),
+    );
   }
   const twdAvailableBalance =
     numberValue(twdSummary.AvailableBal) ?? twdBalance;
@@ -498,7 +508,12 @@ export function hasUbotCreditCard(cardListPayload: unknown): boolean {
     return false;
   }
   if (erCode1 && erCode1 !== "0000") {
-    throw new UbotProtocolError();
+    throw new UbotProtocolError(
+      undefined,
+      /^[A-Z0-9]{1,8}$/.test(erCode1)
+        ? `（信用卡清單代碼 ${erCode1}）`
+        : fieldFailure(body, { ErCode_1: false }),
+    );
   }
   return Array.isArray(body.CardTypeList) && body.CardTypeList.length > 0;
 }

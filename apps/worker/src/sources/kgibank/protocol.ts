@@ -1,3 +1,4 @@
+import { fieldFailure } from "../format-error";
 import { depositAccountName } from "../deposit-account-name";
 import type {
   BankAccount,
@@ -175,7 +176,9 @@ function parseTransactions(
 
 function responseItems(payload: unknown, label: string): JsonRecord[] {
   if (!isRecord(payload) || !Array.isArray(payload.items)) {
-    throw new KgibankProtocolError(`凱基 ${label} 回應格式無法辨識。`);
+    throw new KgibankProtocolError(
+      `凱基 ${label} 回應格式無法辨識。${fieldFailure(payload, { items: false })}`,
+    );
   }
   return payload.items.filter(isRecord);
 }

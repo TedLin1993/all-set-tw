@@ -1,3 +1,4 @@
+import { fieldFailure } from "../format-error";
 import { nonJsonReason } from "../bank-error";
 import type {
   AutopayAccountHint,
@@ -181,7 +182,11 @@ export function parseChbRestResponse(text: string): unknown {
     );
   }
   const body = asRecord(parsed);
-  if (!body) throw new ChbApiError("NOT_OBJECT", "彰化銀行回應格式不符。");
+  if (!body)
+    throw new ChbApiError(
+      "NOT_OBJECT",
+      `彰化銀行回應格式不符。${fieldFailure(parsed)}`,
+    );
   const code = typeof body.returnCode === "string" ? body.returnCode : "";
   if (body.isSuccess !== true || code !== "S001") {
     throw new ChbApiError(
@@ -858,7 +863,10 @@ function parseChbLoans(
   depositSourceIds: ReadonlySet<string>,
 ) {
   const record = asRecord(data);
-  if (!record) throw new ChbProtocolError("彰化銀行貸款查詢回應格式不符。");
+  if (!record)
+    throw new ChbProtocolError(
+      `彰化銀行貸款查詢回應格式不符。${fieldFailure(data)}`,
+    );
   if (
     record.generalLoanSuccess === false &&
     !NO_DATA_MESSAGE.test(text(record.generalLoanErrorMessage))
@@ -959,7 +967,9 @@ export function chbCardBillListRows(data: unknown) {
     .map((row) => {
       const closingDate = parseChbDate(row.stmtDate);
       if (!closingDate) {
-        throw new ChbProtocolError("彰化銀行信用卡帳單清單的結帳日格式不符。");
+        throw new ChbProtocolError(
+          `彰化銀行信用卡帳單清單的結帳日格式不符。${fieldFailure(row, { stmtDate: false })}`,
+        );
       }
       return { row, closingDate };
     })

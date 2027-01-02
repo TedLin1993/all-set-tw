@@ -1,3 +1,4 @@
+import { fieldFailure } from "../format-error";
 import { loanAccountName } from "../loan-account-name";
 import { depositAccountName } from "../deposit-account-name";
 import type {
@@ -9,6 +10,14 @@ import type {
 import { z } from "zod";
 import { BANK_SYNC_MONTHS } from "../sync-window";
 import { creditCardLiabilityBalance } from "../credit-card-liability";
+
+/** 帳務欄位無法辨識；訊息只含去識別的欄位說明，可直接顯示。 */
+export class MegabankFormatError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "MegabankFormatError";
+  }
+}
 
 export const megabankConfigSchema = z.object({
   userId: z.string().min(1).optional(),
@@ -78,12 +87,17 @@ export function parseMegabankData(
     }
   >();
   for (const row of depositRows) {
-    if (!isRecord(row)) throw new Error("兆豐存款清單格式無法辨識。");
+    if (!isRecord(row))
+      throw new MegabankFormatError(
+        `兆豐存款清單格式無法辨識。${fieldFailure(row)}`,
+      );
     const accountNo = stringAt(row, "DRACT");
     const currency = currencyAt(row.DRCUR);
     const balance = numberAt(row.AVLBA);
     if (!accountNo || !currency || balance === undefined) {
-      throw new Error("兆豐存款帳戶或餘額欄位無法辨識。");
+      throw new MegabankFormatError(
+        `兆豐存款帳戶或餘額欄位無法辨識。${fieldFailure(row, { DRACT: accountNo, DRCUR: currency, AVLBA: balance })}`,
+      );
     }
     const key = `${accountNo}:${currency}`;
     const previous = deposits.get(key);
@@ -125,15 +139,22 @@ export function parseMegabankData(
     const accountId = accountIds.get(`${item.accountNo}:${item.currency}`);
     if (!accountId) continue;
     for (const value of arrayAt(dataAt(item.response), "list")) {
-      if (!isRecord(value)) throw new Error("兆豐存款交易格式無法辨識。");
+      if (!isRecord(value))
+        throw new MegabankFormatError(
+          `兆豐存款交易格式無法辨識。${fieldFailure(value)}`,
+        );
       const amountValue = numberAt(value.amount);
       const date = dateAt(value.txDate);
       if (amountValue === undefined || !date) {
-        throw new Error("兆豐存款交易日期或金額無法辨識。");
+        throw new MegabankFormatError(
+          `兆豐存款交易日期或金額無法辨識。${fieldFailure(value, { txDate: date, amount: amountValue })}`,
+        );
       }
       const direction = stringAt(value, "DRCR").toUpperCase();
       if (direction !== "C" && direction !== "D") {
-        throw new Error("兆豐存款交易方向無法辨識。");
+        throw new MegabankFormatError(
+          `兆豐存款交易方向無法辨識。${fieldFailure(value, { DRCR: false })}`,
+        );
       }
       const amount = (direction === "D" ? -1 : 1) * Math.abs(amountValue);
       const description = stringAt(value, "paymentItem") || "兆豐存款交易";
@@ -162,7 +183,9 @@ export function parseMegabankData(
     "ridoRecordList",
   ].flatMap((key) => arrayAt(dataAt(payloads.cardBills), key));
   if (billValues.some((value) => !isRecord(value))) {
-    throw new Error("兆豐信用卡帳單格式無法辨識。");
+    throw new MegabankFormatError(
+      `兆豐信用卡帳單格式無法辨識。${fieldFailure(billValues.find((value) => !isRecord(value)))}`,
+    );
   }
   const billRows = billValues.filter(isRecord);
   const overviewRows = arrayAt(
@@ -186,7 +209,9 @@ export function parseMegabankData(
     const period = periodAt(row.acctMon);
     const amount = numberAt(row.thisTtlAmt);
     if (!currency || !period || amount === undefined) {
-      throw new Error("兆豐信用卡帳單欄位無法辨識。");
+      throw new MegabankFormatError(
+        `兆豐信用卡帳單欄位無法辨識。${fieldFailure(row, { currCode: currency, acctMon: period, thisTtlAmt: amount })}`,
+      );
     }
     const key = `${currency}:${period}`;
     const group = cardGroups.get(key) ?? {
@@ -252,10 +277,16 @@ export function parseMegabankData(
     dataAt(payloads.cardTransactions),
     "detailList",
   )) {
-    if (!isRecord(outer)) throw new Error("兆豐信用卡交易格式無法辨識。");
+    if (!isRecord(outer))
+      throw new MegabankFormatError(
+        `兆豐信用卡交易格式無法辨識。${fieldFailure(outer)}`,
+      );
     const rows = Array.isArray(outer.detailList) ? outer.detailList : [outer];
     for (const value of rows) {
-      if (!isRecord(value)) throw new Error("兆豐信用卡交易格式無法辨識。");
+      if (!isRecord(value))
+        throw new MegabankFormatError(
+          `兆豐信用卡交易格式無法辨識。${fieldFailure(value)}`,
+        );
       const currency = currencyAt(value.destinationCurr ?? value.sourceCurr);
       const amountValue = numberAt(value.destinationAmt ?? value.sourceAmt);
       const originalAmount = numberAt(value.sourceAmt) ?? amountValue;
@@ -267,7 +298,9 @@ export function parseMegabankData(
         originalAmount === undefined ||
         !date
       ) {
-        throw new Error("兆豐信用卡交易日期或金額無法辨識。");
+        throw new MegabankFormatError(
+          `兆豐信用卡交易日期或金額無法辨識。${fieldFailure(value, { destinationCurr: currency, destinationAmt: amountValue, sourceAmt: originalAmount, purchaseDate: date })}`,
+        );
       }
       cardCurrencies.add(currency);
       const cardNo = stringAt(value, "cardNo") || stringAt(outer, "cardNo");

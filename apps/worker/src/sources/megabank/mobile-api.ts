@@ -1,3 +1,4 @@
+import { fieldFailure, unexpectedErrorDetail } from "../format-error";
 import {
   bankHttpFailure,
   bankServiceReason,
@@ -10,6 +11,7 @@ import { reportSyncProgress } from "../sync-progress";
 
 import forge from "node-forge";
 import {
+  MegabankFormatError,
   parseMegabankData,
   parseMegabankLoans,
   type MegabankConfig,
@@ -443,7 +445,9 @@ async function fetchMegabankData(
     "home",
   );
   if (!Array.isArray(dataAt(deposits).depositInfoList)) {
-    throw new MegabankProtocolError("兆豐存款清單格式已變更，未更新資料。");
+    throw new MegabankProtocolError(
+      `兆豐存款清單格式已變更，未更新資料。${fieldFailure(dataAt(deposits), { depositInfoList: false })}`,
+    );
   }
   const cardOverview = await session.resource(
     "megapmb",
@@ -453,7 +457,9 @@ async function fetchMegabankData(
     "home",
   );
   if (!Array.isArray(dataAt(cardOverview).creditCardBillInfoList)) {
-    throw new MegabankProtocolError("兆豐信用卡總覽格式已變更，未更新資料。");
+    throw new MegabankProtocolError(
+      `兆豐信用卡總覽格式已變更，未更新資料。${fieldFailure(dataAt(cardOverview), { creditCardBillInfoList: false })}`,
+    );
   }
   // 總覽沒有任何卡片即視為無信用卡：無卡帳號的帳單與卡片清單可能不含這些欄位，只同步存款。
   const hasCards =
@@ -474,7 +480,9 @@ async function fetchMegabankData(
       Array.isArray(billData[key]),
     )
   ) {
-    throw new MegabankProtocolError("兆豐信用卡帳單格式已變更，未更新資料。");
+    throw new MegabankProtocolError(
+      `兆豐信用卡帳單格式已變更，未更新資料。${fieldFailure(billData, { generalRecordList: false, fancyRecordList: false, ridoRecordList: false })}`,
+    );
   }
   const cardHome = hasCards
     ? await session.resource(
@@ -486,7 +494,9 @@ async function fetchMegabankData(
       )
     : { rsData: { cardNumbers: [] } };
   if (!Array.isArray(dataAt(cardHome).cardNumbers)) {
-    throw new MegabankProtocolError("兆豐信用卡清單格式已變更，未更新資料。");
+    throw new MegabankProtocolError(
+      `兆豐信用卡清單格式已變更，未更新資料。${fieldFailure(dataAt(cardHome), { cardNumbers: false })}`,
+    );
   }
   const start = new Date();
   start.setMonth(start.getMonth() - BANK_SYNC_MONTHS);
@@ -518,7 +528,7 @@ async function fetchMegabankData(
   if (!cardTransactionsEmpty && !hasDetailList) {
     logCardTransactionShape("format_changed", cardTransactionResponse);
     throw new MegabankProtocolError(
-      "兆豐信用卡消費明細格式已變更，未更新資料。",
+      `兆豐信用卡消費明細格式已變更，未更新資料。${fieldFailure(dataAt(cardTransactionResponse), { detailList: false })}`,
     );
   }
   const cardTransactions = cardTransactionsEmpty
@@ -573,9 +583,11 @@ async function fetchMegabankData(
       cardHome,
       cardTransactions,
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof MegabankFormatError)
+      throw new MegabankProtocolError(`${error.message}未更新資料。`);
     throw new MegabankProtocolError(
-      "兆豐銀行帳務欄位無法完整辨識，未更新資料。",
+      `兆豐銀行帳務欄位無法完整辨識，未更新資料。${unexpectedErrorDetail(error)}`,
     );
   }
   if (
@@ -781,7 +793,9 @@ class MegabankSession {
     try {
       cipherToken = JSON.parse(stringAt(data, "cipherToken")) as JsonRecord;
     } catch {
-      throw new MegabankProtocolError("兆豐銀行登入加密參數格式已變更。");
+      throw new MegabankProtocolError(
+        `兆豐銀行登入加密參數格式已變更。${fieldFailure(data, { cipherToken: false })}`,
+      );
     }
     if (data.isE2EE !== true || !isRecord(cipherToken)) {
       throw new MegabankProtocolError("兆豐銀行登入加密參數不可用。");
@@ -1030,7 +1044,10 @@ class MegabankSession {
         `兆豐銀行同步失敗，${nonJsonReason(text)}。`,
       );
     }
-    if (!isRecord(json)) throw new MegabankProtocolError();
+    if (!isRecord(json))
+      throw new MegabankProtocolError(
+        `兆豐銀行回應格式已變更。${fieldFailure(json)}`,
+      );
     const xAuthToken = response.headers.get("x-auth-token");
     if (xAuthToken) this.xAuthToken = xAuthToken;
     const token = stringAt(json, "token");

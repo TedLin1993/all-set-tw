@@ -1,3 +1,4 @@
+import { valueShape } from "./format-error";
 import { cryptoEdgeSuffix, responseEdgeLocation } from "./crypto-holdings";
 
 /**
@@ -68,7 +69,9 @@ export async function fetchMaxMarkets(
     signal,
   );
   if (!Array.isArray(markets)) {
-    throw new Error("MAX 市場清單回應格式異常，無法估值");
+    throw new Error(
+      `MAX 市場清單回應格式異常，無法估值（預期 array，實際 ${valueShape(markets)}）`,
+    );
   }
   return markets as MaxMarket[];
 }
@@ -89,7 +92,9 @@ export async function fetchMaxTickers(
     signal,
   );
   if (!Array.isArray(tickers)) {
-    throw new Error("MAX 報價回應格式異常，無法估值");
+    throw new Error(
+      `MAX 報價回應格式異常，無法估值（預期 array，實際 ${valueShape(tickers)}）`,
+    );
   }
   return tickers as MaxTicker[];
 }
