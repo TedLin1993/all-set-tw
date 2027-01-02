@@ -2,6 +2,7 @@
   import Badge from "@/shared/ui/Badge.svelte";
   import type { ConnectorId, SyncJobRow } from "@/data/connectors/types";
   import {
+    getSyncOutageLabel,
     getSyncSourceStatus,
     getSyncSourceStatusLabel,
   } from "@/data/connectors/sync-status";
@@ -73,7 +74,8 @@
       ? "destructive"
       : sourceStatus === "healthy"
         ? "success"
-        : "secondary"}>{getSyncSourceStatusLabel(sourceStatus)}</Badge
+        : "secondary"}
+    >{getSyncOutageLabel(job) ?? getSyncSourceStatusLabel(sourceStatus)}</Badge
   >
   <span aria-hidden="true" class="text-xl leading-none text-muted-foreground"
     >›</span

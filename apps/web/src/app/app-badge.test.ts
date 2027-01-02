@@ -38,6 +38,18 @@ describe("PWA App Icon 紅點（Badging API）", () => {
         lastStatus: "success",
         lastSuccessAt: "2026-12-10T00:00:00.000Z",
       },
+      {
+        // 官方維護不需要使用者處理，不計入紅點。
+        id: "j3",
+        connectorId: "taishin",
+        scope: "all",
+        configured: true,
+        enabled: true,
+        running: false,
+        lastStatus: "failed",
+        lastErrorCode: "SOURCE_MAINTENANCE",
+        lastSuccessAt: "2026-12-09T00:00:00.000Z",
+      },
     ]);
     expect(setBadge).toHaveBeenLastCalledWith(1);
 

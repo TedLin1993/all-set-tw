@@ -1,10 +1,13 @@
 import type { ConnectorId } from "../connector-catalog";
+import type { SyncErrorCode } from "./errors";
 import type { SyncNewRecordCounts, SyncNotificationStatus } from "./sync";
 
 /** 排程同步報告與各來源活動變化明細的 API 契約。 */
 export interface ScheduledSyncSourceReport {
   connectorId: ConnectorId;
   status: SyncNotificationStatus;
+  /** 失敗來源目前的錯誤代碼；之後手動重試仍失敗時為最新一次的代碼。 */
+  errorCode: SyncErrorCode | null;
   completedAt: string;
   /** Time when a later manual sync repaired this source in the latest report. */
   recoveredAt: string | null;

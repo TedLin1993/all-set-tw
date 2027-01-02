@@ -1,3 +1,4 @@
+import { nonJsonReason, sourceOutageCode } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -923,12 +924,16 @@ async function postJson(
     );
   }
   if (!response.contentType.includes("application/json")) {
-    if (/登入|login/i.test(response.text)) {
+    const reason = nonJsonReason(response.text);
+    // 維護頁也可能出現「登入」字樣，先排除，避免誤判為 session 失效。
+    if (!sourceOutageCode(reason) && /登入|login/i.test(response.text)) {
       throw new TaishinVerificationRequiredError(
         "台新銀行 session 已失效，需要重新登入。",
       );
     }
-    throw new TaishinConnectionError("台新銀行 API 回應不是 JSON。");
+    throw new TaishinConnectionError(
+      `台新銀行 API ${endpoint} 讀取失敗，${reason}。`,
+    );
   }
   try {
     const payload = JSON.parse(response.text) as unknown;

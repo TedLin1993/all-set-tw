@@ -1,3 +1,4 @@
+import { safeTransportDetail } from "../bank-error";
 import type { Browser, Page, Target } from "@cloudflare/puppeteer";
 import type {
   SinotradeVerificationChallenge,
@@ -1135,7 +1136,10 @@ function isTransientNetworkError(error: unknown) {
 /** 連線至永豐證券官方網站時網路中斷或重設；屬暫時性異常，不清除已保存的登入狀態。 */
 export class SinotradeNetworkError extends Error {
   constructor(cause: unknown) {
-    super("無法連線到永豐證券官方網站，請稍後再試。", { cause });
+    super(
+      `無法連線到永豐證券官方網站，請稍後再試（${safeTransportDetail(cause)}）。`,
+      { cause },
+    );
     this.name = "SinotradeNetworkError";
   }
 }

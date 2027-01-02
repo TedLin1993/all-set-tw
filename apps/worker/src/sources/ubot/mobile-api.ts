@@ -1,4 +1,9 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
+} from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -691,7 +696,7 @@ class UbotMobileSession {
       throw new UbotConnectionError(
         controller.signal.aborted
           ? "聯邦 New New Bank 連線逾時。"
-          : "聯邦 New New Bank 無法連線到銀行。",
+          : `聯邦 New New Bank 無法連線到銀行（${safeTransportDetail(error)}）。`,
       );
     } finally {
       clearTimeout(timeout);
@@ -770,10 +775,13 @@ async function readLimitedJson(response: Response): Promise<unknown> {
     bytes.set(chunk, offset);
     offset += chunk.byteLength;
   }
+  const text = new TextDecoder().decode(bytes);
   try {
-    return JSON.parse(new TextDecoder().decode(bytes)) as unknown;
+    return JSON.parse(text) as unknown;
   } catch {
-    throw new UbotProtocolError();
+    throw new UbotProtocolError(
+      `聯邦 New New Bank 同步失敗，${nonJsonReason(text)}。`,
+    );
   } finally {
     bytes.fill(0);
   }

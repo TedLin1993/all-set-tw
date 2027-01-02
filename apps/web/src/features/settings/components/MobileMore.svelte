@@ -22,6 +22,7 @@
   import { connectorList } from "@taiwan-fin-hub/shared";
   import {
     getActionableSyncJobs,
+    getUnavailableSyncJobs,
     getConfiguredSyncJobs,
     getHealthySyncJobs,
     getPendingSyncJobs,
@@ -57,6 +58,7 @@
     rules.filter((rule) => !rule.isSystem).length,
   );
   const unhealthy = $derived(getActionableSyncJobs(jobs));
+  const unavailable = $derived(getUnavailableSyncJobs(jobs));
   const healthy = $derived(getHealthySyncJobs(jobs));
   const pending = $derived(getPendingSyncJobs(jobs));
   const actionableSources = $derived(
@@ -90,6 +92,10 @@
       {:else if unhealthy.length}
         <p class="mt-2 text-sm font-semibold text-coral">
           {unhealthy.length} 個來源需要處理
+        </p>
+      {:else if unavailable.length}
+        <p class="mt-2 text-sm font-semibold text-amber-700">
+          {unavailable.length} 個來源暫時無法更新，目前沿用上次資料
         </p>
       {:else if pending.length}
         <p class="mt-2 text-sm font-semibold text-amber-700">

@@ -1,4 +1,10 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
+  sourceOutageCode,
+} from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -588,18 +594,29 @@ class ObankMobileFirstSession {
       if (error instanceof Error && error.name === "AbortError") {
         throw new ObankConnectionError("王道銀行服務連線逾時。");
       }
-      throw new ObankConnectionError("王道銀行服務暫時無法連線。");
+      throw new ObankConnectionError(
+        `王道銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
     } finally {
       clearTimeout(timeout);
     }
     this.captureCookies(response.headers);
+    const text = await response.text().catch((error: unknown) => {
+      throw new ObankConnectionError(
+        `王道銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
+    });
+    let value: unknown;
     try {
-      const value = (await response.json()) as unknown;
-      if (!isRecord(value)) throw new Error("not an object");
-      return value;
+      value = JSON.parse(text);
     } catch {
-      throw new ObankProtocolError("王道銀行服務回應不是有效的 JSON。");
+      throw new ObankProtocolError(
+        `王道銀行同步失敗，${nonJsonReason(text)}。`,
+      );
     }
+    if (!isRecord(value))
+      throw new ObankProtocolError("王道銀行服務回應格式已變更。");
+    return value;
   }
 
   private captureCookies(headers: Headers) {
@@ -735,8 +752,12 @@ function classifyLoginResponse(response: JsonRecord) {
     );
   }
   if (authStatus === "required") {
+    const reason = bankServiceReason(statusDesc);
+    // 維護不需要使用者處理，維持一般失敗讓排程在恢復後自行重試。
+    if (reason && sourceOutageCode(reason) === "SOURCE_MAINTENANCE")
+      throw new ObankConnectionError(`王道銀行登入未成功，${reason}。`);
     throw new ObankVerificationRequiredError(
-      bankServiceReason(statusDesc) ?? "王道銀行登入需要額外驗證。",
+      reason ?? "王道銀行登入需要額外驗證。",
     );
   }
   assertSuccessfulResponse(response, "login");

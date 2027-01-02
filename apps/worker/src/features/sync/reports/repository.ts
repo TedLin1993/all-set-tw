@@ -6,6 +6,7 @@ import {
   sanitizeDatabaseError,
   scheduledSyncBatches,
   scheduledSyncBatchResults,
+  syncJobs,
 } from "../../../db";
 import {
   and,
@@ -22,6 +23,7 @@ import type {
   ConnectorId,
   ScheduledSyncReport,
   ScheduledSyncSourceReport,
+  SyncErrorCode,
   SyncFinancialChangeUnavailableReason,
   SyncNewRecordCounts,
   SyncNotificationStatus,
@@ -58,9 +60,13 @@ type CompletedBatchRow = {
   missingCurrenciesAfter: string;
 };
 
+/** 批次結果不另存代碼，讀取同步工作最近一次失敗的代碼；查詢須 join `sync_jobs`。 */
+export const failedBatchSourceErrorCode = sql<SyncErrorCode | null>`CASE WHEN ${scheduledSyncBatchResults.status} = 'failed' AND ${syncJobs.lastStatus} = 'failed' THEN ${syncJobs.lastErrorCode} END`;
+
 type CompletedBatchResultRow = {
   connectorId: ConnectorId;
   status: SyncNotificationStatus;
+  errorCode: SyncErrorCode | null;
   completedAt: string;
   recoveredAt: string | null;
   newInvoices: number;
@@ -444,6 +450,7 @@ export async function getLatestScheduledSyncReport(
       status: sql<
         CompletedBatchResultRow["status"]
       >`${scheduledSyncBatchResults.status}`,
+      errorCode: failedBatchSourceErrorCode,
       completedAt: sql<
         CompletedBatchResultRow["completedAt"]
       >`${scheduledSyncBatchResults.completedAt}`,
@@ -454,6 +461,7 @@ export async function getLatestScheduledSyncReport(
         scheduledSyncBatchResults.newInvestmentTransactions,
     })
     .from(scheduledSyncBatchResults)
+    .leftJoin(syncJobs, eq(syncJobs.id, scheduledSyncBatchResults.jobId))
     .where(
       and(
         eq(scheduledSyncBatchResults.batchId, batch.id),
@@ -524,6 +532,7 @@ function mapSourceReport(
   return {
     connectorId: row.connectorId,
     status: row.status,
+    errorCode: row.errorCode,
     completedAt: row.completedAt,
     recoveredAt: row.recoveredAt,
     newRecords: {

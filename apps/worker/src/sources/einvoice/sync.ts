@@ -15,7 +15,10 @@ import {
   EInvoiceV2Client,
   type EInvoiceV2Session,
 } from "./v2-client";
-import type { SyncNotificationStatus } from "@taiwan-fin-hub/shared";
+import type {
+  SyncErrorCode,
+  SyncNotificationStatus,
+} from "@taiwan-fin-hub/shared";
 import {
   getConnectorSettings,
   nextRunAtAfterManualFailure,
@@ -489,7 +492,7 @@ async function finalizeEinvoiceRun(
   env: Env,
   run: EinvoiceRunRow,
   status: SyncNotificationStatus,
-  failure: { message: string; code: string } | null = null,
+  failure: { message: string; code: SyncErrorCode } | null = null,
   chunkOwner?: string,
   signal?: AbortSignal,
 ) {
@@ -647,6 +650,7 @@ async function finalizeEinvoiceRun(
     await safelySendSyncNotification(env, {
       connectorId: "einvoice",
       status,
+      errorCode: failure?.code,
       trigger: run.trigger,
     });
   }

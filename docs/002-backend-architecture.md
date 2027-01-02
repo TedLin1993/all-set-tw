@@ -276,7 +276,7 @@ api.post(
 
 **預期錯誤**，例如找不到資源、重複、connector 尚未設定、需要 OTP 或 CAPTCHA、同步已在執行、外部服務暫時無法使用，由 service 拋出明確的 error class，route 再映射成固定的 status 與錯誤代碼。
 
-來源錯誤需要固定代碼或 `needs_user_action` 狀態時，讓錯誤類別實作 `sources/sync-error.ts` 的 `toSyncError()`，宣告 status、代碼、`Retry-After` 秒數，以及是否需要使用者處理；子類別沒有覆寫時沿用父類別。沒有實作的錯誤代碼一律為 `SYNC_FAILED`，是否需要使用者處理由 `isUserActionError` 依訊息判斷。`classifySyncError` 只直接處理同步流程本身的錯誤，不逐一引用來源錯誤。
+來源錯誤需要固定代碼或 `needs_user_action` 狀態時，讓錯誤類別實作 `sources/sync-error.ts` 的 `toSyncError()`，宣告 status、代碼、`Retry-After` 秒數，以及是否需要使用者處理；子類別沒有覆寫時沿用父類別。沒有實作的錯誤代碼一律為 `SYNC_FAILED`，是否需要使用者處理由 `isUserActionError` 依訊息判斷。官方維護與連不上的失敗例外，一律改用共用的 `SOURCE_*` 代碼，見[銀行同步失敗原因](#銀行同步失敗原因)。`classifySyncError` 只直接處理同步流程本身的錯誤，不逐一引用來源錯誤。
 
 所有錯誤代碼宣告在 `shared/api/errors.ts`。`jsonError` 與 `validationHook` 只接受 `ApiErrorCode`，同步錯誤分類、sync job 與手動 run 的錯誤代碼只接受 `SyncErrorCode`。新增或改名代碼時先改共用型別，前端依代碼接續流程的比對會在型別檢查時一併驗證。
 
@@ -699,7 +699,19 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 
 同步失敗只依據該次銀行回應或連線結果。連接器保留可安全顯示的原因、HTTP 狀態或逾時資訊，不額外抓取官網公告或推論維護時段。
 
+使用者看不懂時會直接轉貼錯誤訊息回報，因此訊息本身必須足以判斷真正原因，不可只寫「暫時無法連線」或「格式已變更」，前端也不得以籠統文字取代：
+
+- 連線層錯誤以 `bank-error.ts` 的 `safeTransportDetail` 附上去識別的底層訊息。
+- 應為 JSON 卻無法解析時，以 `nonJsonReason` 說明收到的是空白內容、維護頁、拒絕連線頁或其他網頁（只附網頁標題，不含內文）。
+
 連不上銀行主機時（瀏覽器連線遭重設或登入頁從未回應、Worker 收到 Cloudflare 產生的 HTTP 521–523），暫停服務與限制境外連線的現象相同，無法分辨，因此以 `sources/bank-error.ts` 的 `BANK_UNREACHABLE_HINT` 並列兩種可能，並保留連線錯誤代碼或 HTTP 狀態供查證。銀行有回應時不加這段提示；回應本身就是未說明原因的拒絕連線頁，或不斷重新導向（永豐）時除外。
+
+`classifySyncError` 以 `bank-error.ts` 的 `sourceOutageCode` 由上述固定文字判斷兩種不需使用者處理的失敗，所有來源共用：
+
+- `SOURCE_MAINTENANCE`：官方明確表示維護或暫停服務。
+- `SOURCE_UNREACHABLE`：連不上、連線逾時、HTTP 502–504，或只能推測原因的情況，不寫成維護。
+
+需要使用者處理與可稍後重試（瀏覽器容量不足）的錯誤保留原代碼。兩種代碼仍以 `failed` 結案，照常依排程重試。連接器新增維護或連不上的訊息時，須能被 `sourceOutageCode` 辨識。顯示文字由共用的 `syncOutageLabel` 提供，前端與推播一致。同步報告與批次推播不另存代碼，讀取 `sync_jobs.last_error_code`，因此排程後手動重試仍失敗時，報告顯示最新一次的原因。
 
 ## 同步資料寫入
 
@@ -735,6 +747,7 @@ Connector 不直接寫入金融資料表。同步 service 依序執行：
 
 - 排程同步與背景手動同步在更新 `sync_jobs` 後才呼叫通知；request 內的接續同步由畫面直接顯示結果，不另行推播。
 - 通知是 best-effort，失敗只記錄 log，不得把成功的同步改成失敗。瀏覽器訂閱 payload 以設定加密金鑰保存。
+- 官方維護中或暫時無法連線時，通知直接寫出來源與原因；批次摘要最多列兩個來源。
 - 通知內容不含金額、帳號末碼、差額等金融明細。
 
 ### 繳款與定存提醒

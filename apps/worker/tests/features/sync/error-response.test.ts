@@ -37,6 +37,11 @@ import {
   MegabankOtpRequiredError,
 } from "../../../src/sources/megabank/mobile-api";
 import { RakutenBrowserCapacityError } from "../../../src/sources/rakuten/connector";
+import {
+  BANK_UNREACHABLE_HINT,
+  nonJsonReason,
+  safeTransportDetail,
+} from "../../../src/sources/bank-error";
 import { SinopacVerificationRequiredError } from "../../../src/sources/sinopac/verification-error";
 import { TaishinConnectionError } from "../../../src/sources/taishin/connector";
 import {
@@ -344,6 +349,50 @@ const failureCases: Array<
     "TAISHIN_CONNECTION_FAILED",
   ],
   ["unknown", new Error("boom"), "failed", "SYNC_FAILED"],
+  [
+    "官方維護",
+    new TaishinConnectionError("銀行登入頁顯示系統維護中。"),
+    "failed",
+    "SOURCE_MAINTENANCE",
+  ],
+  [
+    "無法分辨維護與境外限制",
+    new Error(`無法連線到銀行登入頁，${BANK_UNREACHABLE_HINT}。`),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "閘道錯誤不寫成維護",
+    new Error("E.SUN request failed with HTTP 503"),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "集保的閘道錯誤格式",
+    new TdccConnectionError("HTTP_503", "TDCC ePassbook request failed."),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "連線逾時",
+    new TaishinConnectionError("銀行回報連線逾時（HTTP 500）"),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "底層原因含 verification 時仍是連不上",
+    new CtbcConnectionError(
+      "服務暫時無法連線（TLS certificate verification failed）。",
+    ),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "需要使用者處理時保留原代碼",
+    new SinopacVerificationRequiredError("系統維護中，請重新驗證"),
+    "needs_user_action",
+    "USER_ACTION_REQUIRED",
+  ],
 ];
 
 it("已停止服務的來源即使被排入排程也不連線，並提示承接的銀行", async () => {
@@ -354,6 +403,42 @@ it("已停止服務的來源即使被排入排程也不連線，並提示承接�
     status: "needs_user_action",
     errorCode: "USER_ACTION_REQUIRED",
     errorMessage: expect.stringContaining("台新銀行"),
+  });
+});
+
+it("連線失敗附上去識別的底層原因", () => {
+  expect(
+    safeTransportDetail(
+      new Error(
+        "net::ERR_CONNECTION_RESET at https://bank.example/login?token=private",
+      ),
+    ),
+  ).toBe("net::ERR_CONNECTION_RESET at [url]");
+});
+
+it.each([
+  ["", "銀行回傳空白內容", "TAISHIN_CONNECTION_FAILED"],
+  ["private", "銀行回傳的內容不是 JSON", "TAISHIN_CONNECTION_FAILED"],
+  [
+    "<html><title>網路銀行</title><body>系統維護中，請稍後再登入</body></html>",
+    "銀行回傳系統維護或暫停服務網頁（網頁標題：網路銀行）",
+    "SOURCE_MAINTENANCE",
+  ],
+  [
+    "<html><title>Request Rejected</title><body>private</body></html>",
+    `銀行回傳拒絕連線網頁，${BANK_UNREACHABLE_HINT}（網頁標題：Request Rejected）`,
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    '<html><title>登入</title><body>系統維護預告<input type="password"></body></html>',
+    "銀行回傳網頁而不是資料（網頁標題：登入）",
+    "TAISHIN_CONNECTION_FAILED",
+  ],
+])("應為 JSON 的回應說明實際收到的內容 %#", (text, reason, errorCode) => {
+  expect(nonJsonReason(text)).toBe(reason);
+  expect(syncFailureInput(new TaishinConnectionError(reason))).toMatchObject({
+    status: "failed",
+    errorCode,
   });
 });
 

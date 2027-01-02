@@ -2,15 +2,21 @@ import type {
   ConnectorId,
   NotificationPreferences,
   PaymentReminder,
+  SyncErrorCode,
   SyncNotificationStatus,
 } from "@taiwan-fin-hub/shared";
-import { connectorCatalog, describeDueDay } from "@taiwan-fin-hub/shared";
+import {
+  connectorCatalog,
+  describeDueDay,
+  syncOutageLabel,
+} from "@taiwan-fin-hub/shared";
 import type { MaturityReminder } from "./deposit-maturity";
 
 export type SyncNotificationEvent = {
   connectorId: ConnectorId;
   status: SyncNotificationStatus;
   trigger?: "manual" | "scheduled";
+  errorCode?: SyncErrorCode | null;
 };
 
 export type PushNotificationPayload = {
@@ -42,9 +48,12 @@ export function syncNotificationPayload(
     };
   }
 
+  const outage = syncOutageLabel(event.errorCode);
   return {
     title: "同步失敗",
-    body: `${connector}同步失敗，請開啟 App 查看狀態。`,
+    body: outage
+      ? `${connector}${outage}，沿用上次資料。`
+      : `${connector}同步失敗，請開啟 App 查看狀態。`,
     url: "/#/data-sources",
     tag: `sync-${event.connectorId}-failed`,
   };
@@ -79,9 +88,18 @@ export function scheduledSyncSummaryPayload(
     };
   }
 
+  const outages = events.flatMap((event) => {
+    const label = syncOutageLabel(event.errorCode);
+    return label
+      ? [`${connectorCatalog[event.connectorId].title}${label}`]
+      : [];
+  });
+  const outageDetail = outages.length
+    ? `（${outages.slice(0, 2).join("、")}${outages.length > 2 ? `等 ${outages.length} 個來源` : ""}）`
+    : "";
   const counts = [
     success > 0 ? `成功 ${success}` : null,
-    failed > 0 ? `失敗 ${failed}` : null,
+    failed > 0 ? `失敗 ${failed}${outageDetail}` : null,
     needsUserAction > 0 ? `需處理 ${needsUserAction}` : null,
   ].filter((count): count is string => count !== null);
 

@@ -29,6 +29,8 @@
   import type { ConnectorId } from "@/data/connectors/types";
   import {
     getActionableSyncJobs,
+    getSyncOutageLabel,
+    getUnavailableSyncJobs,
     getHealthySyncJobs,
     getPendingSyncJobs,
   } from "@/data/connectors/sync-status";
@@ -55,6 +57,7 @@
   import {
     PAYMENT_REMINDER_DAYS,
     collectPaymentReminders,
+    connectorCatalog,
     describeDueDay,
   } from "@taiwan-fin-hub/shared";
   import type { PaymentReminder } from "@taiwan-fin-hub/shared";
@@ -232,6 +235,7 @@
   const syncJobsReady = $derived(jobs.data !== undefined);
   const syncJobRows = $derived(jobs.data ?? []);
   const unhealthy = $derived(getActionableSyncJobs(syncJobRows));
+  const unavailable = $derived(getUnavailableSyncJobs(syncJobRows));
   const pendingSyncJobs = $derived(getPendingSyncJobs(syncJobRows));
   const configuredSyncJobs = $derived(sync.configuredSyncJobs);
   const healthySyncJobs = $derived(getHealthySyncJobs(syncJobRows));
@@ -241,7 +245,9 @@
           (job) =>
             job.enabled &&
             !job.running &&
-            !unhealthy.some((unhealthyJob) => unhealthyJob.id === job.id) &&
+            ![...unhealthy, ...unavailable].some(
+              (reportedJob) => reportedJob.id === job.id,
+            ) &&
             Boolean(job.lastSuccessAt) &&
             Date.now() - new Date(job.lastSuccessAt!).getTime() >
               48 * 60 * 60 * 1000,
@@ -433,6 +439,20 @@
         icon: "sync",
         view: "data-sources",
         connectorId: unhealthy[0]?.connectorId,
+      });
+    } else if (unavailable.length > 0) {
+      const job = unavailable[0]!;
+      items.push({
+        id: "sync-unavailable",
+        title:
+          unavailable.length === 1
+            ? `${connectorCatalog[job.connectorId].title}${getSyncOutageLabel(job)}`
+            : `${unavailable.length} 個資料來源暫時無法更新`,
+        detail: "目前沿用上次資料，不需要修改帳密或設定",
+        tone: "amber",
+        icon: "sync",
+        view: "data-sources",
+        connectorId: job.connectorId,
       });
     } else if (pendingSyncJobs.length > 0) {
       items.push({

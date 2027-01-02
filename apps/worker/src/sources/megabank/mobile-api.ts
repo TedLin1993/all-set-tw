@@ -1,4 +1,9 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
+} from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -990,9 +995,11 @@ class MegabankSession {
         body,
         signal,
       });
-    } catch {
+    } catch (error) {
       throw new MegabankConnectionError(
-        signal.aborted ? "兆豐銀行連線逾時。" : undefined,
+        signal.aborted
+          ? "兆豐銀行連線逾時。"
+          : `兆豐銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
       );
     }
     const setCookies = getSetCookieValues(response.headers);
@@ -1008,11 +1015,20 @@ class MegabankSession {
         `兆豐銀行同步失敗，${await bankHttpFailure(response)}。`,
       );
     }
+    const text = await response.text().catch((error: unknown) => {
+      throw new MegabankConnectionError(
+        signal.aborted
+          ? "兆豐銀行連線逾時。"
+          : `兆豐銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
+    });
     let json: unknown;
     try {
-      json = await response.json();
+      json = JSON.parse(text);
     } catch {
-      throw new MegabankProtocolError();
+      throw new MegabankProtocolError(
+        `兆豐銀行同步失敗，${nonJsonReason(text)}。`,
+      );
     }
     if (!isRecord(json)) throw new MegabankProtocolError();
     const xAuthToken = response.headers.get("x-auth-token");

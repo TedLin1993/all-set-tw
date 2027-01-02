@@ -259,6 +259,7 @@ async function runScheduledJob(
         notification = {
           connectorId: due.connector_id,
           status,
+          errorCode: failure.errorCode,
         };
       }
 
@@ -266,16 +267,13 @@ async function runScheduledJob(
       return notification;
     });
   } catch (error) {
-    const recorded = await failSyncJob(
-      env.DB,
-      due,
-      syncFailureInput(error, { forceFailed: true }),
-      runId,
-    );
+    const failure = syncFailureInput(error, { forceFailed: true });
+    const recorded = await failSyncJob(env.DB, due, failure, runId);
     if (!recorded) return undefined;
     const notification: SyncNotificationEvent = {
       connectorId: due.connector_id,
       status: "failed",
+      errorCode: failure.errorCode,
     };
     if (beforeRelease)
       await beforeRelease(

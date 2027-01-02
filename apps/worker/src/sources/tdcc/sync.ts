@@ -867,6 +867,7 @@ async function finishTdccJob(
     await safelySendSyncNotification(env, {
       connectorId: "tdcc",
       status,
+      errorCode: failure.errorCode,
       trigger: run.trigger,
     });
   }

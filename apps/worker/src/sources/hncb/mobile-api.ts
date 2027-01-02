@@ -1,6 +1,12 @@
 import forge from "node-forge";
 
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
+  sourceOutageCode,
+} from "../bank-error";
 import {
   CaptchaUnreadableError,
   runAutoCaptchaAttempts,
@@ -1016,7 +1022,9 @@ class HncbIxteinSession {
       ) {
         throw new HncbConnectionError("華南銀行服務連線逾時。");
       }
-      throw new HncbConnectionError("華南銀行服務暫時無法連線。");
+      throw new HncbConnectionError(
+        `華南銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
     }
     if (response.status === 401) {
       throw new HncbSessionExpiredError(
@@ -1047,7 +1055,7 @@ async function readJsonBody(
     value = JSON.parse(text);
   } catch {
     logHncbApiEvent("response_not_json", { stage });
-    throw new HncbConnectionError("華南銀行服務回應不是有效的 JSON。");
+    throw new HncbConnectionError(`華南銀行同步失敗，${nonJsonReason(text)}。`);
   }
   if (!isRecord(value)) {
     throw new HncbConnectionError("華南銀行服務回應格式已變更。");
@@ -1118,6 +1126,9 @@ function classifyLoginRsFailure(
     code: safeCode(errorCode || envelope.code),
   });
   const reason = bankServiceReason(errorDesc);
+  // 維護不需要使用者處理，維持一般失敗讓排程在恢復後自行重試。
+  if (reason && sourceOutageCode(reason) === "SOURCE_MAINTENANCE")
+    return new HncbConnectionError(`華南銀行登入未成功：${reason}。`);
   return new HncbVerificationRequiredError(
     reason
       ? `華南銀行登入未成功：${reason}。`
