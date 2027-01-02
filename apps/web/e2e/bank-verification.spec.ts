@@ -231,7 +231,8 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
           json: {
             error: {
               code: "TEST_TRANSPORT",
-              message: "將來銀行 API：transport",
+              message:
+                "將來銀行同步失敗，無法連線到銀行，銀行可能暫停服務或限制境外連線（Network connection lost.）。",
             },
           },
         });
@@ -292,6 +293,10 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
   ).toBeVisible();
   await page.getByRole("button", { name: "改用手動驗證", exact: true }).click();
   await expect(page.getByRole("alert")).toContainText("無法取得驗證碼");
+  // 使用者會轉貼畫面上的訊息回報，底層原因要一併顯示。
+  await expect(page.getByRole("alert")).toContainText(
+    "Network connection lost.",
+  );
   await expect(page.getByRole("alert")).toContainText(
     "手動驗證無法解決連線問題",
   );

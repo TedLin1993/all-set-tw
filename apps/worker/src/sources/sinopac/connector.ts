@@ -1,4 +1,8 @@
-import { BANK_UNREACHABLE_HINT, bankUnreachableReason } from "../bank-error";
+import {
+  BANK_UNREACHABLE_HINT,
+  bankUnreachableReason,
+  nonJsonReason,
+} from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -111,7 +115,7 @@ function assertSinopacJsonResponse(
     );
   }
   if (isHtmlResponse(text, response.headers.get("content-type"))) {
-    throw new Error(`永豐${label} API 回應不是有效 JSON。`);
+    throw new Error(`永豐${label}讀取失敗，${nonJsonReason(text)}。`);
   }
 }
 
@@ -433,7 +437,7 @@ class SinopacAppClient {
     try {
       payload = JSON.parse(text);
     } catch {
-      throw new Error(`永豐${label} API 回應不是有效 JSON。`);
+      throw new Error(`永豐${label}讀取失敗，${nonJsonReason(text)}。`);
     }
     const creditCardStage = path.startsWith("/ws/card/");
     if (
@@ -493,7 +497,7 @@ class SinopacAppClient {
     try {
       payload = JSON.parse(text);
     } catch {
-      throw new Error(`永豐${label} API 回應不是有效 JSON。`);
+      throw new Error(`永豐${label}讀取失敗，${nonJsonReason(text)}。`);
     }
     if (
       path === CARD_LATEST_TX_PATH &&

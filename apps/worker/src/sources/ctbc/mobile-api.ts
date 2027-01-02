@@ -1,4 +1,9 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
+} from "../bank-error";
 import type { SourceSyncError } from "../sync-error";
 import { CtbcConnectionError, CtbcVerificationRequiredError } from "./errors";
 export { CtbcConnectionError, CtbcVerificationRequiredError } from "./errors";
@@ -747,7 +752,9 @@ class CtbcMobileSession {
       try {
         data = JSON.parse(text);
       } catch {
-        throw new CtbcConnectionError("中國信託行動銀行回應格式已變更。");
+        throw new CtbcConnectionError(
+          `中國信託同步失敗，${nonJsonReason(text)}。`,
+        );
       }
       if (!isRecord(data)) {
         throw new CtbcConnectionError("中國信託行動銀行回應格式已變更。");
@@ -768,7 +775,7 @@ class CtbcMobileSession {
       throw new CtbcConnectionError(
         controller.signal.aborted
           ? "中國信託行動銀行連線逾時。"
-          : "中國信託行動銀行服務暫時無法連線。",
+          : `中國信託行動銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
       );
     } finally {
       clearTimeout(timeout);
@@ -1179,14 +1186,6 @@ function safeEndpoint(url: string | URL) {
   } catch {
     return "unknown";
   }
-}
-
-function safeTransportDetail(error: unknown) {
-  const message = error instanceof Error ? error.message : "unknown";
-  return message
-    .replace(/https?:\/\/[^\s?]+(?:\?[^\s]*)?/gi, "[url]")
-    .replace(/[A-Za-z0-9_-]{24,}/g, "[redacted]")
-    .slice(0, 160);
 }
 
 function randomDigits(

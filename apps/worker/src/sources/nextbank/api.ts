@@ -2,6 +2,8 @@ import {
   BANK_UNREACHABLE_HINT,
   bankHttpFailure,
   bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
 } from "../bank-error";
 import forge from "node-forge";
 import { BANK_SYNC_MONTHS } from "../sync-window";
@@ -145,10 +147,12 @@ export class NextbankApiClient {
         redirect: "manual",
         signal,
       });
-    } catch {
+    } catch (error) {
       throw new NextbankApiError(
         "transport",
-        signal.aborted ? "等待銀行回應逾時" : undefined,
+        signal.aborted
+          ? "等待銀行回應逾時"
+          : `${failureReasons.transport}（${safeTransportDetail(error)}）`,
       );
     }
     if (!response.ok) {
@@ -161,12 +165,21 @@ export class NextbankApiClient {
           : reason,
       );
     }
-    let envelope: JsonRecord;
+    const text = await response.text().catch((error: unknown) => {
+      throw new NextbankApiError(
+        "transport",
+        signal.aborted
+          ? "等待銀行回應逾時"
+          : `${failureReasons.transport}（${safeTransportDetail(error)}）`,
+      );
+    });
+    let payload: unknown;
     try {
-      envelope = record(await response.json());
+      payload = JSON.parse(text);
     } catch {
-      throw new NextbankApiError("protocol");
+      throw new NextbankApiError("protocol", nonJsonReason(text));
     }
+    const envelope = record(payload);
     if (envelope.success === false) {
       const failure = record(envelope.error);
       const kind = errorKind(failure.errorCode);

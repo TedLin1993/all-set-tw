@@ -3,6 +3,8 @@ import forge from "node-forge";
 import {
   bankHttpFailure,
   bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
   sourceOutageCode,
 } from "../bank-error";
 import {
@@ -1020,7 +1022,9 @@ class HncbIxteinSession {
       ) {
         throw new HncbConnectionError("華南銀行服務連線逾時。");
       }
-      throw new HncbConnectionError("華南銀行服務暫時無法連線。");
+      throw new HncbConnectionError(
+        `華南銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
     }
     if (response.status === 401) {
       throw new HncbSessionExpiredError(
@@ -1051,7 +1055,7 @@ async function readJsonBody(
     value = JSON.parse(text);
   } catch {
     logHncbApiEvent("response_not_json", { stage });
-    throw new HncbConnectionError("華南銀行服務回應不是有效的 JSON。");
+    throw new HncbConnectionError(`華南銀行同步失敗，${nonJsonReason(text)}。`);
   }
   if (!isRecord(value)) {
     throw new HncbConnectionError("華南銀行服務回應格式已變更。");

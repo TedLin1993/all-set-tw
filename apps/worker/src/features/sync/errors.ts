@@ -1,4 +1,5 @@
 import { connectorCatalog, type ConnectorId } from "@taiwan-fin-hub/shared";
+import { sourceOutageCode } from "../../sources/bank-error";
 import { sourceSyncErrorOf } from "../../sources/sync-error";
 
 export class SyncAlreadyRunningError extends Error {
@@ -43,6 +44,8 @@ export function isUserActionError(error: unknown) {
   if (declared !== undefined) return declared;
   if (error instanceof NeedsUserActionError) return true;
   const message = error instanceof Error ? error.message : String(error);
+  // 附上的底層原因可能含 verification 等字樣；維護或連不上不需要使用者處理。
+  if (sourceOutageCode(message)) return false;
   return /OTP|verification|requires.*login|requires.*session|requires.*user action/i.test(
     message,
   );

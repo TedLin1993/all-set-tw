@@ -72,6 +72,49 @@ export async function bankHttpFailure(response: Response): Promise<string> {
 }
 
 /**
+ * 連線層錯誤沒有銀行回應，只能從底層訊息得知原因（連線中斷、DNS、TLS 等）。
+ * 使用者會轉貼同步訊息回報，因此去識別後一併寫出。
+ */
+export function safeTransportDetail(error: unknown) {
+  const message = error instanceof Error ? error.message : "unknown";
+  return message
+    .replace(/https?:\/\/[^\s?]+(?:\?[^\s]*)?/gi, "[url]")
+    .replace(/[A-Za-z0-9_-]{24,}/g, "[redacted]")
+    .slice(0, 160);
+}
+
+/**
+ * 應為 JSON 的回應無法解析時，說明實際收到的內容。網頁只取標題，不帶內文；
+ * 內文僅用來辨識簡短的維護頁與拒絕連線頁，仍有密碼欄位時可能只是維護預告，不採計。
+ */
+export function nonJsonReason(text: string): string {
+  if (!text.trim()) return "銀行回傳空白內容";
+  if (!text.trimStart().startsWith("<")) return "銀行回傳的內容不是 JSON";
+  const title = (/<title[^>]*>([^<]*)/i.exec(text)?.[1] ?? "")
+    .replace(/\s+/g, " ")
+    .replace(/\d{6,}/g, "[redacted]")
+    .trim()
+    .slice(0, 40);
+  const body = text
+    .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, " ")
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  const detail = title ? `（網頁標題：${title}）` : "";
+  if (body.length < 600 && !/type=["']?password/i.test(text)) {
+    if (/系統(?:正在)?維護|維護作業|暫停(?:提供)?(?:登入)?服務/.test(body))
+      return `銀行回傳系統維護或暫停服務網頁${detail}`;
+    if (
+      /request rejected|access denied|forbidden|attention required|security verification/i.test(
+        body,
+      )
+    )
+      return `銀行回傳拒絕連線網頁，${BANK_UNREACHABLE_HINT}${detail}`;
+  }
+  return `銀行回傳網頁而不是資料${detail}`;
+}
+
+/**
  * 由同步錯誤的固定文字判斷是否為官方維護或連不上；兩者都不需要使用者處理。
  * 只有官方明確表示維護或暫停服務時才算維護，推測或閘道錯誤一律視為連不上。
  */

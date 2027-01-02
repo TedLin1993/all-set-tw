@@ -1,3 +1,4 @@
+import { nonJsonReason } from "../bank-error";
 import type {
   AutopayAccountHint,
   BankAccount,
@@ -174,7 +175,10 @@ export function parseChbRestResponse(text: string): unknown {
   try {
     parsed = JSON.parse(text);
   } catch {
-    throw new ChbApiError("NOT_JSON", "彰化銀行回應不是 JSON。");
+    throw new ChbApiError(
+      "NOT_JSON",
+      `彰化銀行同步失敗，${nonJsonReason(text)}。`,
+    );
   }
   const body = asRecord(parsed);
   if (!body) throw new ChbApiError("NOT_OBJECT", "彰化銀行回應格式不符。");

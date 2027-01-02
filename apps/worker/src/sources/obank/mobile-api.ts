@@ -1,6 +1,8 @@
 import {
   bankHttpFailure,
   bankServiceReason,
+  nonJsonReason,
+  safeTransportDetail,
   sourceOutageCode,
 } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
@@ -592,18 +594,29 @@ class ObankMobileFirstSession {
       if (error instanceof Error && error.name === "AbortError") {
         throw new ObankConnectionError("王道銀行服務連線逾時。");
       }
-      throw new ObankConnectionError("王道銀行服務暫時無法連線。");
+      throw new ObankConnectionError(
+        `王道銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
     } finally {
       clearTimeout(timeout);
     }
     this.captureCookies(response.headers);
+    const text = await response.text().catch((error: unknown) => {
+      throw new ObankConnectionError(
+        `王道銀行服務暫時無法連線（${safeTransportDetail(error)}）。`,
+      );
+    });
+    let value: unknown;
     try {
-      const value = (await response.json()) as unknown;
-      if (!isRecord(value)) throw new Error("not an object");
-      return value;
+      value = JSON.parse(text);
     } catch {
-      throw new ObankProtocolError("王道銀行服務回應不是有效的 JSON。");
+      throw new ObankProtocolError(
+        `王道銀行同步失敗，${nonJsonReason(text)}。`,
+      );
     }
+    if (!isRecord(value))
+      throw new ObankProtocolError("王道銀行服務回應格式已變更。");
+    return value;
   }
 
   private captureCookies(headers: Headers) {

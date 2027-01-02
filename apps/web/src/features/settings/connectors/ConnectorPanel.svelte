@@ -1587,9 +1587,9 @@
           <p role="alert" class="font-semibold text-coral">
             {bankOperation === "captcha"
               ? "無法取得驗證碼"
-              : "同步未完成"}：{error.includes("transport")
-              ? "目前無法連線到銀行，這不代表帳密錯誤。請稍後再試；手動驗證無法解決連線問題。"
-              : error}
+              : "同步未完成"}：{error}{error.match(/無法連線|(?:連線|回應)逾時/)
+              ? "這不代表帳密錯誤，請稍後再試；手動驗證無法解決連線問題。"
+              : ""}
           </p>
         {:else if bankOperation === "success"}
           <p role="status" class="font-semibold text-moss">
@@ -1688,9 +1688,7 @@
           {#if !error && bankOperation === "idle" && job?.lastStatus !== "success" && job?.lastError}<p
               class="mt-1 text-sm text-coral"
             >
-              最近失敗原因：{job.lastError.includes("transport")
-                ? "無法連線到銀行，請稍後再試。"
-                : job.lastError}
+              最近失敗原因：{job.lastError}
             </p>{/if}{/if}
         {@render bankNotice()}
       </section>

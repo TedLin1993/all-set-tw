@@ -1,3 +1,4 @@
+import { nonJsonReason } from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import {
@@ -750,7 +751,9 @@ async function gatewayRequest(
   try {
     return JSON.parse(result.body) as unknown;
   } catch {
-    throw new KgibankProtocolError("凱基網銀 API 回傳非 JSON 內容。");
+    throw new KgibankProtocolError(
+      `凱基網銀 API 讀取失敗，${nonJsonReason(result.body)}。`,
+    );
   }
 }
 
