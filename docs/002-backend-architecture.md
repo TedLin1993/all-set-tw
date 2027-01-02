@@ -704,7 +704,7 @@ Demo 模式（`DEMO_MODE`）不執行背景同步：Cron 不送出 scheduler 訊
 `classifySyncError` 以 `bank-error.ts` 的 `sourceOutageCode` 由上述固定文字判斷兩種不需使用者處理的失敗，所有來源共用：
 
 - `SOURCE_MAINTENANCE`：官方明確表示維護或暫停服務。
-- `SOURCE_UNREACHABLE`：連不上、HTTP 502–504，或只能推測原因的情況，不寫成維護。
+- `SOURCE_UNREACHABLE`：連不上、連線逾時、HTTP 502–504，或只能推測原因的情況，不寫成維護。
 
 需要使用者處理與可稍後重試（瀏覽器容量不足）的錯誤保留原代碼。兩種代碼仍以 `failed` 結案，照常依排程重試。連接器新增維護或連不上的訊息時，須能被 `sourceOutageCode` 辨識。顯示文字由共用的 `syncOutageLabel` 提供，前端與推播一致。同步報告與批次推播不另存代碼，讀取 `sync_jobs.last_error_code`，因此排程後手動重試仍失敗時，報告顯示最新一次的原因。
 

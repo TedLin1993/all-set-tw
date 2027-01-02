@@ -277,7 +277,8 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
   });
   // 官方維護不需要使用者處理，不列為「需要處理」。
   await expect(sourceRow).toContainText("官方維護中");
-  await expect(sourceRow).not.toContainText("需要處理");
+  await expect(page.getByRole("heading", { name: /^已連接/ })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^需要處理/ })).toHaveCount(0);
   await sourceRow.click();
   const notice = page.getByRole("link", { name: "查看銀行官方公告" });
   await expect(notice).toHaveAttribute(

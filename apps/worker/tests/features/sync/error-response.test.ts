@@ -364,6 +364,18 @@ const failureCases: Array<
     "SOURCE_UNREACHABLE",
   ],
   [
+    "集保的閘道錯誤格式",
+    new TdccConnectionError("HTTP_503", "TDCC ePassbook request failed."),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "連線逾時",
+    new TaishinConnectionError("銀行回報連線逾時（HTTP 500）"),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
     "需要使用者處理時保留原代碼",
     new SinopacVerificationRequiredError("系統維護中，請重新驗證"),
     "needs_user_action",
