@@ -13,7 +13,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isSafeFieldName(name: string) {
+/** 欄位名稱可否寫入錯誤訊息；排除可能是帳號或含驗證字樣的名稱。 */
+export function isSafeFieldName(name: string) {
   return FIELD_NAME.test(name) && !UNSAFE_FIELD_NAME.test(name);
 }
 

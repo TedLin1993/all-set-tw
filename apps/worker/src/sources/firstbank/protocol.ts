@@ -1,4 +1,4 @@
-import { fieldFailure, valueShape } from "../format-error";
+import { fieldFailure, isSafeFieldName, valueShape } from "../format-error";
 import { depositAccountName } from "../deposit-account-name";
 import type {
   BankAccount,
@@ -1453,7 +1453,7 @@ function cardRecordParseDetail(
   date: string | undefined,
   amount: number | undefined,
 ) {
-  const keys = Object.keys(record).sort().join(",");
+  const keys = Object.keys(record).filter(isSafeFieldName).sort().join(",");
   return `keys=${keys || "none"}; date=${date === undefined ? "missing" : "ok"}; amount=${amount === undefined ? "missing" : "ok"}`;
 }
 

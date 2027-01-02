@@ -299,7 +299,7 @@ export function parseMegabankData(
         !date
       ) {
         throw new MegabankFormatError(
-          `兆豐信用卡交易日期或金額無法辨識。${fieldFailure(value, { destinationCurr: currency, destinationAmt: amountValue, sourceAmt: originalAmount, purchaseDate: date })}`,
+          `兆豐信用卡交易日期或金額無法辨識。${fieldFailure(value, { [value.destinationCurr == null ? "sourceCurr" : "destinationCurr"]: currency, [value.destinationAmt == null ? "sourceAmt" : "destinationAmt"]: amountValue, purchaseDate: date })}`,
         );
       }
       cardCurrencies.add(currency);
