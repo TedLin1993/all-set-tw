@@ -1,4 +1,8 @@
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  sourceOutageCode,
+} from "../bank-error";
 import type { SourceSyncError, SourceSyncErrorSource } from "../sync-error";
 import type { SyncResult } from "../types";
 import { reportSyncProgress } from "../sync-progress";
@@ -735,8 +739,12 @@ function classifyLoginResponse(response: JsonRecord) {
     );
   }
   if (authStatus === "required") {
+    const reason = bankServiceReason(statusDesc);
+    // 維護不需要使用者處理，維持一般失敗讓排程在恢復後自行重試。
+    if (reason && sourceOutageCode(reason) === "SOURCE_MAINTENANCE")
+      throw new ObankConnectionError(`王道銀行登入未成功，${reason}。`);
     throw new ObankVerificationRequiredError(
-      bankServiceReason(statusDesc) ?? "王道銀行登入需要額外驗證。",
+      reason ?? "王道銀行登入需要額外驗證。",
     );
   }
   assertSuccessfulResponse(response, "login");

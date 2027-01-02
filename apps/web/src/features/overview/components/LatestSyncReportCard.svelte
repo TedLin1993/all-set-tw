@@ -12,6 +12,7 @@
   import {
     connectorCatalog,
     compareConnectorOrder,
+    syncOutageLabel,
     type ConnectorId,
     type ScheduledSyncReport,
   } from "@taiwan-fin-hub/shared";
@@ -137,10 +138,13 @@
     return `${signedFinancialChange(value).sign}${amount}`;
   }
 
-  function sourceStatusLabel(status: ScheduledSyncReport["status"]) {
+  function sourceStatusLabel({
+    status,
+    errorCode,
+  }: ScheduledSyncReport["sources"][number]) {
     if (status === "success") return "完成";
     if (status === "needs_user_action") return "需要處理";
-    return "失敗";
+    return syncOutageLabel(errorCode) ?? "失敗";
   }
 
   function sourceNewRecordSummary(
@@ -272,7 +276,7 @@
                       <span class="mt-0.5 block text-xs text-subtle"
                         >{source.status === "needs_user_action"
                           ? "需要處理後才能繼續同步"
-                          : "同步失敗，沿用上次資料"}</span
+                          : `${syncOutageLabel(source.errorCode) ?? "同步失敗"}，沿用上次資料`}</span
                       >
                     </span>
                     <span
@@ -393,7 +397,7 @@
                       <span
                         class={`text-caption font-semibold ${source.status === "success" ? "text-moss" : "text-amber-700"}`}
                       >
-                        {sourceStatusLabel(source.status)}
+                        {sourceStatusLabel(source)}
                       </span>
                     </div>
                     <SyncActivityDetails

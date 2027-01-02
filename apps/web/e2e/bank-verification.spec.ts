@@ -180,7 +180,7 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     preferredWeekdays: [1],
     lastStatus: "failed",
     lastError: "將來銀行同步失敗，銀行回報系統正在維護（HTTP 503）。",
-    lastErrorCode: "SYNC_FAILED" as string | null,
+    lastErrorCode: "SOURCE_MAINTENANCE" as string | null,
     lastRunAt: "2026-09-28T01:05:00Z",
     lastSuccessAt: "2026-09-27T01:05:00Z",
     manualRun: null as Record<string, unknown> | null,
@@ -271,7 +271,14 @@ test("銀行手動驗證失敗可重試，送出驗證碼後完成同步", async
     await route.fulfill({ json: data });
   });
   await page.goto("/#/data-sources");
-  await page.getByRole("button", { name: "管理將來銀行", exact: true }).click();
+  const sourceRow = page.getByRole("button", {
+    name: "管理將來銀行",
+    exact: true,
+  });
+  // 官方維護不需要使用者處理，不列為「需要處理」。
+  await expect(sourceRow).toContainText("官方維護中");
+  await expect(sourceRow).not.toContainText("需要處理");
+  await sourceRow.click();
   const notice = page.getByRole("link", { name: "查看銀行官方公告" });
   await expect(notice).toHaveAttribute(
     "href",

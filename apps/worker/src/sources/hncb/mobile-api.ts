@@ -1,6 +1,10 @@
 import forge from "node-forge";
 
-import { bankHttpFailure, bankServiceReason } from "../bank-error";
+import {
+  bankHttpFailure,
+  bankServiceReason,
+  sourceOutageCode,
+} from "../bank-error";
 import {
   CaptchaUnreadableError,
   runAutoCaptchaAttempts,
@@ -1118,6 +1122,9 @@ function classifyLoginRsFailure(
     code: safeCode(errorCode || envelope.code),
   });
   const reason = bankServiceReason(errorDesc);
+  // 維護不需要使用者處理，維持一般失敗讓排程在恢復後自行重試。
+  if (reason && sourceOutageCode(reason) === "SOURCE_MAINTENANCE")
+    return new HncbConnectionError(`華南銀行登入未成功：${reason}。`);
   return new HncbVerificationRequiredError(
     reason
       ? `華南銀行登入未成功：${reason}。`

@@ -7,10 +7,16 @@
   import type { MobileSettingsView, View } from "@/app/types";
   import { exchangeRatesQuery } from "@/data/assets/queries";
   import { classificationRulesQuery } from "@/data/classification/queries";
-  import { connectorList, retiredConnectors } from "@taiwan-fin-hub/shared";
+  import {
+    connectorCatalog,
+    connectorList,
+    retiredConnectors,
+  } from "@taiwan-fin-hub/shared";
   import { syncJobsQuery } from "@/data/connectors/queries";
   import {
     getActionableSyncJobs,
+    getSyncOutageLabel,
+    getUnavailableSyncJobs,
     getConfiguredSyncJobs,
     getHealthySyncJobs,
     getPendingSyncJobs,
@@ -141,6 +147,8 @@
     sources.filter((source) => !sourceGroups.available.includes(source)),
   );
   const needsActionJobs = $derived(getActionableSyncJobs(syncJobRows));
+  const unavailableJobs = $derived(getUnavailableSyncJobs(syncJobRows));
+  const unavailableCount = $derived(unavailableJobs.length);
   const pendingSyncJobs = $derived(getPendingSyncJobs(syncJobRows));
   const configuredSources = $derived(getConfiguredSyncJobs(syncJobRows));
   const healthySources = $derived(getHealthySyncJobs(syncJobRows));
@@ -543,7 +551,9 @@
           </div>
           <div class="rounded-lg bg-coral/5 px-3 py-2.5">
             <p class="text-sm font-bold text-coral">
-              {needsAction} 個需要處理
+              {needsAction} 個需要處理{unavailableCount
+                ? `、${unavailableCount} 個暫時無法更新`
+                : ""}
             </p>
           </div>
           <div class="rounded-lg bg-muted px-3 py-2.5">
@@ -701,11 +711,11 @@
           class="grid min-w-0 gap-4 lg:grid-rows-[auto_1fr]"
         >
           <div
-            class={`min-w-0 rounded-xl border bg-card p-5 shadow-xs ${needsAction ? "border-coral/70 border-l-4" : pendingSources ? "border-amber-200 border-l-4" : "border-border"}`}
+            class={`min-w-0 rounded-xl border bg-card p-5 shadow-xs ${needsAction ? "border-coral/70 border-l-4" : unavailableCount || pendingSources ? "border-amber-200 border-l-4" : "border-border"}`}
           >
             <div class="flex items-center justify-between gap-3">
               <p
-                class={`text-sm font-semibold ${needsAction ? "text-coral" : pendingSources ? "text-amber-700" : syncJobsState === "error" ? "text-coral" : "text-muted-foreground"}`}
+                class={`text-sm font-semibold ${needsAction ? "text-coral" : unavailableCount || pendingSources ? "text-amber-700" : syncJobsState === "error" ? "text-coral" : "text-muted-foreground"}`}
               >
                 {#if syncJobsState === "loading"}
                   同步狀態載入中
@@ -713,6 +723,8 @@
                   同步狀態暫時無法取得
                 {:else if needsAction}
                   需要處理 · {needsAction}
+                {:else if unavailableCount}
+                  暫時無法更新 · {unavailableCount}
                 {:else if pendingSources}
                   等待首次同步 · {pendingSources}
                 {:else if configuredSources.length === 0}
@@ -722,7 +734,7 @@
                 {/if}
               </p>
               <span
-                class={`text-sm font-semibold ${needsAction || syncJobsState === "error" ? "text-coral" : pendingSources ? "text-amber-700" : "text-muted-foreground"}`}
+                class={`text-sm font-semibold ${needsAction || syncJobsState === "error" ? "text-coral" : unavailableCount || pendingSources ? "text-amber-700" : "text-muted-foreground"}`}
               >
                 {#if syncJobsState === "loading"}
                   載入中…
@@ -730,6 +742,8 @@
                   無法載入
                 {:else if needsAction}
                   影響資料更新
+                {:else if unavailableCount}
+                  沿用上次資料
                 {:else if pendingSources}
                   等待同步
                 {:else if configuredSources.length === 0}
@@ -746,6 +760,11 @@
                 無法載入同步狀態
               {:else if needsAction}
                 {actionSource?.title ?? "資料來源需要處理"}
+              {:else if unavailableCount === 1}
+                {connectorCatalog[unavailableJobs[0]!.connectorId]
+                  .title}{getSyncOutageLabel(unavailableJobs[0])}
+              {:else if unavailableCount}
+                {unavailableCount} 個資料來源暫時無法更新
               {:else if pendingSources}
                 {pendingSources} 個資料來源等待首次同步
               {:else if configuredSources.length}
@@ -761,6 +780,8 @@
                 無法確認資料來源狀態，請稍後再試。
               {:else if needsAction}
                 查看來源的錯誤說明，重試同步或完成必要的驗證。
+              {:else if unavailableCount}
+                可能是官方維護或連線受限，不需要修改帳密或設定，請稍後再同步。
               {:else if pendingSources}
                 這些來源尚未完成第一次同步，完成後才會列入正常來源。
               {:else if configuredSources.length}

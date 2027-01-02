@@ -461,6 +461,25 @@ describe("scheduledSummaryNotification", () => {
     ...input,
   });
 
+  it("官方維護或連不上時在摘要寫出原因，其他失敗只計數", () => {
+    const payload = scheduledSummaryNotification(
+      preferences,
+      [
+        ...succeeded,
+        {
+          connectorId: "esun",
+          status: "failed",
+          errorCode: "SOURCE_MAINTENANCE",
+        },
+        { connectorId: "ubot", status: "failed", errorCode: "SYNC_FAILED" },
+      ],
+      [],
+    );
+    expect(payload?.body).toBe(
+      "預設排程同步完成：成功 1、失敗 2（玉山銀行官方維護中）。",
+    );
+  });
+
   it("繳款提醒附在同一則同步摘要，只寫機構與天數、不含金額", () => {
     const payload = scheduledSummaryNotification(
       { ...preferences, success: true },

@@ -3,8 +3,8 @@ import {
   connectorCatalog,
   retiredConnectors,
   type ConnectorId,
-  type SyncNotificationStatus,
 } from "@taiwan-fin-hub/shared";
+import type { SyncNotificationEvent } from "../notifications/payload";
 import { safelySendSyncNotification } from "../notifications/service";
 import { type SyncScope, type SyncOutcome, SYNC_SCOPE_ALL } from "./types";
 import {
@@ -224,7 +224,8 @@ export async function processQueuedManualSync(
     return { status: "done" };
   }
 
-  let notification: SyncNotificationStatus | null = null;
+  let notification: Pick<SyncNotificationEvent, "status" | "errorCode"> | null =
+    null;
   try {
     if (!(await claimManualSyncRun(env.DB, run.id))) return { status: "done" };
     const canRetryCapacity =
@@ -249,7 +250,7 @@ export async function processQueuedManualSync(
         { recordFailure: (error) => !isCapacityRetry(error) },
       );
       if (await finishManualSyncRun(env.DB, run.id, { status: "completed" }))
-        notification = "success";
+        notification = { status: "success" };
       return { status: "done" };
     } catch (error) {
       const classified = classifySyncError(error);
@@ -269,7 +270,7 @@ export async function processQueuedManualSync(
           lastError: classified.message,
         })
       )
-        notification = status;
+        notification = { status, errorCode: classified.code };
       return { status: "done" };
     }
   } finally {
@@ -277,7 +278,7 @@ export async function processQueuedManualSync(
     if (notification)
       await safelySendSyncNotification(env, {
         connectorId: owner.connectorId,
-        status: notification,
+        ...notification,
         trigger: "manual",
       });
   }

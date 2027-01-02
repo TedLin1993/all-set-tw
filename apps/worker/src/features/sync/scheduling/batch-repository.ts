@@ -24,6 +24,7 @@ import type { SyncJobRow } from "../../../db";
 import type { SyncNotificationEvent } from "../../notifications/payload";
 import {
   calculateCurrentFinancialSnapshot,
+  failedBatchSourceErrorCode,
   hasCompletedFinancialBaseline,
 } from "../reports/repository";
 
@@ -330,8 +331,10 @@ export async function claimCompletedDefaultScheduleBatch(
       status: sql<
         BatchResultRow["status"]
       >`${scheduledSyncBatchResults.status}`,
+      error_code: failedBatchSourceErrorCode,
     })
     .from(scheduledSyncBatchResults)
+    .leftJoin(syncJobs, eq(syncJobs.id, scheduledSyncBatchResults.jobId))
     .where(
       and(
         eq(scheduledSyncBatchResults.batchId, batchId),
@@ -346,6 +349,7 @@ export async function claimCompletedDefaultScheduleBatch(
   return results.map((row) => ({
     connectorId: row.connector_id,
     status: row.status,
+    errorCode: row.error_code,
   }));
 }
 

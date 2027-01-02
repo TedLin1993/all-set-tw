@@ -30,6 +30,7 @@
     type ConnectorCapability,
     type ConnectorCredentialField,
   } from "@taiwan-fin-hub/shared";
+  import { getSyncOutageLabel } from "@/data/connectors/sync-status";
   import WeekdayPicker from "../components/WeekdayPicker.svelte";
   import {
     buildCredentialConfig,
@@ -163,6 +164,7 @@
   );
   const syncBusy = $derived(Boolean(job?.running && job.phase !== "stalled"));
   const noticeUrl = $derived(bankNoticePages[connectorId]);
+  const outageLabel = $derived(getSyncOutageLabel(job));
   const hasUnsavedDraftOrVerification = $derived(
     fields.some(
       (field) =>
@@ -202,7 +204,7 @@
     if (job.phase === "stalled") return "同步停滯，可重試";
     if (job.running) return SYNC_PHASE_LABELS[job.phase ?? ""] ?? "同步中";
     if (job.lastStatus === "success") return "正常";
-    if (job.lastStatus === "failed") return "失敗";
+    if (job.lastStatus === "failed") return outageLabel ?? "失敗";
     if (job.lastStatus === "needs_user_action") return "需要處理";
     return "尚未同步";
   });
@@ -1206,15 +1208,20 @@
 </script>
 
 {#snippet bankNotice()}
-  {#if noticeUrl && !demoMode && (error || job?.lastStatus === "failed" || job?.lastStatus === "needs_user_action") && !bankCaptchaImage && !syncBusy && !sync.isPending && !prepareCaptchaBank.isPending && !verifyCaptchaBank.isPending && !interruptedSync && bankOperation !== "success"}
-    <a
-      href={noticeUrl}
-      target="_blank"
-      rel="noopener noreferrer"
-      class="mt-2 inline-flex items-center gap-1 text-sm text-steel underline underline-offset-4"
-    >
-      查看銀行官方公告 <ExternalLink class="size-3.5" />
-    </a>
+  {#if (noticeUrl || outageLabel) && !demoMode && (error || job?.lastStatus === "failed" || job?.lastStatus === "needs_user_action") && !bankCaptchaImage && !syncBusy && !sync.isPending && !prepareCaptchaBank.isPending && !verifyCaptchaBank.isPending && !interruptedSync && bankOperation !== "success"}
+    {#if outageLabel}
+      <p class="mt-2 text-sm text-muted-foreground">
+        {outageLabel}，目前沿用上次資料，不需要修改帳密或設定，請稍後再同步。
+      </p>
+    {/if}
+    {#if noticeUrl}<a
+        href={noticeUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="mt-2 inline-flex items-center gap-1 text-sm text-steel underline underline-offset-4"
+      >
+        查看銀行官方公告 <ExternalLink class="size-3.5" />
+      </a>{/if}
   {/if}
 {/snippet}
 
@@ -1665,7 +1672,7 @@
                 : job?.lastStatus === "success"
                   ? "成功"
                   : job?.lastStatus === "failed"
-                    ? "失敗"
+                    ? (outageLabel ?? "失敗")
                     : job?.lastStatus === "needs_user_action"
                       ? "未完成，需要驗證"
                       : "尚未同步"}

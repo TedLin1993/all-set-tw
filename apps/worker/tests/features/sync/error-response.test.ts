@@ -37,6 +37,7 @@ import {
   MegabankOtpRequiredError,
 } from "../../../src/sources/megabank/mobile-api";
 import { RakutenBrowserCapacityError } from "../../../src/sources/rakuten/connector";
+import { BANK_UNREACHABLE_HINT } from "../../../src/sources/bank-error";
 import { SinopacVerificationRequiredError } from "../../../src/sources/sinopac/verification-error";
 import { TaishinConnectionError } from "../../../src/sources/taishin/connector";
 import {
@@ -344,6 +345,30 @@ const failureCases: Array<
     "TAISHIN_CONNECTION_FAILED",
   ],
   ["unknown", new Error("boom"), "failed", "SYNC_FAILED"],
+  [
+    "官方維護",
+    new TaishinConnectionError("銀行登入頁顯示系統維護中。"),
+    "failed",
+    "SOURCE_MAINTENANCE",
+  ],
+  [
+    "無法分辨維護與境外限制",
+    new Error(`無法連線到銀行登入頁，${BANK_UNREACHABLE_HINT}。`),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "閘道錯誤不寫成維護",
+    new Error("E.SUN request failed with HTTP 503"),
+    "failed",
+    "SOURCE_UNREACHABLE",
+  ],
+  [
+    "需要使用者處理時保留原代碼",
+    new SinopacVerificationRequiredError("系統維護中，請重新驗證"),
+    "needs_user_action",
+    "USER_ACTION_REQUIRED",
+  ],
 ];
 
 it("已停止服務的來源即使被排入排程也不連線，並提示承接的銀行", async () => {

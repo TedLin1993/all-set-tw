@@ -132,10 +132,25 @@ describe("scheduled financial snapshot loan debt", () => {
       db.prepare(
         `INSERT INTO scheduled_sync_batch_results
              (batch_id, job_id, connector_id, status, completed_at)
-           VALUES ('batch-1', 'job-1', 'cathaybk', 'failed', '2026-10-07T00:01:00.000Z')`,
+           VALUES ('batch-1', 'cathaybk:all', 'cathaybk', 'failed', '2026-10-07T00:01:00.000Z')`,
       ),
     ]);
-    await claimCompletedDefaultScheduleBatch(db, "batch-1");
+    await db
+      .prepare(
+        "UPDATE sync_jobs SET last_status = 'failed', last_error_code = 'SOURCE_MAINTENANCE' WHERE id = 'cathaybk:all'",
+      )
+      .run();
+    const outage = {
+      connectorId: "cathaybk",
+      status: "failed",
+      errorCode: "SOURCE_MAINTENANCE",
+    };
+    await expect(
+      claimCompletedDefaultScheduleBatch(db, "batch-1"),
+    ).resolves.toEqual([outage]);
+    await expect(getLatestScheduledSyncReport(db)).resolves.toMatchObject({
+      sources: [outage],
+    });
     await expect(
       db
         .prepare(

@@ -1,3 +1,5 @@
+import type { SyncErrorCode } from "@taiwan-fin-hub/shared";
+
 // 只轉述銀行錯誤欄位裡明確的服務狀態，不把未知文字、識別碼或回應原文寫入同步紀錄。
 export function bankServiceReason(message: unknown): string | undefined {
   if (typeof message !== "string") return;
@@ -67,4 +69,33 @@ export async function bankHttpFailure(response: Response): Promise<string> {
   } finally {
     void reader.cancel().catch(() => undefined);
   }
+}
+
+/**
+ * 由同步錯誤的固定文字判斷是否為官方維護或連不上；兩者都不需要使用者處理。
+ * 只有官方明確表示維護或暫停服務時才算維護，推測或閘道錯誤一律視為連不上。
+ */
+export function sourceOutageCode(
+  message: string,
+):
+  | Extract<SyncErrorCode, "SOURCE_MAINTENANCE" | "SOURCE_UNREACHABLE">
+  | undefined {
+  if (
+    message.includes(BANK_UNREACHABLE_HINT) ||
+    /維護中或忙碌|可能正在維護/.test(message)
+  )
+    return "SOURCE_UNREACHABLE";
+  if (
+    /系統(?:正在)?維護|維護作業|維護公告|暫停(?:提供)?(?:登入)?服務|服務暫停/.test(
+      message,
+    )
+  )
+    return "SOURCE_MAINTENANCE";
+  if (
+    /HTTP 50[234]\b|(?:回報|顯示|平台訊息：)(?:服務暫時無法使用|目前無法提供服務|暫時無法提供服務)|服務暫時無法連線|無法連線到/.test(
+      message,
+    )
+  )
+    return "SOURCE_UNREACHABLE";
+  return undefined;
 }

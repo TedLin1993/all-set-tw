@@ -8,6 +8,8 @@ export type SyncErrorCode =
   | "SYNC_ENQUEUE_FAILED"
   | "SYNC_QUEUE_TIMEOUT"
   | "SYNC_INTERRUPTED"
+  | "SOURCE_MAINTENANCE"
+  | "SOURCE_UNREACHABLE"
   | "USER_ACTION_REQUIRED"
   | "MANUAL_CAPTCHA_REQUIRED"
   | "BROWSER_BUSY"
@@ -60,6 +62,18 @@ export type SyncErrorCode =
   | "CHB_CAPTCHA_FAILED"
   | "CHB_CONNECTION_FAILED"
   | "SINOTRADE_CONNECTION_REQUIRED";
+
+/**
+ * 官方端造成、使用者不需處理的同步失敗，回傳顯示文字；其他失敗回傳 undefined。
+ * 連不上時無法分辨維護與限制境外連線，因此不寫成維護。
+ */
+export function syncOutageLabel(
+  code: SyncErrorCode | null | undefined,
+): string | undefined {
+  if (code === "SOURCE_MAINTENANCE") return "官方維護中";
+  if (code === "SOURCE_UNREACHABLE") return "暫時無法連線";
+  return undefined;
+}
 
 /** 與同步無關的一般 API 錯誤代碼。 */
 export type GeneralApiErrorCode =
