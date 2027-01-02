@@ -43,6 +43,13 @@ const OVERVIEW_PATH = `${API_ROOT}/web4/rb0760/getCardOverviewData`;
 const BILL_PATH = `${API_ROOT}/web4/rb0708rwd/init`;
 const REALTIME_PATH = `${API_ROOT}/web4/rb0708rwd/queryRealTime`;
 const UNBILLED_PATH = `${API_ROOT}/web4/rb0708rwd/qryUnposted`;
+const CREDIT_CARD_PATHS = [
+  REALTIME_PATH,
+  UNBILLED_PATH,
+  SUMMARY_PATH,
+  OVERVIEW_PATH,
+  BILL_PATH,
+];
 // Online banking may list a deposit account it cannot query, such as a
 // securities settlement account or an account seen by a query-only member.
 // The per-account balance and FX detail queries then answer EBF0015.
@@ -735,6 +742,7 @@ async function fetchCardholderPayloads(
     if (error instanceof TaishinVerificationRequiredError) throw error;
     if (!(error instanceof TaishinConnectionError)) throw error;
     console.warn(`[taishin] optional bill sync skipped: ${error.message}`);
+    await probeNoCreditCard(page);
   }
   // The official page initializes summary/current bill before opening these
   // details. Mandatory transaction queries stay outside optional bill fallback.
@@ -764,6 +772,21 @@ async function fetchCardholderPayloads(
     }
   }
   return { summary, overview, bills, realtime, unbilled };
+}
+
+// 摘要或帳單失敗時不知道是否持卡，改問不需帳單期別的繳款總覽。只有明確回覆無卡
+// 才拋出 TaishinNoCreditCardError；查詢失敗或空資料都不能證明無卡。
+async function probeNoCreditCard(page: BrowserPage) {
+  try {
+    await postJson(page, OVERVIEW_PATH, {}, OPTIONAL_API_TIMEOUT_MS);
+  } catch (error) {
+    if (
+      error instanceof TaishinVerificationRequiredError ||
+      !(error instanceof TaishinConnectionError)
+    )
+      throw error;
+    console.warn(`[taishin] credit card probe skipped: ${error.message}`);
+  }
 }
 
 async function fetchRealtimeTransactions(page: BrowserPage) {
@@ -965,18 +988,7 @@ async function postJson(
           ? { error: null, value: { fmtRealTxListMap: [] } }
           : { error: null, value: { unpostedTx: {} } };
       }
-      if (
-        [
-          REALTIME_PATH,
-          UNBILLED_PATH,
-          SUMMARY_PATH,
-          OVERVIEW_PATH,
-          BILL_PATH,
-        ].includes(path) &&
-        isNoCreditCardMessage(
-          isRecord(payload.error) ? payload.error.message : payload.error,
-        )
-      )
+      if (isNoCreditCardError(path, payload.error))
         throw new TaishinNoCreditCardError();
       throw new TaishinConnectionError(
         `台新銀行 API ${endpoint} 回傳錯誤${detail ? `：${detail}` : ""}。`,
@@ -995,6 +1007,8 @@ async function postJson(
         );
       if (isDepositNoPermission(path, detail))
         throw new TaishinDepositNoPermissionError();
+      if (isNoCreditCardError(path, payload.ERRORMSG))
+        throw new TaishinNoCreditCardError();
       throw new TaishinConnectionError(
         `台新銀行 API ${endpoint} 回傳錯誤${detail ? `：${detail}` : ""}。`,
       );
@@ -1012,6 +1026,16 @@ async function postJson(
         : `台新銀行 API ${endpoint} 回應格式無效。${unexpectedErrorDetail(error)}`,
     );
   }
+}
+
+function isNoCreditCardError(path: string, error: unknown) {
+  const message = isRecord(error) ? error.message : error;
+  return (
+    CREDIT_CARD_PATHS.includes(path) &&
+    typeof message === "string" &&
+    // 台新的錯誤訊息可能帶代碼前綴，例如「(EBF0015)無交易權限」。
+    isNoCreditCardMessage(message.trim().replace(/^\([A-Z0-9]{4,20}\)/, ""))
+  );
 }
 
 function isDepositNoPermission(path: string, detail: string) {

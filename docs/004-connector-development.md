@@ -371,7 +371,7 @@ npm run build
 
 #### 存款與無卡
 
-- 先在同一登入工作階段取得存款，再查信用卡。信用卡端點的 `error` 字串或 `error.message` 明確回覆無卡時，以 `hasCreditCard: false` 略過信用卡，仍回傳存款。存款只接受成功回應中的完整空清單為沒有存款。
+- 先在同一登入工作階段取得存款，再查信用卡。信用卡端點的 `error` 字串、`error.message` 或 `RESULT`／`ERRORMSG` 明確回覆無卡時（可帶 `(代碼)` 前綴），以 `hasCreditCard: false` 略過信用卡，仍回傳存款。摘要或本期帳單失敗時，另查一次繳款總覽 `getCardOverviewData` 確認是否無卡；總覽查詢失敗或沒有資料都不視為無卡，繼續原本的必要查詢。存款只接受成功回應中的完整空清單為沒有存款。
 - **沒有交易權限（`EBF0015`）**：網銀無法查詢某些帳戶的即時餘額，例如證券交割戶，或網銀會員權限沒有臺幣帳戶查詢功能（網銀「查詢交易明細」頁面同樣顯示會員權限無法執行）。
   - 臺幣：`web1/rb0101/query` 回 `RESULT = ERROR` 與 `(EBF0015)無交易權限` 時，改用 `web1/rb0100/query` 清單中同一帳戶的 `balance`，可用餘額保持未知，不查明細，記錄 `taishin_deposit_overview_balance_used`。這類帳戶的明細 `web1/rb0102/query` 實測回空清單而不是錯誤，無法與期間內沒有交易區分，因此不改成照查。
   - 外幣：即時餘額 `getRB08000100QueryRealtimeBalance` 回 EBF0015 時，改用 `getRB08000100Data` 同幣別的 `BALANCE`（活存，不含定存的 `ALL_BALANCE`），不查明細，記錄 `taishin_fx_overview_balance_used`；明細 `getRB08020100ForeignTranDetail` 回 EBF0015 時保留即時餘額，只略過該幣別明細，記錄 `taishin_fx_detail_no_permission_skipped`。`RESULT`／`ERRORMSG` 與 `error` 兩種外層格式都接受。

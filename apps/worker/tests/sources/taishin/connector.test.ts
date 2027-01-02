@@ -408,6 +408,26 @@ describe("台新必要金融查詢", () => {
       "JPY",
     ]);
     expect(deposits.bankTransactions).toHaveLength(5);
+    // 無卡訊息可能改用 RESULT／ERRORMSG 並帶代碼前綴；摘要忙碌時由繳款總覽確認。
+    const noCardMessage = {
+      RESULT: "ERROR",
+      ERRORMSG: "(ABC1234)您尚未持有本行信用卡",
+    };
+    for (const override of [
+      ({ path }: Request) =>
+        path.endsWith("/doXTPA") ? noCardMessage : undefined,
+      ({ path }: Request) => {
+        if (path.endsWith("/getCardOverviewData")) return noCardMessage;
+        if (path.includes("/web4/")) return { error: "系統忙碌，無法取得資料" };
+      },
+    ])
+      expect(
+        await fetchTaishinBankData(
+          responsePage(override).page,
+          () => {},
+          bankNow,
+        ),
+      ).toEqual(deposits);
     // 實際證券交割戶查餘額的完整回應（只有 RESULT 與 ERRORMSG）。
     const noPermission = responsePage((input) =>
       input.path.endsWith("/web1/rb0101/query")
