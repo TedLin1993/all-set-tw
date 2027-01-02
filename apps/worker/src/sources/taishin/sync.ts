@@ -43,6 +43,7 @@ import {
 } from "../../features/sync/record-mapper";
 import { rebuildBankDepositHistory } from "../../features/net-worth/service";
 import { prepareTaishinAuthorizationWrite } from "./authorizations";
+import { prepareSkbankTransferWrite } from "./skbank-transfer";
 
 export type TaishinSyncOverrides = {
   captcha?: string;
@@ -207,14 +208,20 @@ export async function syncTaishin(
     records,
     settings.encrypted_config,
   );
+  const skbankTransferWrite = await prepareSkbankTransferWrite(
+    env.DB,
+    bankAccounts,
+    now,
+  );
   const newRecords = await persistStagedSyncWrite(env.DB, {
-    records: authorizationWrite.records,
+    records: [...authorizationWrite.records, ...skbankTransferWrite.records],
     settingsGuard,
     afterPromoteStatements: [
       ...authorizationWrite.afterPromoteStatements,
       ...(bankAccounts.length > 0
         ? [linkCanonicalBankAccountsStatement(env.DB, settingsGuard)]
         : []),
+      ...skbankTransferWrite.afterPromoteStatements,
     ],
     finalizeStatements,
   });

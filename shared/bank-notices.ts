@@ -9,7 +9,6 @@ export const bankNoticePages: Partial<Record<ConnectorId, string>> = {
   ctbc: "https://www.ctbcbank.com/twrbo/zh_tw/index/ctbc_news/announcement.html",
   obank: "https://www.o-bank.com/zh-tw/retail/event/event-announce",
   hncb: "https://www.hncb.com.tw/wps/portal/HNCB/per_finance/service/public_item/latest_news",
-  skbank: "https://www.skbank.com.tw/CF-news/",
   firstbank: "https://www.firstbank.com.tw/sites/fcb/FixedAnnouncement",
   kgibank:
     "https://www.kgibank.com.tw/zh-tw/others/news-listing?type=50adb9547cd54aa494e6d292eed32031&subType=32d3867888d34a7c82cfe772981f0ba0",

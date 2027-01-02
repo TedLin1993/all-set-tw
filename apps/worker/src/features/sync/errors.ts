@@ -1,4 +1,4 @@
-import type { ConnectorId } from "@taiwan-fin-hub/shared";
+import { connectorCatalog, type ConnectorId } from "@taiwan-fin-hub/shared";
 import { sourceSyncErrorOf } from "../../sources/sync-error";
 
 export class SyncAlreadyRunningError extends Error {
@@ -11,6 +11,17 @@ export class NeedsUserActionError extends Error {
   constructor(message: string) {
     super(message);
   }
+}
+
+/** 來源已停止服務（`retiredConnectors`），提示改連承接的來源。 */
+export function retiredConnectorError(
+  connectorId: ConnectorId,
+  successorId: ConnectorId,
+) {
+  const successorTitle = connectorCatalog[successorId].title;
+  return new NeedsUserActionError(
+    `${connectorCatalog[connectorId].title}已併入${successorTitle}，不再同步，請改為連接${successorTitle}。`,
+  );
 }
 
 /** 同步期間連線設定已變更；屬一般失敗而非 needs_user_action，讓下次排程可直接以新設定重試。 */

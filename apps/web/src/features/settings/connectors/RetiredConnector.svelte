@@ -36,7 +36,7 @@
 >
 {#if job?.configured}
   <p class="mt-5 text-sm leading-relaxed text-muted-foreground">
-    過去的帳戶、交易與帳單都會保留，請先不要選擇「解除連結並刪除資料」。連接{successorTitle}後，轉入的存款可能會和這裡保留的餘額重複計算。
+    過去的交易與帳單都會保留，請先不要選擇「解除連結並刪除資料」。{successorTitle}同步到轉入的存款後，這裡的舊存款帳戶會自動停用，不會重複計算；定存和仍有欠款的信用卡會先保留。
   </p>
   <UnlinkConnector
     {api}

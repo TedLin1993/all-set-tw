@@ -26,6 +26,8 @@ export function isDefaultCalculationExcluded(
   if (transaction.stalePending) return true;
   if (transaction.accountType === "time_deposit" && transaction.transferPeerId)
     return true;
+  // 新光併入台新時，台新把轉入帳戶的原有餘額記成一筆存入，不是收入。
+  if (transaction.description?.includes("新光轉籍")) return true;
   if (isDepositCardPaymentText(transaction)) return true;
   if (isCardPaymentReceivedText(transaction)) return true;
   return false;

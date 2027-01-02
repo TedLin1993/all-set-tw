@@ -64,6 +64,16 @@ describe("信用卡繳費預設排除計算（關鍵字與結構規則）", () =
     ).toBe(false);
   });
 
+  it("新光併入台新時轉入的原有餘額不計入收支", () => {
+    expect(
+      isDefaultCalculationExcluded({
+        accountType: "savings",
+        amount: 1200,
+        description: "存入 · 新光轉籍",
+      }),
+    ).toBe(true);
+  });
+
   it.each([
     "自扣已入帳",
     "繳款入帳",

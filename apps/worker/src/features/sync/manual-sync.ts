@@ -20,9 +20,9 @@ import {
   releaseSyncJobLock,
 } from "../../db";
 import {
-  NeedsUserActionError,
   SyncAlreadyRunningError,
   isUserActionError,
+  retiredConnectorError,
   safeErrorMessage,
 } from "./errors";
 import { classifySyncError, syncFailureInput } from "./error-response";
@@ -153,12 +153,7 @@ export async function startQueuedManualSync(
     );
   }
   const successorId = retiredConnectors[connectorId];
-  if (successorId) {
-    const successorTitle = connectorCatalog[successorId].title;
-    throw new NeedsUserActionError(
-      `${connectorCatalog[connectorId].title}已併入${successorTitle}，不再同步，請改為連接${successorTitle}。`,
-    );
-  }
+  if (successorId) throw retiredConnectorError(connectorId, successorId);
   const supportedScopes: readonly string[] =
     connectorCatalog[connectorId].scopes;
   if (!supportedScopes.includes(scope)) {
